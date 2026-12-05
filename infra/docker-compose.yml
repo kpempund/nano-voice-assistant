@@ -1,0 +1,17 @@
+services:
+  asr:
+    build: ../services/asr
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - asr-models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  asr-models:
