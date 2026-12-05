@@ -109,4 +109,5 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
 
 if __name__ == "__main__":
+    load_settings()  # loads repo-root .env so the worker sees LIVEKIT_* at startup; fails fast
     agents.cli.run_app(server)
