@@ -1,0 +1,374 @@
+# Nano (นาโน) — Voice Assistant Design
+
+| | |
+|---|---|
+| Status | Draft v1 — decisions settled 2026-12-05, pending pre-build spikes (§13) |
+| Scope | v1: Thai push-to-talk voice assistant with Google Calendar + Gmail over MCP, web frontend |
+| Later | Hands-free VAD, Drive, more MCP servers, desktop app |
+
+## 1. Summary
+
+Nano is a personal, single-user voice assistant that speaks Thai. It is a **cascaded pipeline** (STT → LLM → TTS) built on **LiveKit Agents (Python)**. It reaches external systems **only through MCP servers**, starting with Google Calendar and Gmail. v1 runs entirely on one laptop with docker compose. The web app is a Vite + React SPA, built so that a Tauri/Electron shell can wrap it later.
+
+## 2. Goals and non-goals
+
+**Goals (v1)**
+- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply.
+- Calendar: list events, find free time, create/move/delete events. Gmail: search, read/summarize, draft, reply/send.
+- No write action ever runs without explicit confirmation **enforced in code**.
+- Adding a new integration is a config entry (an MCP server), not new agent code.
+- Every session is inspectable afterwards: transcript, tool calls, confirm decisions, per-turn latency.
+
+**Non-goals (v1)**
+- Multi-user / multi-tenant, sign-up, remote access.
+- Hands-free VAD turn-taking and wake word.
+- Memory across sessions (beyond a static profile).
+- Google Drive (v1.1), other MCP servers (later).
+- Desktop app (later; the shell choice is deferred).
+- Dictating raw email addresses.
+
+## 3. Decisions
+
+| # | Area | Decision |
+|---|---|---|
+| D1 | Audience | Personal, single user. A personal **@gmail.com** account. A `user_id` is still carried in data models. |
+| D2 | Language | Thai with light English. The UI labels are English. |
+| D3 | Agent runtime | Python, LiveKit Agents ≥ 1.9 (`uv`). |
+| D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
+| D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
+| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (vendored upstream WS server) plus a thin custom LiveKit STT plugin. |
+| D7 | LLM | **`deepseek-ai/deepseek-v4.1-flash-1017`** via TokenMe (OpenAI-compatible). |
+| D8 | TTS | **`paxa/paxa-tts-flash-v2`** via TokenMe `audio.speech`, voice **`kaprao`** (male). Text is chunked by a Thai-aware splitter. Paxa's direct WebSocket API is the upgrade path. |
+| D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
+| D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
+| D11 | Google | **Google's official Workspace MCP servers** (Calendar, Gmail, People read-only), pending a spike. The fallback is `taylorwilsdon/google_workspace_mcp`. |
+| D12 | Write safety | One **pending-action gate** in code. Google's MCP elicitation feeds the same gate. Confirmation is by voice (LLM tool) or UI buttons, with a 60 s expiry. |
+| D13 | Recipients | Resolved by lookup only (People + recent Gmail correspondents). Never dictated. |
+| D14 | Google OAuth | The backend runs a **Connections** page. The refresh token is encrypted in SQLite, and the agent receives fresh access tokens. |
+| D15 | Tool scaling | A flat agent (~10 tools) for now. Past ~12 tools, a router hands off to per-domain agents. |
+| D16 | Memory | None across sessions in v1. A static profile only. |
+| D17 | Frontend | Vite + React SPA, Tailwind + shadcn/ui + LiveKit Agents UI. |
+| D18 | Desktop | Deferred. The SPA stays shell-agnostic. |
+| D19 | Repo | Monorepo: `agent/`, `api/`, `web/`, `services/asr/`, `infra/`. |
+| D20 | Testing | pytest text-mode agent tests (MCP mocked) plus unit tests. Manual voice testing on top. |
+| D21 | Session history | One JSON file per session on disk, served by the API. |
+
+## 4. Architecture
+
+```
+ Browser (localhost)                                 docker compose (laptop)
+┌──────────────────────────┐        WebRTC       ┌───────────────────┐
+│ web/  Vite+React SPA     │◄───────────────────►│ livekit-server    │
+│  - PTT (hold / Ctrl+Space)│  audio + RPC +      │ (self-hosted SFU) │
+│  - orb, transcript, cards │  text streams       └─────────┬─────────┘
+│  - Connections/Settings/  │                               │ room
+│    History                │                     ┌─────────▼──────────────────────────┐
+└────────────┬─────────────┘                     │ agent/  LiveKit Agents worker (Py) │
+             │ HTTP (token, OAuth, history)      │  - AgentSession (manual turns)     │
+┌────────────▼─────────────┐   access token      │  - TyphoonSTT plugin ──WS──┐       │
+│ api/  FastAPI            │◄────────────────────│  - openai.LLM (TokenMe)    │       │
+│  - LiveKit tokens        │   session JSON       │  - openai.TTS (TokenMe) + │       │
+│  - Google OAuth/refresh  │   (shared volume)    │    Thai splitter          │       │
+│  - SQLite (encrypted tok)│                     │  - MCP layer + confirm gate│       │
+│  - history file listing  │                     └──────┬─────────────────────┼───────┘
+└──────────────────────────┘                            │ MCP (streamable HTTP) │
+                                                        ▼                       ▼
+                         Google official MCP (calendarmcp / gmailmcp /   ┌──────────────┐
+                         peoplemcp .googleapis.com/mcp/v1)               │ services/asr │
+                                                                         │ Typhoon 115M │
+                         TokenMe API (LLM + TTS)                         │ GPU, NeMo    │
+                                                                         └──────────────┘
+```
+
+### 4.1 Components
+
+| Component | Responsibility |
+|---|---|
+| `web/` | The UI (§10). Gets a LiveKit token from `api`, joins the room, publishes the mic track, and calls PTT RPCs. Renders transcriptions, state, and cards from agent text streams. Sends confirm decisions. |
+| `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google OAuth flow (`/connections/google/*`), `GET /internal/google/access-token` (agent only, shared-secret header), health aggregation, session-history listing and reading. SQLite for connections and settings. |
+| `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
+| `services/asr/` | Typhoon streaming-115M in a CUDA container. Vendored `warit-s/typhoon-asr-streaming` realtime WS server pinned to a commit. fp32. |
+| `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
+
+## 5. Voice pipeline
+
+### 5.1 Turn flow (push-to-talk)
+
+```
+user holds PTT ──► RPC start_turn
+                     session.interrupt()           # barge-in: stop Nano speaking
+                     session.clear_user_turn()
+                     stt stream reset (new utterance)
+                     session.input.set_audio_enabled(True)
+   (audio frames → TyphoonSTT → interim transcripts → UI live text)
+user releases  ──► RPC end_turn
+                     session.input.set_audio_enabled(False)
+                     await session.commit_user_turn(transcript_timeout=…, stt_flush_duration=small)
+                     → final transcript → LLM → (tools?) → Thai splitter → TTS → audio
+user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_turn()
+```
+
+- Empty transcripts are dropped by `on_user_turn_completed`, which raises `StopResponse`.
+- Tool turns longer than ~1 s get a short filler line (`ขอเช็คให้สักครู่ครับ`).
+
+### 5.2 STT — Typhoon streaming-115M
+
+- **Model:** `typhoon-ai/typhoon-asr-streaming-115m`. Cache-aware FastConformer-RNNT, Thai, CC-BY-4.0. Streaming CER ≈ 19.4% on TVSpeech and 10.4% on GigaSpeech2 at 1040 ms chunks. **Chunk size: 480 ms** (TTFT ≈ 0.49 s).
+- **Service:** upstream `server/realtime_asr_server.py` (FastAPI WS `/v1/realtime`, OpenAI-Realtime-style events: `input_audio_buffer.append` (base64 PCM16) / `commit` → `…transcription.delta` / `.completed`). It is a preview server with one stream per worker, which is acceptable for a single user. NeMo is installed from source at the pinned commit. Linux container with GPU passthrough via Docker Desktop/WSL2.
+- **Plugin (`agent/nano/stt/typhoon.py`):** a `stt.STT` with `streaming=True, interim_results=True`. It opens one WS per session and reconnects on error. Frames are sent as PCM16; the server resamples to 16 kHz. Interim deltas map to `INTERIM_TRANSCRIPT`. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`.
+- **Known limits:**
+  - English words come out in Thai script, and numbers come out as Thai words. The LLM prompt says so explicitly.
+  - Recipients and app names are resolved by lookup, never by spelling (D13).
+- **Upgrade paths:** `typhoon-asr-streaming-nemotron-0.6b` (CER ≈ 14.1% on TVSpeech), or a VAD-segmented offline `typhoon-asr-realtime` (≈ 10% CER). Both sit behind the same plugin interface.
+
+### 5.3 LLM — DeepSeek V4.1 Flash via TokenMe
+
+- `livekit.plugins.openai.LLM(model="deepseek-ai/deepseek-v4.1-flash-1017", client=AsyncOpenAI(base_url="https://api.tokenme.limited/api/v1", api_key=TOKENME_API_KEY, default_headers={"User-Agent": "nano-voice-assistant/<ver>"}))`.
+- **TokenMe's firewall rejects the SDK's default User-Agent**, so a custom client is mandatory.
+- Streaming chat completions with tool calling. Thinking or reasoning mode is **disabled** if the model exposes it (spike S3).
+- `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
+
+**Persona prompt (outline)**
+- You are Nano (นาโน), a male Thai assistant. You always end polite sentences with ครับ. You answer in short spoken Thai: 1–3 sentences, no markdown, no lists, and times and numbers phrased naturally.
+- You put a space between clauses. The TTS splitter depends on this.
+- User transcripts come from Thai ASR, so English words may be in Thai script and numbers spelled out. Interpret them generously.
+- You never ask the user to spell email addresses. Look up people by name.
+- Writes need confirmation. Read back a short summary and wait.
+- Static profile: user name, timezone `Asia/Bangkok`, primary calendar, and today's date, injected per session.
+
+### 5.4 TTS — Paxa TTS Flash v2 via TokenMe
+
+- `livekit.plugins.openai.TTS(model="paxa/paxa-tts-flash-v2", voice="kaprao", response_format="pcm", sample_rate=24000, client=<same TokenMe client>)`. Raw PCM at 24 kHz depends on TokenMe passing these through (spike S2). Otherwise use `mp3`, which the plugin decodes.
+- The plugin is non-streaming (`streaming=False`), so LiveKit wraps it in a `StreamAdapter` with a sentence tokenizer.
+- **Thai-aware splitter (`agent/nano/tts/thai_tokenizer.py`):**
+  - Split on `. ! ? ฯ …` and newlines, **plus whitespace between Thai clauses**.
+  - Enforce a min chunk of ~12 chars, so tiny fragments aren't sent alone.
+  - Enforce a max chunk of ~80 chars, falling back to a PyThaiNLP word boundary.
+  - The first chunk may be shorter, so the first audio comes out sooner.
+- Paxa `language` stays at `auto`, so English words in Thai keep their English reading.
+- **Upgrade:** Paxa direct `wss://api.paxalabs.com/v1/tts/live` (streams text with `flush`/`cancel`) as a custom streaming TTS plugin. It removes the splitter and makes barge-in cancellation instant. This would need a separate Paxa key.
+
+### 5.5 Latency budget (PTT release → first audio, typical ≤ 1.5 s)
+
+| Stage | Budget |
+|---|---|
+| ASR finalize after release (480 ms chunks + flush) | 0.3 – 0.5 s |
+| LLM time to first token (TokenMe) | 0.4 – 0.6 s |
+| First Thai clause → first TTS audio | 0.3 – 0.4 s |
+| Transport / playout | ~0.1 s |
+
+The agent records each stage per turn using LiveKit metrics plus its own timestamps. The values go to the UI dev overlay and the session JSON.
+
+## 6. MCP integration layer
+
+### 6.1 Config — `agent/config/mcp_servers.yaml`
+
+```yaml
+servers:
+  google_calendar:
+    domain: calendar
+    url: https://calendarmcp.googleapis.com/mcp/v1
+    auth: google_oauth            # headers injected + refreshed by the agent from api/
+    allowed_tools: [list_events, search_events, get_event, suggest_time, create_event, update_event, delete_event]
+    write_tools:   [create_event, update_event, delete_event]
+    result_max_chars: 1500
+    ui_cards: {list_events: events, search_events: events}
+  gmail:
+    domain: mail
+    url: https://gmailmcp.googleapis.com/mcp/v1
+    auth: google_oauth
+    allowed_tools: [search_threads, get_thread, create_draft, reply, send_message]
+    write_tools:   [create_draft, reply, send_message]
+    result_max_chars: 2000
+    ui_cards: {search_threads: emails}
+  people:
+    domain: contacts
+    url: <People MCP endpoint>
+    auth: google_oauth
+    allowed_tools: [<search contacts tool>]   # read-only
+    write_tools: []
+```
+
+The tool names are illustrative. They are fixed during spike S1 against Google's MCP tool reference.
+
+### 6.2 Loader (`agent/nano/mcp/`)
+
+- Builds one `mcp.MCPServerHTTP(url, transport_type="streamable_http", headers=…, allowed_tools=…)` per entry, wraps each in `mcp.MCPToolset`, and passes them in `tools=` on the `Agent`. A failing server is logged and marked unhealthy, and the agent continues without it.
+- `tool_result_resolver` trims results to `result_max_chars` and strips noisy fields. If `ui_cards` maps the tool, it also emits a structured card to the UI.
+- After `setup()`, tools in `write_tools` are **re-wrapped** by the confirm gate (§7).
+- **Auth refresh:** for `auth: google_oauth`, the agent fetches an access token from `api/` at session start and on a timer (expiry minus 5 min), then updates `server.headers`.
+- **Scaling (D15):** the total allowed tools are counted at startup. Above ~12, a router agent and per-`domain` agents with LiveKit handoffs take over. v1 stays flat.
+- **Elicitation:** subclass `MCPServerHTTP` so the underlying `mcp.ClientSession` gets an `elicitation_callback` that converts the request into a gate pending action (§7). **Undocumented. Validated in spike S1.**
+
+## 7. Confirmation gate
+
+The gate is the single mechanism for every side effect. It has two entry points:
+
+1. **Wrapped write tool** (servers that don't elicit). The LLM calls `send_message(...)`. The wrapper **does not call MCP**. Instead it creates a `PendingAction` and returns a readback, such as `"รอการยืนยัน: ส่งอีเมลถึง <name> <addr> เรื่อง <subject>"`.
+2. **Elicitation** (Google `/mcp/v1`). The MCP server asks for approval during the call. The callback creates a `PendingAction` that carries the elicitation future.
+
+```
+PendingAction { id, server, tool, args, summary_th, details(ui), created_at, expires_at(+60s), source: wrapper|elicitation }
+
+           create                 confirm_pending_action / UI Approve
+  (none) ─────────► PENDING ───────────────────────────────────────► EXECUTING ──► DONE | FAILED
+                      │  cancel_pending_action / UI Cancel / 60 s timeout / new unrelated turn
+                      └───────────────────────────────────────────► CANCELLED
+```
+
+- **One pending action at a time.** A new one replaces the old, which is cancelled.
+- **Tools exposed to the LLM:** `confirm_pending_action(id)` and `cancel_pending_action(id)`. The LLM calls them when the user's next utterance clearly affirms or declines. Ambiguous replies lead to a re-ask.
+- **UI:** a confirm card with full details, including the exact email address, body preview, and event time. Approve and Cancel buttons send `{action_id, decision}` over a text stream (or RPC) to the agent. This path is the same as the tool path.
+- **Execution:** for a wrapper action, call the real MCP tool. For an elicitation, resolve the future with `accept`. Execution runs under `run_ctx.disallow_interruptions()`. The result is spoken briefly and the card is updated.
+- **Invariant (tested):** no `write_tools` MCP call and no elicitation `accept` happens without a `PENDING → EXECUTING` transition caused by a confirm event.
+
+## 8. Google OAuth
+
+- **GCP project:** you create your own OAuth client, either with Google's "Quick setup for personal use" or as an External app set **In production** (unverified, one-time warning). Avoid "Testing" status, which expires refresh tokens after 7 days. Enable the "AI-powered agent" option required by the MCP servers.
+- **Flow:** Connections page → `GET /connections/google/start` (PKCE, `access_type=offline`, `prompt=consent`) → Google → `GET /connections/google/callback` on `localhost` → store the encrypted refresh token in SQLite (`Fernet`, key from `.env`).
+- **Scopes (v1):** Calendar events read/write, Gmail read + compose/send, Contacts read-only. The exact scope strings follow Google's MCP config guide.
+- **Agent access:** `GET /internal/google/access-token` (shared-secret header, compose network only) returns a valid access token, refreshing if needed.
+- **Health:** an invalid or revoked refresh token turns the Google pill red, and the agent says it can't reach Google.
+
+## 9. Agent ↔ UI protocol
+
+| Direction | Mechanism | Payload |
+|---|---|---|
+| UI → agent | RPC `start_turn` / `end_turn` / `cancel_turn` | — |
+| UI → agent | RPC `confirm_decision` | `{action_id, decision: "approve"\|"cancel"}` |
+| UI → agent | RPC `new_session` | resets chat context and starts a new session log |
+| agent → UI | LiveKit transcriptions | user interim/final text, agent text synced to speech |
+| agent → UI | agent state attribute | `listening / thinking / speaking / idle` (drives the orb) |
+| agent → UI | text stream topic `nano.events` | JSON: `tool_call {name,status}`, `card {type: events\|emails, items}`, `confirm {action}` / `confirm_update {id,state}`, `latency {asr_ms, llm_ttft_ms, tts_first_ms, total_ms}`, `health {component, ok, detail}`, `error {code, message}` |
+
+All event payloads are versioned with `{"v":1,"type":…}`.
+
+## 10. UI
+
+**Stack:** Vite, React, TypeScript, Tailwind, shadcn/ui, LiveKit Agents UI (shadcn registry), `@livekit/components-react`.
+
+**Theme:** dark only, futuristic. The base is near-black `#0a0b0f` and the accent is **electric cyan**. State tints are listening = cyan, thinking = violet, speaking = teal. The font is Thai-capable (IBM Plex Sans Thai / Noto Sans Thai) with relaxed line height. The UI language is English.
+
+**Main screen (voice-first + side panel)**
+```
+┌─ Nano (นาโน)   ● LiveKit ● Agent ● ASR ● Google      [New session] ⚙ ⚡ 🕘 ┐
+│                                 │ Transcript                             │
+│          ◌ ◌ ● ◌ ◌              │ You: พรุ่งนี้มีประชุมไหม  (live partial)  │
+│       (aura orb, state)         │ 🔧 calendar.list_events ✓               │
+│                                 │ Nano: มี 2 นัดครับ ...                    │
+│      [ ◉ Hold to talk ]         │ ┌ Events ─────────────┐                 │
+│     or hold Ctrl+Space          │ │ 10:00 Standup        │                 │
+│                                 │ │ 14:00 Design review  │                 │
+│                                 │ └──────────────────────┘                 │
+│                                 │ ┌ Confirm ─────────────┐                 │
+│                                 │ │ Send email to ...     │                 │
+│                                 │ │ [Cancel]  [Approve]   │                 │
+│                                 │ └──────────────────────┘                 │
+│                                 │ dev: asr 410 · llm 520 · tts 330 = 1.26s│
+└─────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+- **PTT:** hold the button or hold **Ctrl+Space** (window focused, not in a text field). Releasing either key ends the turn, and **Esc** while holding cancels. Pressing while Nano speaks barges in. The button glows and shows the mic level while held. The key is configurable in Settings. A global hotkey arrives with the desktop app.
+- **Orb:** aura or glow visualizer. Idle breathes, listening ripples with the mic level, thinking pulses, and speaking reacts to agent audio.
+- **Transcript panel:** live user partials then final text, agent text, tool chips, result cards (events, emails), confirm cards, and an optional latency overlay.
+- **Session:** auto-connects on open, disconnects after 10 min idle or when the tab closes. **New session** resets the context.
+- **Status:** health pills (LiveKit, Agent, ASR, Google). A red pill links to Connections. Transient errors show as toasts. A failed turn also gets a short spoken Thai apology.
+- **Narrow windows:** the side panel collapses under the orb.
+
+**Other screens**
+- **Connections:** Google connect/disconnect and account email, plus each MCP server's status, tool count, and last error.
+- **Settings:** mic and speaker selection, PTT key, dev latency overlay toggle, and a read-only persona view (name, voice `kaprao`, particle ครับ).
+- **Session history:** a list of past sessions (date, duration, turns, tools used). Opening one gives a read-only replay of the transcript with tool calls and results, confirm decisions, and per-turn timings.
+
+**Desktop-readiness rules:** the backend is reached only through `VITE_API_BASE_URL` and the LiveKit SDK. Nothing important lives in browser storage; `localStorage` is used only for UI preferences.
+
+## 11. Data
+
+- **SQLite (`api/`):** `connections` (provider, account, encrypted refresh token, scopes, status) and `settings`.
+- **Session logs:** `data/sessions/<YYYY-MM-DD>/<session_id>.json`. The agent writes incrementally (append and rewrite on each turn) to a shared volume, and `api/` lists and serves them.
+
+```json
+{
+  "v": 1, "session_id": "…", "user_id": "me", "started_at": "…", "ended_at": "…",
+  "config": {"llm": "deepseek-ai/deepseek-v4.1-flash-1017", "tts_voice": "kaprao", "stt": "typhoon-asr-streaming-115m"},
+  "turns": [
+    {"idx": 0, "user": {"final": "…", "interims": 7, "cancelled": false},
+     "tool_calls": [{"server": "google_calendar", "tool": "list_events", "args": {}, "result_chars": 812, "ms": 640}],
+     "pending_actions": [{"id": "…", "tool": "send_message", "state": "DONE", "decided_by": "voice|ui|timeout"}],
+     "agent": {"text": "…", "interrupted": false},
+     "latency_ms": {"asr": 410, "llm_ttft": 520, "tts_first": 330, "total": 1260}}
+  ]
+}
+```
+
+## 12. Repository layout
+
+```
+nano-voice-assistant/
+├── agent/                     # uv project
+│   ├── nano/
+│   │   ├── main.py            # worker entry, AgentSession, PTT RPCs
+│   │   ├── persona.py         # prompt + static profile
+│   │   ├── stt/typhoon.py     # Typhoon WS STT plugin
+│   │   ├── tts/thai_tokenizer.py
+│   │   ├── mcp/               # loader, auth refresh, result shaping, elicitation
+│   │   ├── gate/              # PendingAction state machine + tools
+│   │   ├── ui_events.py       # nano.events emitter
+│   │   └── session_log.py
+│   ├── config/mcp_servers.yaml
+│   └── tests/
+├── api/                       # FastAPI (uv)
+├── web/                       # Vite + React (pnpm)
+├── services/asr/              # Dockerfile, pinned vendored server
+├── infra/docker-compose.yml   # livekit-server, asr, agent, api
+├── docs/design.md
+└── .env.example
+```
+
+**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TOKENME_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `INTERNAL_API_SECRET`, `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
+
+## 13. Spikes (do first)
+
+| ID | Question | Pass criterion | If it fails |
+|---|---|---|---|
+| S1 | Do Google's official MCP servers (Calendar, Gmail, People) work with a personal @gmail.com account? Can an `elicitation_callback` on a subclassed `MCPServerHTTP` receive and answer Google's approval requests? | List events, search mail, and a send-to-self that elicits and is answered from code | Use `workspace-mcp` (streamable-http, `--tools gmail calendar`); the gate's wrapper path covers writes |
+| S2 | Paxa via TokenMe: are `response_format="pcm"`, `sample_rate`, and `language` passed through? What is the time to first byte for a 1-clause Thai request, and how does `kaprao` sound on mixed Thai/English? | TTFB ≤ 400 ms, natural mixed reading | Use `mp3` decode; consider Paxa direct WS earlier |
+| S3 | DeepSeek V4.1 Flash via TokenMe: tool-call reliability on our ~10 tools, how to disable thinking, and time to first token from Thailand | Correct tool choice on a scripted set, TTFT ≤ 600 ms | Tune the prompt or schemas. LLM swap only by the user's decision |
+| S4 | Typhoon streaming-115M in Docker on the RTX 4050 (fp32, NeMo from source): finalize latency after `commit`, and Thai accuracy on our phrases | Finalize ≤ 500 ms, usable transcripts | Try 80/1040 ms chunks or nemotron-0.6b |
+| S5 | Manual turns: does `commit_user_turn()` with our plugin's flush produce the final transcript promptly (`stt_flush_duration` tuned)? Does `start_turn` reliably interrupt TTS? | End-to-end PTT turn works with no extra delay | Adjust the plugin's flush handling |
+
+## 14. Testing
+
+- **Agent behaviour (pytest, LiveKit test harness, text mode, MCP mocked):**
+  - Tool selection for scripted Thai requests.
+  - **The gate invariant:** writes never execute without confirm, and they expire, cancel, and replace correctly.
+  - Recipient lookup is used instead of dictated addresses.
+  - Replies are short Thai ending with ครับ (LLM judge).
+- **Unit tests:** Thai splitter (boundaries, min/max, mixed English), Typhoon plugin against a fake WS server (interim/final, flush, reconnect), MCP loader (allowed tools, result trimming, write wrapping), OAuth refresh logic, session-log writer.
+- **Manual:** voice smoke checklist per release, and the latency overlay checked against §5.5.
+
+## 15. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Streaming ASR accuracy (~19% CER on TVSpeech) causes misunderstandings | Short confirm readbacks, lookup-based entities, an upgrade path to 0.6B or offline 114M |
+| Official Google MCP doesn't support personal Gmail or elicitation | Spike S1 first; `workspace-mcp` fallback through config |
+| Google REST policy change (Feb 1, 2027) for direct-REST agents | The official MCP path avoids it. The fallback stays within Standard quotas for one user |
+| The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
+| The TokenMe or Paxa feature surface is unclear (pcm, stream) | Spike S2. The TTS sits behind LiveKit's interface |
+| An unofficial upstream ASR repo (personal GitHub account) | Vendor it at a pinned commit and keep a local copy |
+| The LLM confirms on an ambiguous "yes" | The confirm card shows exact details, actions expire in 60 s, and gate tests cover it |
+
+## 16. Roadmap
+
+- **v1:** everything above (Calendar + Gmail + People lookup).
+- **v1.1:** Drive (search, summarize a doc), hands-free VAD mode (Silero, tuned silence; optionally A/B LiveKit turn detector `v1` on Thai), Paxa direct WebSocket TTS if latency needs it.
+- **Later:** more MCP servers through config (router and handoffs past ~12 tools), cross-session memory, desktop app (Tauri vs Electron, global hotkey, wake word), remote access (TLS, TURN, auth).
+
+## 17. References
+
+- Typhoon ASR: https://docs.opentyphoon.ai/en/asr/ · https://huggingface.co/typhoon-ai/typhoon-asr-streaming-115m · https://github.com/warit-s/typhoon-asr-streaming
+- Paxa TTS voices and API: https://paxalabs.com/docs/text-to-speech
+- LiveKit manual turns: https://docs.livekit.io/agents/logic/turns/ · turn detector languages (no Thai): https://docs.livekit.io/agents/logic/turns/turn-detector/ · MCP: https://docs.livekit.io/agents/logic/tools/mcp/ · Agents UI: https://docs.livekit.io/frontends/agents-ui/
+- Google Workspace MCP: https://developers.google.com/workspace/guides/configure-mcp-servers · tool list: https://developers.google.com/workspace/guides/mcp-server-tools.md.txt · policy: https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html
+- Fallback MCP server: https://github.com/taylorwilsdon/google_workspace_mcp

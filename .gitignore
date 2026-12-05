@@ -1,0 +1,10 @@
+.env
+secrets/
+__pycache__/
+.venv/
+.pytest_cache/
+node_modules/
+data/
+agent/tests/fixtures/audio/human/
+*.local.json
+.superpowers/
