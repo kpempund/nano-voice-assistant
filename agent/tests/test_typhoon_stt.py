@@ -1,0 +1,137 @@
+import asyncio
+import os
+import wave
+from pathlib import Path
+
+import pytest
+from livekit import rtc
+from livekit.agents import APIConnectionError, APIConnectOptions, APIError
+from livekit.agents.stt import SpeechEvent
+from livekit.agents.stt import SpeechEventType as T
+
+from nano.stt.typhoon import TyphoonSTT
+from tests.fakes.typhoon_server import FakeTyphoonServer
+
+NO_RETRY = APIConnectOptions(max_retry=0, timeout=2.0)
+FIXTURES = Path(__file__).parent / "fixtures" / "audio"
+
+
+def frames(seconds: float, rate: int = 48000):
+    """Yield 10 ms mono frames of silence totalling `seconds`."""
+    per_frame = rate // 100
+    for _ in range(round(seconds * 100)):
+        yield rtc.AudioFrame.create(rate, 1, per_frame)
+
+
+async def collect(stream) -> list[SpeechEvent]:
+    events: list[SpeechEvent] = []
+    async with asyncio.timeout(10):
+        async for ev in stream:
+            events.append(ev)
+    return events
+
+
+async def run_utterances(
+    stt: TyphoonSTT, durations: list[float], conn_options: APIConnectOptions | None = None
+) -> list[SpeechEvent]:
+    """Open one stream; for each duration push that much audio then flush; return all events."""
+    kwargs = {"conn_options": conn_options} if conn_options is not None else {}
+    stream = stt.stream(**kwargs)
+    try:
+        for seconds in durations:
+            for frame in frames(seconds):
+                stream.push_frame(frame)
+            stream.flush()
+        stream.end_input()
+        return await collect(stream)
+    finally:
+        await stream.aclose()
+
+
+async def test_stream_emits_interim_then_final():
+    async with FakeTyphoonServer(final_transcript="พรุ่งนี้มีประชุมไหม") as srv:
+        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.5])
+        types = [e.type for e in evs]
+        assert types[0] == T.START_OF_SPEECH and T.INTERIM_TRANSCRIPT in types
+        assert types[-2:] == [T.FINAL_TRANSCRIPT, T.END_OF_SPEECH]
+        assert evs[-2].alternatives[0].text == "พรุ่งนี้มีประชุมไหม"
+        upd = srv.session_updates[0]["session"]
+        assert upd["type"] == "transcription"
+        assert upd["audio"]["input"]["format"] == {"type": "audio/pcm", "rate": 16000}
+        assert upd["typhoon"]["latency_ms"] == 480
+        assert abs(srv.audio_bytes[0] - 16000 * 2 // 2) <= 16000 * 2 // 100  # 0.5 s ±10 ms
+
+
+async def test_empty_commit_emits_no_final():
+    async with FakeTyphoonServer(final_transcript="") as srv:
+        types = [e.type for e in await run_utterances(TyphoonSTT(ws_url=srv.url), [0.2])]
+        assert T.FINAL_TRANSCRIPT not in types and types[-1] == T.END_OF_SPEECH
+
+
+async def test_each_utterance_uses_new_connection():
+    async with FakeTyphoonServer(final_transcript="สวัสดีครับ") as srv:
+        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.3, 0.3])
+        assert srv.connections == 2
+        assert sum(e.type == T.FINAL_TRANSCRIPT for e in evs) == 2
+
+
+async def test_recognize_batch_returns_final_transcript():
+    async with FakeTyphoonServer(final_transcript="สวัสดีครับ") as srv:
+        buffer = list(frames(0.3))
+        ev = await TyphoonSTT(ws_url=srv.url).recognize(buffer, conn_options=NO_RETRY)
+        assert ev.type == T.FINAL_TRANSCRIPT
+        assert ev.alternatives[0].text == "สวัสดีครับ"
+        assert srv.connections == 1
+        assert abs(srv.audio_bytes[0] - 16000 * 2 * 3 // 10) <= 16000 * 2 // 100
+
+
+async def test_flush_without_audio_opens_no_connection():
+    async with FakeTyphoonServer(final_transcript="x") as srv:
+        await run_utterances(TyphoonSTT(ws_url=srv.url), [0.0])
+        assert srv.connections == 0
+
+
+async def test_server_busy_raises_api_error():
+    async with FakeTyphoonServer(final_transcript="x", busy=True) as srv:
+        with pytest.raises(APIError):
+            await run_utterances(TyphoonSTT(ws_url=srv.url), [0.3], conn_options=NO_RETRY)
+
+
+async def test_unreachable_server_raises_connection_error():
+    with pytest.raises(APIConnectionError):
+        await run_utterances(
+            TyphoonSTT(ws_url="ws://127.0.0.1:9/v1/realtime"), [0.1], conn_options=NO_RETRY
+        )
+
+
+@pytest.mark.integration
+async def test_real_container_transcribes_fixture():
+    ws_url = os.environ.get("ASR_WS_URL")
+    if not ws_url:
+        pytest.skip("ASR_WS_URL not set")
+    wav_path = FIXTURES / "p1.wav"
+    if not wav_path.exists():
+        pytest.skip(f"{wav_path} not generated yet (Task 3)")
+    common = pytest.importorskip("spikes.common")
+    p1_text = "พรุ่งนี้มีประชุมอะไรบ้าง"
+
+    with wave.open(str(wav_path), "rb") as w:
+        assert w.getnchannels() == 1 and w.getsampwidth() == 2
+        rate, pcm = w.getframerate(), w.readframes(w.getnframes())
+    stt = TyphoonSTT(ws_url=ws_url)
+    stream = stt.stream()
+    try:
+        step = rate // 100 * 2  # 10 ms of pcm16 mono
+        for i in range(0, len(pcm), step):
+            chunk = pcm[i : i + step]
+            samples = len(chunk) // 2
+            frame = rtc.AudioFrame(chunk, rate, 1, samples)
+            stream.push_frame(frame)
+        stream.flush()
+        stream.end_input()
+        evs = await collect(stream)
+    finally:
+        await stream.aclose()
+    finals = [e for e in evs if e.type == T.FINAL_TRANSCRIPT]
+    assert finals, "no final transcript"
+    assert common.cer(p1_text, finals[-1].alternatives[0].text) < 0.35
