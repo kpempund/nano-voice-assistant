@@ -17,3 +17,8 @@ def test_llm_uses_deepseek_flash():
 def test_raw_tts_is_paxa_pcm_24k():
     t = make_raw_tts(S)
     assert t.model == "paxa/paxa-tts-flash-v2" and t.sample_rate == 24000
+
+
+def test_raw_tts_requests_wav_because_tokenme_rejects_pcm():
+    # S2: TokenMe returns 400 "response_format must be mp3, opus, or wav" for pcm
+    assert make_raw_tts(S)._opts.response_format == "wav"

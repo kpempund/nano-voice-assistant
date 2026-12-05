@@ -30,7 +30,7 @@ def make_llm(settings: Settings) -> lk_openai.LLM:
 
 
 def make_raw_tts(
-    settings: Settings, *, response_format: str = "pcm", sample_rate: int = 24000
+    settings: Settings, *, response_format: str = "wav", sample_rate: int = 24000
 ) -> lk_openai.TTS:
     return lk_openai.TTS(
         model=TTS_MODEL,
