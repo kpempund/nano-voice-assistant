@@ -9,7 +9,7 @@ def test_load_settings_reads_env_with_defaults():
     assert s.tokenme_base_url == "https://api.tokenme.limited/api/v1"
     assert s.user_agent == "nano-voice-assistant/0.1.0"
     assert s.asr_ws_url == "ws://localhost:8000/v1/realtime"
-    assert s.asr_latency_ms == 480
+    assert s.asr_latency_ms == 1040
     assert (s.livekit_url, s.livekit_api_key, s.livekit_api_secret) == (
         "ws://localhost:7880",
         "devkey",

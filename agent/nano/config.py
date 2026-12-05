@@ -25,7 +25,7 @@ class Settings:
     livekit_api_key: str = "devkey"
     livekit_api_secret: str = "secret"
     asr_ws_url: str = "ws://localhost:8000/v1/realtime"
-    asr_latency_ms: int = 480
+    asr_latency_ms: int = 1040
 
 
 _OPTIONAL_STR = ("tokenme_base_url", "livekit_url", "livekit_api_key", "livekit_api_secret", "asr_ws_url")

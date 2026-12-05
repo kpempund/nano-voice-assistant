@@ -44,7 +44,7 @@ def to_16k_frames(pcm: bytes, rate: int) -> list[bytes]:
 async def transcribe(path: Path, latency_ms: int) -> dict:
     pcm, rate = read_wav(path)
     frames = to_16k_frames(pcm, rate)
-    async with websockets.connect(URL, subprotocols=["realtime"], max_size=None) as ws:
+    async with websockets.connect(URL, subprotocols=["realtime"], max_size=None, ping_interval=None) as ws:
         ev = json.loads(await ws.recv())
         assert ev["type"] == "session.created", ev
         await ws.send(json.dumps({

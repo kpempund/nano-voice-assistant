@@ -31,7 +31,7 @@ from nano.stt.typhoon import TyphoonSTT
 logger = logging.getLogger("nano")
 
 # S4 measures the real finalize latency; commit_timeout = p95 finalize x 2, min 2.0 s
-COMMIT_TIMEOUT_S = 3.0
+COMMIT_TIMEOUT_S = 1.5  # S4: finalize <= 84 ms; bound only for failures
 STT_FLUSH_S = 0.2
 
 
