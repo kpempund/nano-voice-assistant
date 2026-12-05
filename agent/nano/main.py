@@ -1,0 +1,112 @@
+"""Minimal push-to-talk Nano agent (spike S5; design §5.1).
+
+    uv run python -m nano.main dev
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date
+
+from livekit import agents, rtc
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    APIConnectOptions,
+    SessionConnectOptions,
+    MetricsCollectedEvent,
+    TurnHandlingOptions,
+    metrics,
+)
+from livekit.agents.llm import ChatContext, ChatMessage, StopResponse
+
+from nano.config import load_settings
+from nano.metrics import TurnTimer
+from nano.persona import build_instructions
+from nano.providers.tokenme import make_llm, make_tts
+from nano.stt.typhoon import TyphoonSTT
+
+logger = logging.getLogger("nano")
+
+# S4 measures the real finalize latency; commit_timeout = p95 finalize x 2, min 2.0 s
+COMMIT_TIMEOUT_S = 3.0
+STT_FLUSH_S = 0.2
+
+
+class NanoAgent(Agent):
+    def __init__(self) -> None:
+        super().__init__(instructions=build_instructions(date.today()))
+
+    async def on_user_turn_completed(self, turn_ctx: ChatContext, new_message: ChatMessage) -> None:
+        if not (new_message.text_content or "").strip():
+            raise StopResponse()
+
+
+server = AgentServer()
+
+
+@server.rtc_session()
+async def entrypoint(ctx: agents.JobContext) -> None:
+    s = load_settings()
+    session = AgentSession(
+        stt=TyphoonSTT(ws_url=s.asr_ws_url, latency_ms=s.asr_latency_ms, commit_timeout=COMMIT_TIMEOUT_S),
+        llm=make_llm(s),
+        tts=make_tts(s),
+        turn_handling=TurnHandlingOptions(turn_detection="manual"),
+        # fail fast when the single-stream ASR is down/busy instead of ~6 s of retries
+        conn_options=SessionConnectOptions(stt_conn_options=APIConnectOptions(max_retry=0, timeout=5.0)),
+    )
+    timer = TurnTimer()
+    turn = {"n": 0, "llm_ttft_ms": None, "tts_ttfb_ms": None}
+
+    @session.on("metrics_collected")
+    def _on_metrics(ev: MetricsCollectedEvent) -> None:
+        m = ev.metrics
+        if isinstance(m, metrics.LLMMetrics) and turn["llm_ttft_ms"] is None:
+            turn["llm_ttft_ms"] = round(m.ttft * 1000)
+        elif isinstance(m, metrics.TTSMetrics) and turn["tts_ttfb_ms"] is None:
+            turn["tts_ttfb_ms"] = round(m.ttfb * 1000)
+
+    @session.on("agent_state_changed")
+    def _on_state(ev) -> None:
+        if ev.new_state == "speaking" and timer.has("release") and not timer.has("first_audio"):
+            timer.mark("first_audio")
+            logger.info(
+                "turn_latency %s",
+                json.dumps({"turn": turn["n"], **timer.summary(), "llm_ttft_ms": turn["llm_ttft_ms"], "tts_ttfb_ms": turn["tts_ttfb_ms"]}),
+            )
+
+    await session.start(agent=NanoAgent(), room=ctx.room)
+    session.input.set_audio_enabled(False)
+
+    @ctx.room.local_participant.register_rpc_method("start_turn")
+    async def start_turn(data: rtc.RpcInvocationData) -> str:
+        session.interrupt()
+        session.clear_user_turn()
+        session.input.set_audio_enabled(True)
+        return "ok"
+
+    @ctx.room.local_participant.register_rpc_method("end_turn")
+    async def end_turn(data: rtc.RpcInvocationData) -> str:
+        session.input.set_audio_enabled(False)
+        turn["n"] += 1
+        turn["llm_ttft_ms"] = turn["tts_ttfb_ms"] = None
+        timer.mark("release")
+        transcript = await session.commit_user_turn(
+            transcript_timeout=COMMIT_TIMEOUT_S, stt_flush_duration=STT_FLUSH_S
+        )
+        timer.mark("transcript")
+        logger.info("user_transcript %s", json.dumps({"turn": turn["n"], "text": transcript, **timer.summary()}, ensure_ascii=False))
+        return transcript or ""
+
+    @ctx.room.local_participant.register_rpc_method("cancel_turn")
+    async def cancel_turn(data: rtc.RpcInvocationData) -> str:
+        session.input.set_audio_enabled(False)
+        session.clear_user_turn()
+        return "ok"
+
+
+if __name__ == "__main__":
+    agents.cli.run_app(server)
