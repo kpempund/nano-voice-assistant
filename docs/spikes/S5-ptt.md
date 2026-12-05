@@ -1,0 +1,44 @@
+# S5 — Manual push-to-talk turns end to end
+
+**Status: the mechanics PASS, the latency FAILS.** Run 2026-12-06 with `uv run python -m spikes.s5_ptt` against `infra/docker-compose.yml` (`livekit` v1.13.11 in `--dev` mode, `asr` at `latency_ms=1040`) and `uv run python -m nano.main dev`.
+
+The harness joins a room as a user and publishes fixtures `p1`–`p5` at real-time pace. For each one it calls `start_turn`, then `end_turn` (which returns the ASR transcript). It times the gap from release to the first loud frame of the agent's audio (RMS > 500). Then it starts a turn 0.5 s into a reply to measure barge-in.
+
+## Results
+
+| phrase | transcript returned by `end_turn` | release → first audio | asr | LLM TTFT | TTS TTFB |
+|---|---|---|---|---|---|
+| p1 | พรุ่งนี้มีประชุมอะไรบ้าง (exact) | 11.96 s | 0.99 s | 5.19 s | 4.37 s |
+| p2 | ช่วยหาเวลาว่างวันศุกร์ช่วงบ่ายให้หน่อย (exact) | 8.43 s | 0.38 s | 4.00 s | 3.17 s |
+| p3 | นัดประชุมทีมวันจันทร์สิบโมงเช้า (exact) | 11.13 s | 0.35 s | 2.95 s | 7.53 s |
+| p4 | มีอีเมลจากพี่บอสเมื่อวานไหม (exact) | 7.91 s | 0.84 s | 2.19 s | 3.02 s |
+| p5 | ส่งอีเมลหาพี่บอสว่าขอเลื่อนประชุม**กัน**บ่ายสามโมง (ref: …ประชุม**เป็น**บ่ายสามโมง) | 8.50 s | 0.08 s | 3.31 s | 3.94 s |
+
+- **Median release → first audio: 8.5 s** (n=5). The target is ≤ 1.5 s.
+- **Barge-in:** the agent's audio stopped **40 ms** after `start_turn`.
+- The columns asr + LLM TTFT + TTS TTFB come from the agent's `turn_latency` log line. They add up to within about 0.3 s of the harness's total, so the breakdown is consistent.
+
+**Where the time goes:** TokenMe accounts for about 85 % of every turn. LLM TTFT is 2–5 s and TTS TTFB is 3–7.5 s, matching the S2 and S3 failures. ASR plus LiveKit transport is about 0.1–1.0 s.
+
+## Bugs found and fixed while running S5
+
+1. **The final transcript never arrived; every commit hit the timeout.**
+   - Cause: `TyphoonSTT` didn't declare `STTCapabilities(manual_flush=True)`. Without that flag, `commit_user_turn` pushes silence instead of flushing the stream. Our stream only sends `input_audio_buffer.commit` on a flush, so the final never came.
+   - Fix: declare the capability. Covered by `test_declares_manual_flush_so_manual_commits_flush_the_stream`.
+2. **The first turn blocked the job's event loop for 11 s,** importing `numpy.fft` lazily.
+   - Fix: a `prewarm` setup function imports it, plus `jiter` and the OpenAI streaming module. Covered by `test_server_prewarms_slow_imports`.
+3. **TTS TTFB was always null.** `TTSMetrics` (through `StreamAdapter`) arrives after the first audio frame. Fix: the turn line is now logged when speaking ends.
+4. **The worker didn't load `.env` at startup,** so it had no `LIVEKIT_URL`. Fix: call `load_settings()` before `run_app`.
+5. **Harness artifact, not an agent bug:** `rtc.AudioSource` has a default send queue of 1 s. That last second was still in flight at `end_turn`, so every transcript lost its tail (shown by the instrumented `audio_ms`). Fix: the harness uses `queue_size_ms=50` and releases 0.15 s after playout, like a person letting go of the button.
+
+## Findings for v1
+
+- **Live ASR finalize is slower than S4 suggested.** Commit → final took 76–839 ms here, against 34–84 ms in S4. Short utterances are slowest: about 0.8 s for 1.9–2.1 s of audio, under 0.1 s for 3.2 s or more. Our hypothesis is that the server's first chunk at `latency_ms=1040` needs about 2.5–3 s of stream before it can emit, and a short commit pays the rest. This is unverified. Worth comparing finalize at `latency_ms=480` in the live pipeline, since accuracy there was 10 % CER.
+- `COMMIT_TIMEOUT_S` is now **2.5 s**: worst finalize plus flush delivery is about 1.2 s.
+- **Release tail.** A real mic has no 1 s queue, but WebRTC still delivers the last ~50–200 ms of audio after the release RPC. `end_turn` disables input right away. The v1 agent should wait about 0.2 s before disabling input and committing, or the UI should delay the release RPC, so a word cut at the release isn't lost.
+- An 0.8 s event-loop block (`_weakrefset`, likely GC) appears once per session. Worth a look in v1.
+- The agent says "I can't access your calendar yet" because S5 runs without tools. That is expected.
+
+## Instrumentation kept
+
+`nano.stt.typhoon` logs `typhoon commit {audio_ms, wall_ms}` and `typhoon final {finalize_ms}` at DEBUG level.

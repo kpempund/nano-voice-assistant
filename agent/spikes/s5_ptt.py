@@ -74,6 +74,8 @@ async def publish_wav(source: rtc.AudioSource, path) -> None:
         if len(chunk) < step:
             chunk = np.pad(chunk, (0, step - len(chunk)))
         await source.capture_frame(rtc.AudioFrame(chunk.tobytes(), rate, 1, step))
+    await source.wait_for_playout()  # capture_frame returns while ~1 s is still queued
+    await asyncio.sleep(float(__import__("os").environ.get("S5_RELEASE_MARGIN_S", "0.15")))  # margin before release
 
 
 async def main() -> None:
@@ -112,7 +114,7 @@ async def main() -> None:
         if p.kind == rtc.ParticipantKind.PARTICIPANT_KIND_AGENT and not agent_identity.done():
             agent_identity.set_result(p.identity)
     agent = await asyncio.wait_for(agent_identity, timeout=30)
-    source = rtc.AudioSource(24000, 1)
+    source = rtc.AudioSource(24000, 1, queue_size_ms=50)  # a mic has no 1 s send queue
     await room.local_participant.publish_track(
         rtc.LocalAudioTrack.create_audio_track("mic", source),
         rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE),
@@ -132,7 +134,7 @@ async def main() -> None:
         t_release = time.perf_counter()
         audio.arm(t_release)
         heard = await rpc("end_turn")
-        first = await audio.wait_first_loud(timeout=20)
+        first = await audio.wait_first_loud(timeout=30)
         await audio.wait_silence(quiet_s=1.5, timeout=60)
         total = (first - t_release) * 1000 if first else None
         rows.append((pid, heard, total, " / ".join(transcripts)[-160:]))
@@ -142,7 +144,7 @@ async def main() -> None:
     await publish_wav(source, FIXTURES / "p1.wav")
     audio.arm(time.perf_counter())
     await rpc("end_turn")
-    first = await audio.wait_first_loud(timeout=20)
+    first = await audio.wait_first_loud(timeout=30)
     barge_ms = None
     if first:
         await asyncio.sleep(0.5)

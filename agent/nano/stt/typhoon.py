@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+import time
 from typing import Any
 
 import numpy as np
@@ -29,6 +31,7 @@ from livekit.agents.language import LanguageCode
 from livekit.agents.utils import AudioBuffer
 from websockets.asyncio.client import ClientConnection, connect
 
+logger = logging.getLogger("nano.stt.typhoon")
 _LANGUAGE = LanguageCode("th")
 _SUBPROTOCOL = "realtime"
 _APPEND = "input_audio_buffer.append"
@@ -47,7 +50,10 @@ class TyphoonSTT(stt.STT):
         commit_timeout: float = 3.0,
     ) -> None:
         super().__init__(
-            capabilities=stt.STTCapabilities(streaming=True, interim_results=True)
+            # manual_flush: the stream finalizes only on flush, so manual turn commits must flush
+            capabilities=stt.STTCapabilities(
+                streaming=True, interim_results=True, manual_flush=True
+            )
         )
         self._ws_url = ws_url
         self._latency_ms = latency_ms
@@ -159,6 +165,8 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
     async def _run(self) -> None:
         ws: ClientConnection | None = None
         reader: asyncio.Task[None] | None = None
+        sent_samples = 0
+        opened_at = 0.0
         completed: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
         async def read_events(conn: ClientConnection) -> None:
@@ -212,13 +220,17 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
             async for item in self._input_ch:
                 if isinstance(item, rtc.AudioFrame):
                     if ws is None:
+                        opened_at = time.perf_counter()
+                        sent_samples = 0
                         ws = await self._typhoon._open(self._conn_options)
                         self._event_ch.send_nowait(
                             stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
                         )
                         reader = asyncio.create_task(read_events(ws), name="typhoon-stt-reader")
                     raise_if_reader_failed()
-                    await send_frames(ws, self._to_server_rate(item))
+                    chunks = self._to_server_rate(item)
+                    sent_samples += sum(c.samples_per_channel for c in chunks)
+                    await send_frames(ws, chunks)
                     continue
 
                 # flush sentinel
@@ -231,7 +243,17 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                 except websockets.ConnectionClosed as e:
                     raise_if_reader_failed()
                     raise APIConnectionError(f"Typhoon ASR connection lost: {e}") from e
+                commit_at = time.perf_counter()
+                logger.debug(
+                    "typhoon commit",
+                    extra={"audio_ms": round(sent_samples / self._typhoon._sample_rate * 1000),
+                           "wall_ms": round((commit_at - opened_at) * 1000)},
+                )
                 transcript = await self._await_final(reader, completed)
+                logger.debug(
+                    "typhoon final",
+                    extra={"finalize_ms": round((time.perf_counter() - commit_at) * 1000)},
+                )
                 if transcript.strip():
                     self._event_ch.send_nowait(
                         stt.SpeechEvent(

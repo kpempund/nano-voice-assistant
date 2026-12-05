@@ -31,7 +31,7 @@ from nano.stt.typhoon import TyphoonSTT
 logger = logging.getLogger("nano")
 
 # S4 measures the real finalize latency; commit_timeout = p95 finalize x 2, min 2.0 s
-COMMIT_TIMEOUT_S = 1.5  # S4: finalize <= 84 ms; bound only for failures
+COMMIT_TIMEOUT_S = 2.5  # S5: live finalize up to ~0.86 s + flush delivery ~0.35 s
 STT_FLUSH_S = 0.2
 
 
@@ -44,7 +44,18 @@ class NanoAgent(Agent):
             raise StopResponse()
 
 
-server = AgentServer()
+
+
+def prewarm(proc: agents.JobProcess | None) -> None:
+    """Import modules that otherwise load lazily on the first turn and block the event loop
+    (S5: numpy.fft 11 s, jiter 0.1 s)."""
+    import importlib
+
+    for mod in ("numpy.fft", "jiter", "openai.lib.streaming.chat._completions"):
+        importlib.import_module(mod)
+
+
+server = AgentServer(setup_fnc=prewarm)
 
 
 @server.rtc_session()
@@ -73,6 +84,9 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     def _on_state(ev) -> None:
         if ev.new_state == "speaking" and timer.has("release") and not timer.has("first_audio"):
             timer.mark("first_audio")
+        elif ev.old_state == "speaking" and timer.has("first_audio") and not timer.has("logged"):
+            # logged when speech ends: TTS metrics arrive after the first audio frame
+            timer.mark("logged")
             logger.info(
                 "turn_latency %s",
                 json.dumps({"turn": turn["n"], **timer.summary(), "llm_ttft_ms": turn["llm_ttft_ms"], "tts_ttfb_ms": turn["tts_ttfb_ms"]}),

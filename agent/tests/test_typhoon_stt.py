@@ -135,3 +135,9 @@ async def test_real_container_transcribes_fixture():
     finals = [e for e in evs if e.type == T.FINAL_TRANSCRIPT]
     assert finals, "no final transcript"
     assert common.cer(p1_text, finals[-1].alternatives[0].text) < 0.35
+
+
+def test_declares_manual_flush_so_manual_commits_flush_the_stream():
+    # Without this, AgentSession.commit_user_turn pushes silence instead of flushing,
+    # and the stream never sends input_audio_buffer.commit (found in S5).
+    assert TyphoonSTT(ws_url="ws://unused").capabilities.manual_flush is True

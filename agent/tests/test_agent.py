@@ -18,3 +18,14 @@ async def test_non_empty_turn_proceeds():
         )
         is None
     )
+
+
+def test_server_prewarms_slow_imports():
+    # S5: lazy numpy.fft import blocked the job's event loop for 11 s on the first turn.
+    import sys
+
+    from nano import main
+
+    assert main.server.setup_fnc is main.prewarm
+    main.prewarm(None)
+    assert "numpy.fft" in sys.modules and "jiter" in sys.modules

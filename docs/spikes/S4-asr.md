@@ -46,5 +46,5 @@ At 480 the model makes real mistakes, for example วันศุกร์ (Frid
 ## Decisions applied
 
 - `ASR_LATENCY_MS` default 480 → **1040** (`nano/config.py`, `.env.example`).
-- `COMMIT_TIMEOUT_S` 3.0 → **1.5 s**. This only limits how long we wait when something fails; a normal turn finalizes in under 0.1 s.
+- `COMMIT_TIMEOUT_S` 3.0 → 1.5 s here, then raised to **2.5 s** after S5 measured live finalize up to 0.84 s (see S5-ptt.md).
 - The Typhoon plugin integration test passes against the live container.
