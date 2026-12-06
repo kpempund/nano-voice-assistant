@@ -59,3 +59,21 @@ The agent's LLM switched from DeepSeek via TokenMe to OpenAI `gpt-6-luna` (`reas
 - **Median release → first audio: 3.6 s** (was 8.5 s with DeepSeek). Barge-in stops the audio in 60 ms.
 - **The LLM is no longer the bottleneck** (0.7–1.1 s). TTS TTFB (Paxa via TokenMe) is the largest part: 1.0–2.4 s warm, and **8.2 s on the first request of a session**.
 - The 1.5 s target is still out of reach: the best turn was 2.7 s. The remaining levers are the TTS (Paxa's direct WebSocket, a warm-up request at session start) and sending only the first clause to TTS sooner.
+
+## Addendum: re-run with direct Paxa WebSocket TTS (2026-12-07)
+
+The agent's TTS switched from Paxa-via-TokenMe to `PaxaTTS` (`WS /v1/tts/live`, see S2b). LLM unchanged (`gpt-6-luna`).
+
+| turn | release → first audio | asr | LLM TTFT |
+|---|---|---|---|
+| 1 (cold) | 4.38 s | 1.13 s | 2.00 s |
+| 2 | 1.63 s | 0.23 s | 0.77 s |
+| 3 | 1.94 s | 0.37 s | 1.04 s |
+| 4 | 3.02 s | 0.66 s | 1.89 s |
+| 5 | 2.20 s | 0.04 s | 1.41 s |
+| 6 | 2.39 s | 0.93 s | 0.99 s |
+
+- **Median release → first audio: 2.5 s** (was 3.6 s with the TokenMe voice, 8.5 s originally). Best turn 1.6 s. The cold first turn is no longer anomalous (4.4 s, mostly the LLM). Barge-in stops the audio in 60 ms.
+- **The LLM's time to first token is the largest part now** (0.8–2.0 s inside the agent, against 0.64 s in the isolated S3b run; the persona prompt and varying load add to it), then ASR finalize.
+- **Free-tier rate limit hit:** one turn failed mid-reply with `{"type":"error","code":"rate_limited","retry_after":15}` (10 requests/min). The plugin raised `APIStatusError(429)` after partial audio, as designed. v1 needs a spoken apology and a paid plan or fewer clauses per reply.
+- `tts_ttfb_ms` in the `turn_latency` log is `null` for this streaming plugin (the TTS metric isn't emitted before speech ends); it should be read from the plugin's own timestamps in v1.

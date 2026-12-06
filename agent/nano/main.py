@@ -26,7 +26,7 @@ from nano.config import load_settings
 from nano.metrics import TurnTimer
 from nano.persona import build_instructions
 from nano.providers.openai_llm import make_llm
-from nano.providers.tokenme import make_tts
+from nano.providers.paxa import make_tts
 from nano.stt.typhoon import TyphoonSTT
 
 logger = logging.getLogger("nano")

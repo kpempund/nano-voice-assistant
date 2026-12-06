@@ -1,7 +1,7 @@
 from nano.config import load_settings
 from nano.providers.openai_llm import LLM_MODEL, make_llm
 
-S = load_settings({"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o"})
+S = load_settings({"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o", "PAXA_API_KEY": "p"})
 
 
 def test_llm_is_gpt_6_luna_on_openai_directly():

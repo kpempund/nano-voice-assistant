@@ -1,7 +1,7 @@
 from nano.config import load_settings
 from nano.providers.tokenme import make_raw_tts, make_tokenme_client
 
-S = load_settings({"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o"})
+S = load_settings({"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o", "PAXA_API_KEY": "p"})
 
 
 def test_client_has_base_url_and_custom_user_agent():

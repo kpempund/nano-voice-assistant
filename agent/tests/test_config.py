@@ -4,8 +4,9 @@ from nano.config import ConfigError, load_settings
 
 
 def test_load_settings_reads_env_with_defaults():
-    s = load_settings({"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o"})
-    assert s.tokenme_api_key == "k"
+    s = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p"})
+    assert s.paxa_api_key == "p"
+    assert s.tokenme_api_key == ""  # TokenMe is optional now (fallback only)
     assert s.openai_api_key == "o"
     assert s.tokenme_base_url == "https://api.tokenme.limited/api/v1"
     assert s.user_agent == "nano-voice-assistant/0.1.0"
@@ -20,16 +21,20 @@ def test_load_settings_reads_env_with_defaults():
 
 def test_env_overrides_defaults():
     s = load_settings(
-        {"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o", "ASR_WS_URL": "ws://asr:8000/v1/realtime", "ASR_LATENCY_MS": "80"}
+        {"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p", "ASR_WS_URL": "ws://asr:8000/v1/realtime", "ASR_LATENCY_MS": "80"}
     )
     assert s.asr_ws_url == "ws://asr:8000/v1/realtime" and s.asr_latency_ms == 80
 
 
-def test_missing_tokenme_key_raises():
-    with pytest.raises(ConfigError, match="TOKENME_API_KEY"):
-        load_settings({})
-
-
 def test_missing_openai_key_raises():
     with pytest.raises(ConfigError, match="OPENAI_API_KEY"):
-        load_settings({"TOKENME_API_KEY": "k"})
+        load_settings({"PAXA_API_KEY": "p"})
+
+
+def test_missing_paxa_key_raises():
+    with pytest.raises(ConfigError, match="PAXA_API_KEY"):
+        load_settings({"OPENAI_API_KEY": "o"})
+
+
+def test_tokenme_key_is_read_when_present():
+    assert load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p", "TOKENME_API_KEY": "t"}).tokenme_api_key == "t"
