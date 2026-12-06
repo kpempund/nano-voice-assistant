@@ -20,6 +20,9 @@ from spikes.s3_llm import CASES, SYSTEM, TOOLS
 MODELS = ["google/gemma-4-26b-a4b-it:free", "google/gemma-4-26b-a4b-it"]
 
 
+EXTRA: dict | None = None
+
+
 async def run_once(client: AsyncOpenAI, model: str, utterance: str):
     t0 = now_ms()
     first_any = ttft = None
@@ -32,6 +35,7 @@ async def run_once(client: AsyncOpenAI, model: str, utterance: str):
         tools=TOOLS,
         stream=True,
         max_tokens=400,
+        extra_body=EXTRA,
     )
     async for chunk in stream:
         if not chunk.choices:
@@ -94,6 +98,10 @@ async def main() -> None:
         base_url="https://openrouter.ai/api/v1",
         max_retries=0,
     )
+    global EXTRA
+    if os.environ.get("OR_PROVIDER_SORT"):  # e.g. latency | throughput | price
+        EXTRA = {"provider": {"sort": os.environ["OR_PROVIDER_SORT"]}}
+        print(f"provider routing: {EXTRA}")
     for m in sys.argv[1:] or MODELS:
         await bench(client, m)
 

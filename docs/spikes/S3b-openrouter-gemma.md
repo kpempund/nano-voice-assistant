@@ -19,3 +19,15 @@ Run 2026-12-07 with `uv run python -m spikes.s3b_openrouter`. Same system prompt
 ## Not done / needs your decision
 
 Swapping the LLM is your call (design §3 is unchanged). If you choose it, `make_llm` needs a small `openrouter` variant (`base_url=https://openrouter.ai/api/v1`, `OPENROUTER_API_KEY`).
+
+## Addendum: provider routing (OR_PROVIDER_SORT)
+
+OpenRouter's `provider.sort` makes no real difference (same 30-request test, 10/10 tools in every case):
+
+| routing | median TTFT | p90 | max |
+|---|---|---|---|
+| default | 838 ms | 1162 ms | 1968 ms |
+| `sort: latency` | 780 ms | 1331 ms | 2753 ms |
+| `sort: throughput` | 812 ms | 1892 ms | 3052 ms |
+
+The differences are within noise, so the default routing is fine.
