@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft v1 — decisions settled 2026-12-05, pending pre-build spikes (§13) |
+| Status | Draft v1.1 — decisions settled 2026-12-05; spikes S2–S5 run 2026-12-06/07 (results in §13.1); S1 (Google MCP) pending |
 | Scope | v1: Thai push-to-talk voice assistant with Google Calendar + Gmail over MCP, web frontend |
 | Later | Hands-free VAD, Drive, more MCP servers, desktop app |
 
@@ -13,7 +13,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 ## 2. Goals and non-goals
 
 **Goals (v1)**
-- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply.
+- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply. **Measured so far: median 3.6 s** (§5.5). The target needs a faster TTS, which is a pending decision (§13.1).
 - Calendar: list events, find free time, create/move/delete events. Gmail: search, read/summarize, draft, reply/send.
 - No write action ever runs without explicit confirmation **enforced in code**.
 - Adding a new integration is a config entry (an MCP server), not new agent code.
@@ -36,9 +36,9 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D3 | Agent runtime | Python, LiveKit Agents ≥ 1.9 (`uv`). |
 | D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
-| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (vendored upstream WS server) plus a thin custom LiveKit STT plugin. |
-| D7 | LLM | **`deepseek-ai/deepseek-v4.1-flash-1017`** via TokenMe (OpenAI-compatible). |
-| D8 | TTS | **`paxa/paxa-tts-flash-v2`** via TokenMe `audio.speech`, voice **`kaprao`** (male). Text is chunked by a Thai-aware splitter. Paxa's direct WebSocket API is the upgrade path. |
+| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (upstream WS server pinned in `services/asr`) plus a thin custom LiveKit STT plugin, at `latency_ms=1040` (S4). |
+| D7 | LLM | **OpenAI `gpt-6-luna`**, called directly with `reasoning_effort="none"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b). |
+| D8 | TTS | **`paxa/paxa-tts-flash-v2`** via TokenMe `audio.speech` (`wav`), voice **`kaprao`** (male). Text is chunked by a Thai-aware splitter. Time to first audio is 1–2.4 s warm and 8 s on a cold session (S2/S5). **Proposed, pending your decision:** Paxa's direct WebSocket API. |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
 | D11 | Google | **Google's official Workspace MCP servers** (Calendar, Gmail, People read-only), pending a spike. The fallback is `taylorwilsdon/google_workspace_mcp`. |
@@ -66,7 +66,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 └────────────┬─────────────┘                     │ agent/  LiveKit Agents worker (Py) │
              │ HTTP (token, OAuth, history)      │  - AgentSession (manual turns)     │
 ┌────────────▼─────────────┐   access token      │  - TyphoonSTT plugin ──WS──┐       │
-│ api/  FastAPI            │◄────────────────────│  - openai.LLM (TokenMe)    │       │
+│ api/  FastAPI            │◄────────────────────│  - openai.LLM (gpt-6-luna) │       │
 │  - LiveKit tokens        │   session JSON       │  - openai.TTS (TokenMe) + │       │
 │  - Google OAuth/refresh  │   (shared volume)    │    Thai splitter          │       │
 │  - SQLite (encrypted tok)│                     │  - MCP layer + confirm gate│       │
@@ -76,7 +76,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
                          Google official MCP (calendarmcp / gmailmcp /   ┌──────────────┐
                          peoplemcp .googleapis.com/mcp/v1)               │ services/asr │
                                                                          │ Typhoon 115M │
-                         TokenMe API (LLM + TTS)                         │ GPU, NeMo    │
+                         OpenAI (LLM) · TokenMe (TTS)                    │ GPU, NeMo    │
                                                                          └──────────────┘
 ```
 
@@ -109,24 +109,27 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 ```
 
 - Empty transcripts are dropped by `on_user_turn_completed`, which raises `StopResponse`.
+- **Release tail (S5):** WebRTC still delivers the last ~50–200 ms of audio after the release RPC. `end_turn` should wait ~0.2 s before disabling input and committing, so the last word isn't cut off.
+- The STT plugin **must declare `manual_flush=True`**. Otherwise `commit_user_turn` pushes silence instead of flushing and every commit times out (S5).
 - Tool turns longer than ~1 s get a short filler line (`ขอเช็คให้สักครู่ครับ`).
 
 ### 5.2 STT — Typhoon streaming-115M
 
-- **Model:** `typhoon-ai/typhoon-asr-streaming-115m`. Cache-aware FastConformer-RNNT, Thai, CC-BY-4.0. Streaming CER ≈ 19.4% on TVSpeech and 10.4% on GigaSpeech2 at 1040 ms chunks. **Chunk size: 480 ms** (TTFT ≈ 0.49 s).
+- **Model:** `typhoon-ai/typhoon-asr-streaming-115m`. Cache-aware FastConformer-RNNT, Thai, CC-BY-4.0. Streaming CER ≈ 19.4% on TVSpeech and 10.4% on GigaSpeech2 at 1040 ms chunks. **Chunk size: 1040 ms** (S4: median CER 0 % on our six phrases, against 10 % at 480 ms and unusable at 80 ms; finalize after `commit` costs the same at every size).
 - **Service:** upstream `server/realtime_asr_server.py` (FastAPI WS `/v1/realtime`, OpenAI-Realtime-style events: `input_audio_buffer.append` (base64 PCM16) / `commit` → `…transcription.delta` / `.completed`). It is a preview server with one stream per worker, which is acceptable for a single user. NeMo is installed from source at the pinned commit. Linux container with GPU passthrough via Docker Desktop/WSL2.
-- **Plugin (`agent/nano/stt/typhoon.py`):** a `stt.STT` with `streaming=True, interim_results=True`. It opens one WS per session and reconnects on error. Frames are sent as PCM16; the server resamples to 16 kHz. Interim deltas map to `INTERIM_TRANSCRIPT`. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`.
+- **Plugin (`agent/nano/stt/typhoon.py`):** a `stt.STT` with `streaming=True, interim_results=True`. It opens **one WS per utterance** (the server doesn't reset on `commit`) and closes it after the final. Clients must disable WS keepalive pings (`ping_interval=None`), because the first connection after a container start blocks the server while it loads the model. The agent should open a throwaway connection at worker start to warm it. Frames are sent as PCM16; the server resamples to 16 kHz. Interim deltas map to `INTERIM_TRANSCRIPT`. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`. The commit timeout is 2.5 s; live finalize was 0.08–0.84 s (S5), about 0.8 s for short utterances.
 - **Known limits:**
   - English words come out in Thai script, and numbers come out as Thai words. The LLM prompt says so explicitly.
   - Recipients and app names are resolved by lookup, never by spelling (D13).
 - **Upgrade paths:** `typhoon-asr-streaming-nemotron-0.6b` (CER ≈ 14.1% on TVSpeech), or a VAD-segmented offline `typhoon-asr-realtime` (≈ 10% CER). Both sit behind the same plugin interface.
 
-### 5.3 LLM — DeepSeek V4.1 Flash via TokenMe
+### 5.3 LLM — OpenAI `gpt-6-luna`
 
-- `livekit.plugins.openai.LLM(model="deepseek-ai/deepseek-v4.1-flash-1017", client=AsyncOpenAI(base_url="https://api.tokenme.limited/api/v1", api_key=TOKENME_API_KEY, default_headers={"User-Agent": "nano-voice-assistant/<ver>"}))`.
-- **TokenMe's firewall rejects the SDK's default User-Agent**, so a custom client is mandatory.
-- Streaming chat completions with tool calling. Thinking or reasoning mode is **disabled** if the model exposes it (spike S3).
-- `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
+- `livekit.plugins.openai.LLM(model="gpt-6-luna", reasoning_effort="none", client=AsyncOpenAI(api_key=OPENAI_API_KEY, max_retries=0))` (`agent/nano/providers/openai_llm.py`).
+- **`reasoning_effort="none"` is required.** On `/v1/chat/completions` this model accepts function tools only with it (other values return 400, and `minimal` isn't accepted). The model also needs `max_completion_tokens` instead of `max_tokens`. The LiveKit plugin doesn't know this model, so the setting is passed explicitly. Higher effort would mean the Responses API.
+- Measured (S3b): 9/10 correct first tool calls, median time to first token **643 ms** (p90 848 ms), no errors in 30 requests. The one miss looked up a contact before replying to an email, which is reasonable.
+- Alternatives measured: Gemma 4 26B A4B on OpenRouter (paid route 10/10, 838 ms; the free routes are rate-limited or return 503 about half the time) and DeepSeek V4.1 Flash via TokenMe (9/10, 2366 ms).
+- Streaming chat completions with tool calling. `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
 
 **Persona prompt (outline)**
 - You are Nano (นาโน), a male Thai assistant. You always end polite sentences with ครับ. You answer in short spoken Thai: 1–3 sentences, no markdown, no lists, and times and numbers phrased naturally.
@@ -138,7 +141,7 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 
 ### 5.4 TTS — Paxa TTS Flash v2 via TokenMe
 
-- `livekit.plugins.openai.TTS(model="paxa/paxa-tts-flash-v2", voice="kaprao", response_format="pcm", sample_rate=24000, client=<same TokenMe client>)`. Raw PCM at 24 kHz depends on TokenMe passing these through (spike S2). Otherwise use `mp3`, which the plugin decodes.
+- `livekit.plugins.openai.TTS(model="paxa/paxa-tts-flash-v2", voice="kaprao", response_format="wav", sample_rate=24000, client=<TokenMe client>)`. **TokenMe rejects `pcm`** (only mp3, opus or wav) and ignores `sample_rate` (output is always 24 kHz), so we use `wav`. **TokenMe's firewall rejects the OpenAI SDK's default User-Agent**, so the client sets `User-Agent: nano-voice-assistant/<ver>`. `language` is accepted.
 - The plugin is non-streaming (`streaming=False`), so LiveKit wraps it in a `StreamAdapter` with a sentence tokenizer.
 - **Thai-aware splitter (`agent/nano/tts/thai_tokenizer.py`):**
   - Split on `. ! ? ฯ …` and newlines, **plus whitespace between Thai clauses**.
@@ -146,16 +149,21 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
   - Enforce a max chunk of ~80 chars, falling back to a PyThaiNLP word boundary.
   - The first chunk may be shorter, so the first audio comes out sooner.
 - Paxa `language` stays at `auto`, so English words in Thai keep their English reading.
-- **Upgrade:** Paxa direct `wss://api.paxalabs.com/v1/tts/live` (streams text with `flush`/`cancel`) as a custom streaming TTS plugin. It removes the splitter and makes barge-in cancellation instant. This would need a separate Paxa key.
+- **Measured (S2/S5):** time to first byte has a median of 2.3 s in isolation (0.6–4.9 s, independent of text length). Inside the agent it is 1.0–2.4 s warm and **8.2 s for the first request of a session**, so v1 should send a throwaway request at session start.
+- **Pending:** how `kaprao` pronounces mixed Thai/English (`p6.wav`) hasn't been listened to yet.
+- **Upgrade (proposed to bring into v1):** Paxa direct `wss://api.paxalabs.com/v1/tts/live` (streams text with `flush`/`cancel`) as a custom streaming TTS plugin. It removes the splitter and makes barge-in cancellation instant. This would need a separate Paxa key.
 
-### 5.5 Latency budget (PTT release → first audio, typical ≤ 1.5 s)
+### 5.5 Latency budget (PTT release → first audio, target typical ≤ 1.5 s)
 
-| Stage | Budget |
-|---|---|
-| ASR finalize after release (480 ms chunks + flush) | 0.3 – 0.5 s |
-| LLM time to first token (TokenMe) | 0.4 – 0.6 s |
-| First Thai clause → first TTS audio | 0.3 – 0.4 s |
-| Transport / playout | ~0.1 s |
+| Stage | Budget | Measured (S5, `gpt-6-luna`, warm) |
+|---|---|---|
+| ASR finalize after release (flush) | 0.3 – 0.5 s | 0.06 – 0.9 s |
+| LLM time to first token | 0.4 – 0.6 s | 0.7 – 1.0 s |
+| First Thai clause → first TTS audio | 0.3 – 0.4 s | 1.0 – 2.4 s (**8.2 s cold**) |
+| Transport / playout | ~0.1 s | within the rest |
+| **Total** | **≤ 1.5 s** | **median 3.6 s, best 2.7 s** |
+
+The TTS is the largest part. The target is reachable only with a faster TTS (§13.1). The LLM is now within about 0.3 s of its budget.
 
 The agent records each stage per turn using LiveKit metrics plus its own timestamps. The values go to the UI dev overlay and the session JSON.
 
@@ -290,7 +298,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 ```json
 {
   "v": 1, "session_id": "…", "user_id": "me", "started_at": "…", "ended_at": "…",
-  "config": {"llm": "deepseek-ai/deepseek-v4.1-flash-1017", "tts_voice": "kaprao", "stt": "typhoon-asr-streaming-115m"},
+  "config": {"llm": "gpt-6-luna", "tts_voice": "kaprao", "stt": "typhoon-asr-streaming-115m"},
   "turns": [
     {"idx": 0, "user": {"final": "…", "interims": 7, "cancelled": false},
      "tool_calls": [{"server": "google_calendar", "tool": "list_events", "args": {}, "result_chars": 812, "ms": 640}],
@@ -325,7 +333,7 @@ nano-voice-assistant/
 └── .env.example
 ```
 
-**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TOKENME_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `INTERNAL_API_SECRET`, `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
+**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TOKENME_API_KEY` (TTS), `OPENAI_API_KEY` (LLM), `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `INTERNAL_API_SECRET`, `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
 
 ## 13. Spikes (do first)
 
@@ -336,6 +344,18 @@ nano-voice-assistant/
 | S3 | DeepSeek V4.1 Flash via TokenMe: tool-call reliability on our ~10 tools, how to disable thinking, and time to first token from Thailand | Correct tool choice on a scripted set, TTFT ≤ 600 ms | Tune the prompt or schemas. LLM swap only by the user's decision |
 | S4 | Typhoon streaming-115M in Docker on the RTX 4050 (fp32, NeMo from source): finalize latency after `commit`, and Thai accuracy on our phrases | Finalize ≤ 500 ms, usable transcripts | Try 80/1040 ms chunks or nemotron-0.6b |
 | S5 | Manual turns: does `commit_user_turn()` with our plugin's flush produce the final transcript promptly (`stt_flush_duration` tuned)? Does `start_turn` reliably interrupt TTS? | End-to-end PTT turn works with no extra delay | Adjust the plugin's flush handling |
+
+### 13.1 Spike results (2026-12-06/07)
+
+Details are in `docs/spikes/`.
+
+| ID | Result | Consequence |
+|---|---|---|
+| S1 | **Pending** (needs your Google OAuth client and one contact name; the script `agent/spikes/s1_google_mcp.py` is ready) | D11 stays as written until it runs |
+| S2 | **Fail** on latency: TTFB median 2.3 s (≤ 400 ms needed). `pcm` rejected → `wav`; `sample_rate` ignored. Mixed-reading check pending your listening | **Proposed:** Paxa direct WebSocket for v1. Needs a Paxa key. Your decision |
+| S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
+| S4 | **Pass:** finalize 34–104 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
+| S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency **fail**: median 3.6 s after the LLM switch | Four agent bugs fixed (§5.1, §5.2). Remaining time is the TTS |
 
 ## 14. Testing
 
@@ -355,19 +375,21 @@ nano-voice-assistant/
 | Official Google MCP doesn't support personal Gmail or elicitation | Spike S1 first; `workspace-mcp` fallback through config |
 | Google REST policy change (Feb 1, 2027) for direct-REST agents | The official MCP path avoids it. The fallback stays within Standard quotas for one user |
 | The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
-| The TokenMe or Paxa feature surface is unclear (pcm, stream) | Spike S2. The TTS sits behind LiveKit's interface |
+| TTS latency through TokenMe (1–2.4 s warm, 8 s cold) misses the 1.5 s target | **Realized (S2/S5).** Proposed: Paxa direct WebSocket; warm the TTS at session start. The TTS sits behind LiveKit's interface |
+| `gpt-6-luna` tool calls need `reasoning_effort="none"`, with no extended reasoning | Set explicitly in `make_llm` and covered by a test. Revisit via the Responses API if reasoning is needed |
 | An unofficial upstream ASR repo (personal GitHub account) | Vendor it at a pinned commit and keep a local copy |
 | The LLM confirms on an ambiguous "yes" | The confirm card shows exact details, actions expire in 60 s, and gate tests cover it |
 
 ## 16. Roadmap
 
 - **v1:** everything above (Calendar + Gmail + People lookup).
-- **v1.1:** Drive (search, summarize a doc), hands-free VAD mode (Silero, tuned silence; optionally A/B LiveKit turn detector `v1` on Thai), Paxa direct WebSocket TTS if latency needs it.
+- **v1.1:** Drive (search, summarize a doc), hands-free VAD mode (Silero, tuned silence; optionally A/B LiveKit turn detector `v1` on Thai). Paxa direct WebSocket TTS moves into v1 if you accept the S2 proposal.
 - **Later:** more MCP servers through config (router and handoffs past ~12 tools), cross-session memory, desktop app (Tauri vs Electron, global hotkey, wake word), remote access (TLS, TURN, auth).
 
 ## 17. References
 
 - Typhoon ASR: https://docs.opentyphoon.ai/en/asr/ · https://huggingface.co/typhoon-ai/typhoon-asr-streaming-115m · https://github.com/warit-s/typhoon-asr-streaming
+- OpenAI models: https://platform.openai.com/docs/models
 - Paxa TTS voices and API: https://paxalabs.com/docs/text-to-speech
 - LiveKit manual turns: https://docs.livekit.io/agents/logic/turns/ · turn detector languages (no Thai): https://docs.livekit.io/agents/logic/turns/turn-detector/ · MCP: https://docs.livekit.io/agents/logic/tools/mcp/ · Agents UI: https://docs.livekit.io/frontends/agents-ui/
 - Google Workspace MCP: https://developers.google.com/workspace/guides/configure-mcp-servers · tool list: https://developers.google.com/workspace/guides/mcp-server-tools.md.txt · policy: https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html
