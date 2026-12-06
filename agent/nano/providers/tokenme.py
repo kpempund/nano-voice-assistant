@@ -1,4 +1,4 @@
-"""TokenMe (OpenAI-compatible) clients for the LLM and TTS stages.
+"""TokenMe (OpenAI-compatible) client for the TTS stage (the LLM moved to nano.providers.openai_llm).
 
 TokenMe's firewall rejects the OpenAI SDK's default User-Agent, so every
 request goes through one client that sets ``settings.user_agent``.
@@ -13,7 +13,6 @@ from livekit.plugins import openai as lk_openai
 from nano.config import Settings
 from nano.tts.thai_tokenizer import ThaiSentenceTokenizer
 
-LLM_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"
 TTS_MODEL = "paxa/paxa-tts-flash-v2"
 TTS_VOICE = "kaprao"
 
@@ -25,10 +24,6 @@ def make_tokenme_client(settings: Settings) -> openai.AsyncOpenAI:
         default_headers={"User-Agent": settings.user_agent},
         max_retries=0,
     )
-
-
-def make_llm(settings: Settings) -> lk_openai.LLM:
-    return lk_openai.LLM(model=LLM_MODEL, client=make_tokenme_client(settings))
 
 
 def make_raw_tts(

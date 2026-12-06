@@ -10,8 +10,10 @@ import statistics
 from collections import Counter
 
 from nano.config import load_settings
-from nano.providers.tokenme import LLM_MODEL, make_tokenme_client
+from nano.providers.tokenme import make_tokenme_client
 from spikes.common import now_ms
+
+LLM_MODEL = "deepseek-ai/deepseek-v4.1-flash-1017"  # the S3 baseline; the agent now uses gpt-6-luna
 
 
 def _tool(name: str, desc: str, *params: str) -> dict:

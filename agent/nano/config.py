@@ -19,6 +19,7 @@ class ConfigError(RuntimeError):
 @dataclass(frozen=True)
 class Settings:
     tokenme_api_key: str
+    openai_api_key: str
     tokenme_base_url: str = "https://api.tokenme.limited/api/v1"
     user_agent: str = "nano-voice-assistant/0.1.0"
     livekit_url: str = "ws://localhost:7880"
@@ -40,6 +41,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if not api_key:
         raise ConfigError("Missing required setting TOKENME_API_KEY")
 
+    openai_key = env.get("OPENAI_API_KEY", "").strip()
+    if not openai_key:
+        raise ConfigError("Missing required setting OPENAI_API_KEY")
+
     overrides: dict[str, object] = {
         name: env[name.upper()] for name in _OPTIONAL_STR if env.get(name.upper())
     }
@@ -49,4 +54,4 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         except ValueError as e:
             raise ConfigError(f"ASR_LATENCY_MS must be an integer, got {latency!r}") from e
 
-    return Settings(tokenme_api_key=api_key, **overrides)  # type: ignore[arg-type]
+    return Settings(tokenme_api_key=api_key, openai_api_key=openai_key, **overrides)  # type: ignore[arg-type]

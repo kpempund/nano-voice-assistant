@@ -1,17 +1,13 @@
 from nano.config import load_settings
-from nano.providers.tokenme import make_llm, make_raw_tts, make_tokenme_client
+from nano.providers.tokenme import make_raw_tts, make_tokenme_client
 
-S = load_settings({"TOKENME_API_KEY": "k"})
+S = load_settings({"TOKENME_API_KEY": "k", "OPENAI_API_KEY": "o"})
 
 
 def test_client_has_base_url_and_custom_user_agent():
     c = make_tokenme_client(S)
     assert str(c.base_url) == "https://api.tokenme.limited/api/v1/"
     assert c.default_headers["User-Agent"] == "nano-voice-assistant/0.1.0"
-
-
-def test_llm_uses_deepseek_flash():
-    assert make_llm(S).model == "deepseek-ai/deepseek-v4.1-flash-1017"
 
 
 def test_raw_tts_is_paxa_pcm_24k():

@@ -42,3 +42,20 @@ The harness joins a room as a user and publishes fixtures `p1`–`p5` at real-ti
 ## Instrumentation kept
 
 `nano.stt.typhoon` logs `typhoon commit {audio_ms, wall_ms}` and `typhoon final {finalize_ms}` at DEBUG level.
+
+## Addendum: re-run with `gpt-6-luna` (2026-12-07)
+
+The agent's LLM switched from DeepSeek via TokenMe to OpenAI `gpt-6-luna` (`reasoning_effort="none"`, see S3b). Same harness, 5 phrases plus barge-in:
+
+| turn | release → first audio | asr | LLM TTFT | TTS TTFB |
+|---|---|---|---|---|
+| 1 (cold) | 12.03 s | 1.00 s | 1.10 s | **8.23 s** |
+| 2 | 3.13 s | 0.34 s | 0.98 s | 1.60 s |
+| 3 | 3.65 s | 0.34 s | 0.73 s | 2.37 s |
+| 4 | 2.67 s | 0.87 s | 0.68 s | 1.00 s |
+| 5 | 3.19 s | 0.06 s | 0.84 s | 1.75 s |
+| 6 | 3.70 s | 0.91 s | 0.74 s | 1.96 s |
+
+- **Median release → first audio: 3.6 s** (was 8.5 s with DeepSeek). Barge-in stops the audio in 60 ms.
+- **The LLM is no longer the bottleneck** (0.7–1.1 s). TTS TTFB (Paxa via TokenMe) is the largest part: 1.0–2.4 s warm, and **8.2 s on the first request of a session**.
+- The 1.5 s target is still out of reach: the best turn was 2.7 s. The remaining levers are the TTS (Paxa's direct WebSocket, a warm-up request at session start) and sending only the first clause to TTS sooner.
