@@ -11,7 +11,7 @@ Run 2026-12-07 with `uv run python -m spikes.s3b_openrouter`. Same system prompt
 ## Findings
 
 - **The free route can't be used in practice.** It was rate-limited upstream every time. A voice turn can't depend on that, so I measured the paid route of the same model.
-- **Paid Gemma 4 beats DeepSeek on both counts:** 10/10 tool choices (it checks contacts before emailing, and searches events before moving or cancelling one) and a TTFT 2.8× lower. No reasoning tokens are emitted. The no-tool reply was `สวัสดีครับ มีอีเมลจากพี่บอสที่ไหมครับ`-style, i.e. a short polite Thai sentence ending in ครับ.
+- **Paid Gemma 4 beats DeepSeek on both counts:** 10/10 tool choices (it checks contacts before emailing, and searches events before moving or cancelling one) and a TTFT 2.8× lower. No reasoning tokens are emitted. The no-tool reply to "สวัสดีครับนาโน" was `สวัสดีครับ มีอะไรให้ผมช่วยไหมครับ`: short, polite, ends in ครับ.
 - **It doesn't reach 1.5 s end to end yet:** TTFT 0.84 s plus ASR ≈ 0.1–0.8 s leaves almost nothing for TTS, whose own TTFB is still 2–7 s through TokenMe (S2). The LLM is no longer the bottleneck once this is swapped in; TTS is.
 - Cost is negligible (the whole run used about $0.002 of the key's $1 limit).
 - Caveat: n = 30 requests at one time of day; the max of about 2 s shows tail variance.
