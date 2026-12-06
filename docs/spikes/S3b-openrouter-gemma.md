@@ -31,3 +31,9 @@ OpenRouter's `provider.sort` makes no real difference (same 30-request test, 10/
 | `sort: throughput` | 812 ms | 1892 ms | 3052 ms |
 
 The differences are within noise, so the default routing is fine.
+
+## Addendum: free route with the user's own Google AI Studio key (BYOK)
+
+After adding a Google AI Studio key in OpenRouter, the 429s stop (responses carry `is_byok: true`) but Google answers **503 "This model is currently experiencing high demand"** on roughly half of the requests. A 12-request sample succeeded 6 times in about 1.0–3.2 s (small requests, no tools); the full benchmark (30 streamed requests with tools) failed 20 of 30 and scored 3/10 on the remaining answers.
+
+**Verdict: the free route is not usable for voice.** The failures are capacity on Google's side, not a rate limit of ours, so they can't be fixed by more quota. Use the paid route (`google/gemma-4-26b-a4b-it`, median TTFT 838 ms, 0 errors in 90 requests across three runs) or add a retry/fallback to it.
