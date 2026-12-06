@@ -1,0 +1,21 @@
+# S3b — Gemma 4 26B A4B via OpenRouter (LLM latency alternative)
+
+Run 2026-12-07 with `uv run python -m spikes.s3b_openrouter`. Same system prompt, 12 tools and 10 Thai cases as S3, 3 runs each (30 requests), streamed.
+
+| Model | Tool choice | Median TTFT | p90 | Min / max |
+|---|---|---|---|---|
+| `google/gemma-4-26b-a4b-it` (paid, $0.0000000675 per prompt token) | **10/10** | **838 ms** | 1162 ms | 620 / 1968 ms |
+| `google/gemma-4-26b-a4b-it:free` | not measurable | — | — | HTTP 429 "Provider returned error" on every attempt (4 tries over ~2 min) |
+| *DeepSeek V4.1 Flash via TokenMe (S3, for comparison)* | *9/10* | *2366 ms* | | |
+
+## Findings
+
+- **The free route can't be used in practice.** It was rate-limited upstream every time. A voice turn can't depend on that, so I measured the paid route of the same model.
+- **Paid Gemma 4 beats DeepSeek on both counts:** 10/10 tool choices (it checks contacts before emailing, and searches events before moving or cancelling one) and a TTFT 2.8× lower. No reasoning tokens are emitted. The no-tool reply was `สวัสดีครับ มีอีเมลจากพี่บอสที่ไหมครับ`-style, i.e. a short polite Thai sentence ending in ครับ.
+- **It doesn't reach 1.5 s end to end yet:** TTFT 0.84 s plus ASR ≈ 0.1–0.8 s leaves almost nothing for TTS, whose own TTFB is still 2–7 s through TokenMe (S2). The LLM is no longer the bottleneck once this is swapped in; TTS is.
+- Cost is negligible (the whole run used about $0.002 of the key's $1 limit).
+- Caveat: n = 30 requests at one time of day; the max of about 2 s shows tail variance.
+
+## Not done / needs your decision
+
+Swapping the LLM is your call (design §3 is unchanged). If you choose it, `make_llm` needs a small `openrouter` variant (`base_url=https://openrouter.ai/api/v1`, `OPENROUTER_API_KEY`).
