@@ -37,3 +37,18 @@ The differences are within noise, so the default routing is fine.
 After adding a Google AI Studio key in OpenRouter, the 429s stop (responses carry `is_byok: true`) but Google answers **503 "This model is currently experiencing high demand"** on roughly half of the requests. A 12-request sample succeeded 6 times in about 1.0–3.2 s (small requests, no tools); the full benchmark (30 streamed requests with tools) failed 20 of 30 and scored 3/10 on the remaining answers.
 
 **Verdict: the free route is not usable for voice.** The failures are capacity on Google's side, not a rate limit of ours, so they can't be fixed by more quota. Use the paid route (`google/gemma-4-26b-a4b-it`, median TTFT 838 ms, 0 errors in 90 requests across three runs) or add a retry/fallback to it.
+
+## Addendum: OpenAI `gpt-6-luna` direct (user request)
+
+Run with `S3B_PROVIDER=openai OPENAI_EFFORT=none uv run python -m spikes.s3b_openrouter gpt-6-luna`. Same 30 streamed requests with the 12 tools.
+
+| model | effort | tool choice | median TTFT | p90 | min / max | errors |
+|---|---|---|---|---|---|---|
+| `gpt-6-luna` | `none` | 9/10 | **643 ms** | 848 ms | 539 / 1507 ms | 0 |
+| `gpt-6-luna` | default or `low` | not usable | | | | HTTP 400 |
+| `google/gemma-4-26b-a4b-it` (paid, from above) | n/a | 10/10 | 838 ms | 1162 ms | 620 / 1968 ms | 0 |
+
+- **Tool calls need `reasoning_effort: "none"` on `/v1/chat/completions`.** Any other setting returns 400 ("Function tools with reasoning_effort are not supported… use /v1/responses or set reasoning_effort to 'none'"). `minimal` is not accepted either. The model also rejects `max_tokens` and needs `max_completion_tokens`. Using higher effort would mean moving to the Responses API.
+- **The one miss** was "ตอบกลับอีเมลของคุณสมชายว่ารับทราบครับ" (reply to Somchai's email): it called `search_contacts` in all three runs where S3 expects `search_threads`. That is arguably a sensible first step (resolve who "คุณสมชาย" is), so treat it as a test-case ambiguity rather than a real failure.
+- **Greeting reply:** `สวัสดีครับ ยินดีช่วยครับ`: short, polite, ends in ครับ.
+- Caveat: n = 30 requests at one time of day.

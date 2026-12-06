@@ -21,6 +21,7 @@ MODELS = ["google/gemma-4-26b-a4b-it:free", "google/gemma-4-26b-a4b-it"]
 
 
 EXTRA: dict | None = None
+TOKEN_PARAM: dict = {"max_tokens": 400}
 
 
 async def run_once(client: AsyncOpenAI, model: str, utterance: str):
@@ -34,7 +35,7 @@ async def run_once(client: AsyncOpenAI, model: str, utterance: str):
         messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": utterance}],
         tools=TOOLS,
         stream=True,
-        max_tokens=400,
+        **TOKEN_PARAM,
         extra_body=EXTRA,
     )
     async for chunk in stream:
@@ -42,7 +43,7 @@ async def run_once(client: AsyncOpenAI, model: str, utterance: str):
             continue
         d = chunk.choices[0].delta
         extra = d.model_extra or {}
-        if extra.get("reasoning") or extra.get("reasoning_content"):
+        if extra.get("reasoning") or extra.get("reasoning_content") or extra.get("reasoning_details"):
             reasoning = True
             first_any = first_any or now_ms() - t0
         if d.content or d.tool_calls:
@@ -93,12 +94,19 @@ async def bench(client: AsyncOpenAI, model: str) -> None:
 
 async def main() -> None:
     load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
-    client = AsyncOpenAI(
-        api_key=os.environ["OPENROUTER_API_KEY"],
-        base_url="https://openrouter.ai/api/v1",
-        max_retries=0,
-    )
-    global EXTRA
+    global EXTRA, TOKEN_PARAM
+    if os.environ.get("S3B_PROVIDER") == "openai":  # direct OpenAI: S3B_PROVIDER=openai [OPENAI_EFFORT=none|low|...]
+        client = AsyncOpenAI(api_key=os.environ["OPENAI_API_KEY"], max_retries=0)
+        TOKEN_PARAM = {"max_completion_tokens": 400}
+        if eff := os.environ.get("OPENAI_EFFORT"):
+            EXTRA = {"reasoning_effort": eff}
+            print(f"openai reasoning_effort={eff}")
+    else:
+        client = AsyncOpenAI(
+            api_key=os.environ["OPENROUTER_API_KEY"],
+            base_url="https://openrouter.ai/api/v1",
+            max_retries=0,
+        )
     if os.environ.get("OR_PROVIDER_SORT"):  # e.g. latency | throughput | price
         EXTRA = {"provider": {"sort": os.environ["OR_PROVIDER_SORT"]}}
         print(f"provider routing: {EXTRA}")
