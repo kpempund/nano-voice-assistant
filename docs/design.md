@@ -38,7 +38,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
 | D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (upstream WS server pinned in `services/asr`) plus a thin custom LiveKit STT plugin, at `latency_ms=1040` (S4). |
 | D7 | LLM | **OpenAI `gpt-6-luna`**, called directly with `reasoning_effort="none"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b). |
-| D8 | TTS | **`paxa/paxa-tts-flash-v2`** via TokenMe `audio.speech` (`wav`), voice **`kaprao`** (male). Text is chunked by a Thai-aware splitter. Time to first audio is 1–2.4 s warm and 8 s on a cold session (S2/S5). **Proposed, pending your decision:** Paxa's direct WebSocket API. |
+| D8 | TTS | **`paxa/paxa-tts-flash-v2`** via TokenMe `audio.speech` (`wav`), voice **`kaprao`** (male). Text is chunked by a Thai-aware splitter. Time to first audio is 1–2.4 s warm and 8 s on a cold session (S2/S5). **Proposed, pending your go-ahead:** Paxa's direct API, measured at ~100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
 | D11 | Google | **Google's official Workspace MCP servers** (Calendar, Gmail, People read-only), pending a spike. The fallback is `taylorwilsdon/google_workspace_mcp`. |
@@ -352,7 +352,7 @@ Details are in `docs/spikes/`.
 | ID | Result | Consequence |
 |---|---|---|
 | S1 | **Pending** (needs your Google OAuth client and one contact name; the script `agent/spikes/s1_google_mcp.py` is ready) | D11 stays as written until it runs |
-| S2 | **Fail** on latency: TTFB median 2.3 s (≤ 400 ms needed). `pcm` rejected → `wav`; `sample_rate` ignored. Mixed-reading check pending your listening | **Proposed:** Paxa direct WebSocket for v1. Needs a Paxa key. Your decision |
+| S2 | **Fail** via TokenMe: TTFB median 2.3 s (≤ 400 ms needed). **S2b pass** calling Paxa directly: median ~100 ms over HTTP stream or WebSocket, `pcm` works. Free tier: 10 requests/min, 1 concurrent. Mixed-reading check pending your listening | **Proposed:** build a direct Paxa streaming TTS plugin for v1 (you have the key). Awaiting your go-ahead |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
 | S4 | **Pass:** finalize 34–104 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
 | S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency **fail**: median 3.6 s after the LLM switch | Four agent bugs fixed (§5.1, §5.2). Remaining time is the TTS |
