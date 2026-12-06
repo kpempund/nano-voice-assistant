@@ -111,7 +111,7 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - Empty transcripts are dropped by `on_user_turn_completed`, which raises `StopResponse`.
 - **Release tail (S5):** WebRTC still delivers the last ~50–200 ms of audio after the release RPC. `end_turn` should wait ~0.2 s before disabling input and committing, so the last word isn't cut off.
 - The STT plugin **must declare `manual_flush=True`**. Otherwise `commit_user_turn` pushes silence instead of flushing and every commit times out (S5).
-- Tool turns longer than ~1 s get a short filler line (`ขอเช็คให้สักครู่ครับ`).
+- **Filler before tool calls (decided 2026-12-07, S3c):** the persona tells the model to say one short Thai phrase (such as `ขอเช็คให้สักครู่ครับ`, saying only that it is checking) before any tool call. LiveKit speaks that text, runs the tool while it plays, then asks the model again with the result and speaks the answer (up to `max_tool_steps`). Measured: 27/27 with the instruction against 0/27 without; the first spoken word comes at ~0.5 s instead of ≥ 1.6 s + tool time; tool choice is not worse (50 vs 45 exact matches of 54); cost +22 % (about $0.03 per 1,000 tool turns). A code-side fixed filler for tool calls slower than ~1 s stays as a fallback if the model skips it.
 
 ### 5.2 STT — Typhoon streaming-115M
 
@@ -130,6 +130,8 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - Measured (S3b): 9/10 correct first tool calls, median time to first token **643 ms** (p90 848 ms), no errors in 30 requests. The one miss looked up a contact before replying to an email, which is reasonable.
 - Alternatives measured: Gemma 4 26B A4B on OpenRouter (paid route 10/10, 838 ms; the free routes are rate-limited or return 503 about half the time) and DeepSeek V4.1 Flash via TokenMe (9/10, 2366 ms).
 - Streaming chat completions with tool calling. `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
+- **Reasoning effort (S3c):** `none` is kept. `low` needs the Responses API for tools, uses only 10–16 reasoning tokens per call, doesn't improve tool choice, costs 13 % more and has a worse p90. Cost at the third-party list price ($0.10/M input, $0.50/M output) is about $0.15–$0.20 per 1,000 tool turns.
+- **Times and numbers:** the model sometimes writes times as digits ("10:00–11:00 น."); the persona must say to phrase them in words.
 
 **Persona prompt (outline)**
 - You are Nano (นาโน), a male Thai assistant. You always end polite sentences with ครับ. You answer in short spoken Thai: 1–3 sentences, no markdown, no lists, and times and numbers phrased naturally.
@@ -137,6 +139,8 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - User transcripts come from Thai ASR, so English words may be in Thai script and numbers spelled out. Interpret them generously.
 - You never ask the user to spell email addresses. Look up people by name.
 - Writes need confirmation. Read back a short summary and wait.
+- Before any tool call, say one short phrase that you are checking (nothing more), then call the tool.
+- Say times and numbers in words, and end every answer with ครับ.
 - Static profile: user name, timezone `Asia/Bangkok`, primary calendar, and today's date, injected per session.
 
 ### 5.4 TTS — Paxa TTS Flash v2, direct WebSocket
@@ -357,13 +361,15 @@ Details are in `docs/spikes/`.
 | S1 | **Pending** (needs your Google OAuth client and one contact name; the script `agent/spikes/s1_google_mcp.py` is ready) | D11 stays as written until it runs |
 | S2 | **Fail** via TokenMe: TTFB median 2.3 s. **S2b pass** calling Paxa directly: median ~100 ms over WS or HTTP stream. Mixed-reading check pending your listening | D8 revised to direct Paxa WebSocket (done). Free tier limits 10 requests/min, 1 concurrent |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
+| S3c | `gpt-6-luna` effort none vs low × a spoken filler: `none` kept; the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
 | S4 | **Pass:** finalize 34–104 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
 | S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency: median 2.5 s with `gpt-6-luna` + direct Paxa (8.5 s originally) | Four agent bugs fixed (§5.1, §5.2). Target 1.5 s not yet met |
 
 ## 14. Testing
 
 - **Agent behaviour (pytest, LiveKit test harness, text mode, MCP mocked):**
-  - Tool selection for scripted Thai requests.
+  - Tool selection for scripted Thai requests, **repeated several times per case** (S3c: the create-event case flips between `create_event` and `suggest_time`).
+  - A filler phrase is spoken before each tool call.
   - **The gate invariant:** writes never execute without confirm, and they expire, cancel, and replace correctly.
   - Recipient lookup is used instead of dictated addresses.
   - Replies are short Thai ending with ครับ (LLM judge).
