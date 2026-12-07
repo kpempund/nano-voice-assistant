@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from nano_api.config import ApiSettings, load_api_settings
 from nano_api.google import GoogleConnection
 from nano_api.routes import connections as connections_routes
+from nano_api.routes import health as health_routes
 from nano_api.routes import sessions as sessions_routes
 from nano_api.routes import settings as settings_routes
 from nano_api.routes import token as token_routes
@@ -43,6 +44,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(settings_routes.router)
     app.include_router(sessions_routes.router)
     app.include_router(connections_routes.router)
+    app.include_router(health_routes.router)
 
     return app
 
