@@ -52,8 +52,29 @@ def prewarm(proc: agents.JobProcess | None) -> None:
     (S5: numpy.fft 11 s, jiter 0.1 s)."""
     import importlib
 
-    for mod in ("numpy.fft", "jiter", "openai.lib.streaming.chat._completions"):
+    for mod in (
+        "numpy.fft",
+        "jiter",
+        "openai.lib.streaming.responses",  # the agent streams through the Responses API
+        "openai.resources.responses",
+    ):
         importlib.import_module(mod)
+
+
+# AgentSession closes itself once unrecoverable errors exceed max_unrecoverable_errors (default 3;
+# the STT count resets only on a transcript). With max_retry=0 every failed ASR connection is
+# unrecoverable, so a down ASR would close the session within about one held turn. Make an outage
+# fail the turn instead: the next turn works as soon as the ASR is back. (The cap is shared with
+# llm/tts, whose counts reset when the agent speaks.)
+MAX_UNRECOVERABLE_ERRORS = 1000
+
+
+def session_connect_options() -> SessionConnectOptions:
+    return SessionConnectOptions(
+        # fail fast when the single-stream ASR is down/busy instead of ~6 s of retries
+        stt_conn_options=APIConnectOptions(max_retry=0, timeout=5.0),
+        max_unrecoverable_errors=MAX_UNRECOVERABLE_ERRORS,
+    )
 
 
 server = AgentServer(setup_fnc=prewarm)
@@ -67,8 +88,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         llm=make_llm(s),
         tts=make_tts(s),
         turn_handling=TurnHandlingOptions(turn_detection="manual"),
-        # fail fast when the single-stream ASR is down/busy instead of ~6 s of retries
-        conn_options=SessionConnectOptions(stt_conn_options=APIConnectOptions(max_retry=0, timeout=5.0)),
+        conn_options=session_connect_options(),
     )
     timer = TurnTimer()
     turn = {"n": 0, "llm_ttft_ms": None, "tts_ttfb_ms": None}
@@ -80,6 +100,11 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             turn["llm_ttft_ms"] = round(m.ttft * 1000)
         elif isinstance(m, metrics.TTSMetrics) and turn["tts_ttfb_ms"] is None:
             turn["tts_ttfb_ms"] = round(m.ttfb * 1000)
+
+    @session.on("error")
+    def _on_error(ev) -> None:
+        # an ASR/LLM/TTS failure fails the turn (the session stays open); make it visible
+        logger.warning("%s: %s (recoverable=%s)", ev.error.type, ev.error.error, ev.error.recoverable)
 
     @session.on("agent_state_changed")
     def _on_state(ev) -> None:

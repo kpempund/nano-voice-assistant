@@ -153,6 +153,13 @@ class TyphoonSTT(stt.STT):
         return TyphoonRecognizeStream(stt=self, conn_options=conn_options)
 
 
+def _empty_final() -> stt.SpeechEvent:
+    return stt.SpeechEvent(
+        type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+        alternatives=[stt.SpeechData(language=_LANGUAGE, text="")],
+    )
+
+
 class TyphoonRecognizeStream(stt.RecognizeStream):
     def __init__(self, *, stt: TyphoonSTT, conn_options: APIConnectOptions) -> None:
         # Resampling is done in `_run`, not by the base class: the base class flushes its
@@ -236,7 +243,11 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                 # flush sentinel
                 tail = self._flush_resampler()
                 if ws is None or reader is None:
-                    continue  # no open utterance: nothing to finalize
+                    # No open utterance (a tap with no audio). Still emit an empty final: LiveKit's
+                    # commit_user_turn waits for a FINAL_TRANSCRIPT event and would otherwise block
+                    # for the whole transcript_timeout; it ignores an empty transcript afterwards.
+                    self._event_ch.send_nowait(_empty_final())
+                    continue
                 await send_frames(ws, tail)
                 try:
                     await ws.send(json.dumps({"type": _COMMIT}))
@@ -254,13 +265,15 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                     "typhoon final",
                     extra={"finalize_ms": round((time.perf_counter() - commit_at) * 1000)},
                 )
-                if transcript.strip():
-                    self._event_ch.send_nowait(
-                        stt.SpeechEvent(
-                            type=stt.SpeechEventType.FINAL_TRANSCRIPT,
-                            alternatives=[stt.SpeechData(language=_LANGUAGE, text=transcript)],
-                        )
+                # always emitted, even when empty: it resolves LiveKit's commit wait (see above)
+                self._event_ch.send_nowait(
+                    stt.SpeechEvent(
+                        type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+                        alternatives=[
+                            stt.SpeechData(language=_LANGUAGE, text=transcript.strip())
+                        ],
                     )
+                )
                 self._event_ch.send_nowait(stt.SpeechEvent(type=stt.SpeechEventType.END_OF_SPEECH))
                 await close_utterance()
         finally:

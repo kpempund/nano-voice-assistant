@@ -42,8 +42,12 @@ async def run_utterances(
             for frame in frames(seconds):
                 stream.push_frame(frame)
             stream.flush()
-        stream.end_input()
-        return await collect(stream)
+        stream.end_input()  # end_input() sends one more flush: an empty final when idle
+        evs = await collect(stream)
+        if evs and evs[-1].type == T.FINAL_TRANSCRIPT and not evs[-1].alternatives[0].text:
+            if len(evs) > 1 and evs[-2].type == T.END_OF_SPEECH:
+                evs.pop()  # drop only the trailing end_input() artifact
+        return evs
     finally:
         await stream.aclose()
 
@@ -62,10 +66,13 @@ async def test_stream_emits_interim_then_final():
         assert abs(srv.audio_bytes[0] - 16000 * 2 // 2) <= 16000 * 2 // 100  # 0.5 s ±10 ms
 
 
-async def test_empty_commit_emits_no_final():
+async def test_empty_commit_emits_empty_final():
+    # LiveKit's commit_user_turn waits for a FINAL_TRANSCRIPT event (even an empty one) and
+    # otherwise blocks for the whole transcript_timeout; it ignores empty text afterwards.
     async with FakeTyphoonServer(final_transcript="") as srv:
-        types = [e.type for e in await run_utterances(TyphoonSTT(ws_url=srv.url), [0.2])]
-        assert T.FINAL_TRANSCRIPT not in types and types[-1] == T.END_OF_SPEECH
+        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.2])
+        assert [e.type for e in evs][-2:] == [T.FINAL_TRANSCRIPT, T.END_OF_SPEECH]
+        assert evs[-2].alternatives[0].text == ""
 
 
 async def test_each_utterance_uses_new_connection():
@@ -87,8 +94,12 @@ async def test_recognize_batch_returns_final_transcript():
 
 async def test_flush_without_audio_opens_no_connection():
     async with FakeTyphoonServer(final_transcript="x") as srv:
-        await run_utterances(TyphoonSTT(ws_url=srv.url), [0.0])
+        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.0])
         assert srv.connections == 0
+        # a tap with no audio still resolves the commit wait with an empty final
+        assert evs and all(
+            e.type == T.FINAL_TRANSCRIPT and e.alternatives[0].text == "" for e in evs
+        )
 
 
 async def test_server_busy_raises_api_error():

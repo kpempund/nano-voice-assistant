@@ -3,6 +3,11 @@
 Needs: `asr` + `livekit` compose services and `uv run python -m nano.main dev`.
 
     uv run python -m spikes.s5_ptt
+
+Manual scenario not automated here: "ASR stopped". Run `docker compose stop asr`, hold PTT
+for a few seconds (twice), then `docker compose start asr` and check that the next turn works
+without reconnecting (an ASR outage must fail the turn, not close the AgentSession; see
+`nano.main.MAX_UNRECOVERABLE_ERRORS`).
 """
 
 from __future__ import annotations
@@ -125,6 +130,13 @@ async def main() -> None:
         return await room.local_participant.perform_rpc(
             destination_identity=agent, method=method, payload="", response_timeout=15.0
         )
+
+    # empty tap: press and release at once. end_turn must return quickly (an empty final
+    # resolves LiveKit's commit wait); without it, it blocks for the 2.5 s commit timeout.
+    await rpc("start_turn")
+    t_tap = time.perf_counter()
+    heard = await rpc("end_turn")
+    print(f"empty tap: end_turn returned {heard!r} in {(time.perf_counter() - t_tap) * 1000:.0f} ms (want < 500)")
 
     rows = []
     for pid, text in PHRASES[:5]:
