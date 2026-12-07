@@ -1,20 +1,29 @@
-"""OpenAI LLM stage (design D-LLM, revised after S3b): gpt-6-luna called directly."""
+"""OpenAI LLM stage: gpt-6-luna on the Responses API, reasoning effort "low" (S3c).
+
+Why Responses: on /v1/chat/completions gpt-6-luna accepts function tools only with
+reasoning_effort="none"; "low" with tools works only on /v1/responses (S3b, S3c).
+"""
 
 from __future__ import annotations
 
-import openai
 from livekit.plugins import openai as lk_openai
+from openai.types import Reasoning
 
 from nano.config import Settings
 
 LLM_MODEL = "gpt-6-luna"
+REASONING_EFFORT = "low"
+MAX_OUTPUT_TOKENS = 500  # spoken replies are short; this also bounds reasoning tokens
 
 
-def make_llm(settings: Settings) -> lk_openai.LLM:
-    # S3b: on /v1/chat/completions gpt-6-luna accepts function tools only with
-    # reasoning_effort="none"; the livekit plugin doesn't know this model, so set it explicitly.
-    return lk_openai.LLM(
+def make_llm(settings: Settings, *, use_websocket: bool = True) -> lk_openai.responses.LLM:
+    return lk_openai.responses.LLM(
         model=LLM_MODEL,
-        reasoning_effort="none",
-        client=openai.AsyncOpenAI(api_key=settings.openai_api_key, max_retries=0),
+        api_key=settings.openai_api_key,
+        reasoning=Reasoning(effort=REASONING_EFFORT),
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        # Don't let OpenAI keep the conversation (calendar and mail content): the full context is
+        # sent each turn instead of a previous_response_id.
+        store=False,
+        use_websocket=use_websocket,
     )

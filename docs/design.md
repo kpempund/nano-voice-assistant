@@ -37,7 +37,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
 | D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (upstream WS server pinned in `services/asr`) plus a thin custom LiveKit STT plugin, at `latency_ms=1040` (S4). |
-| D7 | LLM | **OpenAI `gpt-6-luna`**, called directly with `reasoning_effort="none"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b). |
+| D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). |
 | D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
@@ -125,12 +125,14 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 
 ### 5.3 LLM — OpenAI `gpt-6-luna`
 
-- `livekit.plugins.openai.LLM(model="gpt-6-luna", reasoning_effort="none", client=AsyncOpenAI(api_key=OPENAI_API_KEY, max_retries=0))` (`agent/nano/providers/openai_llm.py`).
-- **`reasoning_effort="none"` is required.** On `/v1/chat/completions` this model accepts function tools only with it (other values return 400, and `minimal` isn't accepted). The model also needs `max_completion_tokens` instead of `max_tokens`. The LiveKit plugin doesn't know this model, so the setting is passed explicitly. Higher effort would mean the Responses API.
+- `livekit.plugins.openai.responses.LLM(model="gpt-6-luna", reasoning=Reasoning(effort="low"), max_output_tokens=500, store=False, use_websocket=True)` (`agent/nano/providers/openai_llm.py`). **Decision (you, 2026-12-07): Responses API with `low` effort.**
+- **Why the Responses API:** on `/v1/chat/completions` this model accepts function tools only with `reasoning_effort="none"` (other values return 400, and `minimal` isn't accepted); `low` with tools works only on `/v1/responses`.
+- **`store=False`:** OpenAI doesn't keep the conversation (calendar and mail content); the plugin sends the full context each turn instead of a `previous_response_id`. **`max_output_tokens=500`** bounds a reply and its reasoning.
+- **Transport:** the plugin's Responses client defaults to a persistent WebSocket (prewarmed at session start). A quick check through the plugin showed WebSocket and plain HTTPS about equal (median first output 700 ms against 673 ms, 4 warm turns each, `low`, persona prompt, one tool); `make_llm(..., use_websocket=False)` switches to HTTPS.
 - Measured (S3b): 9/10 correct first tool calls, median time to first token **643 ms** (p90 848 ms), no errors in 30 requests. The one miss looked up a contact before replying to an email, which is reasonable.
 - Alternatives measured: Gemma 4 26B A4B on OpenRouter (paid route 10/10, 838 ms; the free routes are rate-limited or return 503 about half the time) and DeepSeek V4.1 Flash via TokenMe (9/10, 2366 ms).
-- Streaming chat completions with tool calling. `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
-- **Reasoning effort (S3c):** `none` is kept. `low` needs the Responses API for tools, uses only 10–16 reasoning tokens per call, doesn't improve tool choice, costs 13 % more and has a worse p90. `medium` (63–75 reasoning tokens) doubles the time to first output without the filler (1.05 s against 0.57 s), costs 34–40 % more and gives the same tool choice. Cost at the third-party list price ($0.10/M input, $0.50/M output) is about $0.15–$0.20 per 1,000 tool turns.
+- Streaming responses with tool calling. `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
+- **Reasoning effort (S3c):** measured `none`, `low` and `medium`; you chose `low`. `low` uses 12–16 reasoning tokens per call, scored the same as `none` on tool choice when the acceptable first steps are scored fairly (60/60 each), and costs about 6–11 % more with similar latency (median first output 582 ms against 647 ms in the rescored run). `none` would have kept the chat endpoint; it was not chosen. `medium` (63–75 reasoning tokens) doubles the time to first output without the filler (1.05 s against 0.57 s), costs 34–40 % more and gives the same tool choice. Cost at the third-party list price ($0.10/M input, $0.50/M output) is about $0.15–$0.20 per 1,000 tool turns.
 - **Times and numbers:** the model sometimes writes times as digits ("10:00–11:00 น."); the persona must say to phrase them in words.
 
 **Persona prompt (outline)**
@@ -361,7 +363,7 @@ Details are in `docs/spikes/`.
 | S1 | **Pending** (needs your Google OAuth client and one contact name; the script `agent/spikes/s1_google_mcp.py` is ready) | D11 stays as written until it runs |
 | S2 | **Fail** via TokenMe: TTFB median 2.3 s. **S2b pass** calling Paxa directly: median ~100 ms over WS or HTTP stream. Mixed-reading check pending your listening | D8 revised to direct Paxa WebSocket (done). Free tier limits 10 requests/min, 1 concurrent |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
-| S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` kept; the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
+| S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` and `low` equal (you chose `low` on Responses); the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
 | S4 | **Pass:** finalize 34–104 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
 | S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency: median 2.5 s with `gpt-6-luna` + direct Paxa (8.5 s originally) | Four agent bugs fixed (§5.1, §5.2). Target 1.5 s not yet met |
 
@@ -386,7 +388,7 @@ Details are in `docs/spikes/`.
 | The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
 | TTS latency through TokenMe (2.3 s) missed the 1.5 s target | **Realized and fixed:** direct Paxa WebSocket (~100 ms). The TTS sits behind LiveKit's interface |
 | Paxa free tier (10 requests/min, 1 concurrent) limits replies per minute | A paid plan, fewer/larger clauses, a spoken apology on `rate_limited` (`retry_after` is in the error) |
-| `gpt-6-luna` tool calls need `reasoning_effort="none"`, with no extended reasoning | Set explicitly in `make_llm` and covered by a test. Revisit via the Responses API if reasoning is needed |
+| Tools on `gpt-6-luna` with any reasoning effort above `none` work only on the Responses API | Resolved: the agent uses the Responses API with `low` effort (S3c), set in `make_llm` and covered by tests |
 | An unofficial upstream ASR repo (personal GitHub account) | Vendor it at a pinned commit and keep a local copy |
 | The LLM confirms on an ambiguous "yes" | The confirm card shows exact details, actions expire in 60 s, and gate tests cover it |
 
