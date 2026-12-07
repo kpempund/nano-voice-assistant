@@ -123,3 +123,37 @@ def test_disconnect_is_idempotent(settings, serve_app):
     assert r2.status_code == 200
     assert r1.json() == r2.json()
     assert r2.json()["connected"] is False
+
+
+def test_ignores_oauth_states_json_in_creds_dir(settings, serve_app, monkeypatch):
+    monkeypatch.setattr(fake_mcp, "AUTHORIZED", False)
+    creds = Path(settings.google_creds_dir)
+    creds.mkdir(parents=True)
+    (creds / "oauth_states.json").write_text('{"state": "pending"}', encoding="utf-8")
+
+    url = serve_app(fake_mcp.build_app)
+    client = _make_client(settings, url)
+    resp = client.get("/connections/google")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["email"] is None
+    assert body["consent_url"] is not None
+
+
+async def test_tool_error_without_auth_marker_is_not_connected(tmp_path, monkeypatch):
+    from nano_api import google as google_mod
+
+    creds = tmp_path / "creds"
+    creds.mkdir()
+    (creds / "user@example.com.json").write_text("{}", encoding="utf-8")
+
+    async def fake_call(*args, **kwargs):
+        return "Some tool validation error", True
+
+    monkeypatch.setattr(google_mod, "call_tool_text", fake_call)
+    conn = GoogleConnection(mcp_url="http://127.0.0.1:1/mcp", creds_dir=creds)
+    st = await conn.status()
+    assert st.connected is False
+    assert st.email == "user@example.com"
+    assert st.detail == "Some tool validation error"

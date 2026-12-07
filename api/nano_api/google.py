@@ -55,7 +55,11 @@ class GoogleConnection:
     def _current_email(self) -> str | None:
         if not self._creds_dir.exists():
             return None
-        files = [p for p in self._creds_dir.glob("*.json") if p.is_file()]
+        files = [
+            p
+            for p in self._creds_dir.glob("*.json")
+            if p.is_file() and "@" in p.stem
+        ]
         if not files:
             return None
         newest = max(files, key=lambda p: p.stat().st_mtime)
@@ -73,7 +77,7 @@ class GoogleConnection:
 
         email = self._current_email()
         try:
-            text, _ = await call_tool_text(
+            text, is_error = await call_tool_text(
                 self._mcp_url,
                 PROBE_TOOL,
                 {"user_google_email": email or ""},
@@ -100,6 +104,13 @@ class GoogleConnection:
                     email=None,
                     consent_url=_extract_consent_url(text),
                     detail="not signed in",
+                )
+            elif is_error:
+                status = GoogleStatus(
+                    connected=False,
+                    email=email,
+                    consent_url=_extract_consent_url(text),
+                    detail=text.strip() or "tool error",
                 )
             else:
                 status = GoogleStatus(
