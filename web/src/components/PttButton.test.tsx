@@ -138,3 +138,24 @@ describe("orbColor", () => {
     expect(orbColor("idle", true)).toBe("#00e5ff")
   })
 })
+
+test("warming asr shows a hint and keeps the button enabled", () => {
+  nano = {
+    status: "connected",
+    agentIdentity: "agent",
+    agentHealth: { asr: { ok: false, detail: "warming", at: 1 } },
+    ptt: fakeController() as never,
+  }
+  render(<MainPage />)
+  expect(screen.getByText("Speech recognition is warming up…")).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Hold to talk" })).toBeEnabled()
+  cleanup()
+  nano = {
+    status: "connected",
+    agentIdentity: "agent",
+    agentHealth: { asr: { ok: true, detail: "", at: 1 } },
+    ptt: fakeController() as never,
+  }
+  render(<MainPage />)
+  expect(screen.queryByText("Speech recognition is warming up…")).toBeNull()
+})

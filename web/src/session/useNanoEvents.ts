@@ -1,6 +1,7 @@
 import { useTextStream } from "@livekit/components-react"
 import type { Room } from "livekit-client"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { errorText } from "@/agent/errors"
 import { toast } from "sonner"
 import { parseNanoEvent } from "@/agent/events"
 import type { AgentHealth } from "@/agent/health"
@@ -35,7 +36,7 @@ export function useNanoEvents(room: Room, agentIdentity: string | undefined) {
         const { component, ok, detail } = ev
         setAgentHealth((h) => ({ ...h, [component]: { ok, detail, at } }))
       } else if (ev.type === "error") {
-        toast.error(ev.code, { description: ev.message.slice(0, 200) })
+        toast.error(errorText(ev.code), { description: ev.message.slice(0, 200) })
       }
     }
   }, [textStreams, agentIdentity, room])

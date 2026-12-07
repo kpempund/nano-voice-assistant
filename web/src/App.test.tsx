@@ -15,7 +15,12 @@ vi.mock("@/session/NanoSessionProvider", () => ({
     messages: [],
     events: { entries: [], confirms: {}, cutoff: 0 },
     rpc: vi.fn(),
+    agentHealth: {},
   }),
+}))
+vi.mock("@/api/queries", () => ({
+  useHealth: () => ({ data: undefined, dataUpdatedAt: 0, error: null }),
+  useSettings: () => ({ data: undefined }),
 }))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))
 vi.mock("@/components/agent-audio-visualizer-aura", () => ({

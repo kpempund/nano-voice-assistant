@@ -18,7 +18,15 @@ export default function MainPage() {
     nano.status === "idle-disconnected" || nano.status === "disconnected" || nano.status === "failed"
   usePttKeyboard(nano.ptt, combo, ready)
 
-  const hint = !ready ? "Waiting for Nano…" : combo ? `or hold ${formatCombo(combo)}` : ""
+  const asr = nano.agentHealth?.asr
+  const warming = ready && asr !== undefined && !asr.ok && asr.detail === "warming"
+  const hint = !ready
+    ? "Waiting for Nano…"
+    : warming
+      ? "Speech recognition is warming up…"
+      : combo
+        ? `or hold ${formatCombo(combo)}`
+        : ""
 
   return (
     <main className="mx-auto grid max-w-6xl gap-8 p-6 lg:grid-cols-2">
