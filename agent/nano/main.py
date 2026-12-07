@@ -146,7 +146,9 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     cfg = load_mcp_config(
         DEFAULT_CONFIG_PATH, env={**os.environ, "WORKSPACE_MCP_URL": s.workspace_mcp_url}
     )[0]
+    await ctx.connect()  # health events need the local participant, so connect before emitting
     events = UiEvents(room_sink(ctx.room))
+    ctx.room.on("participant_connected", lambda _p: spawn(events.resend_health()))
     background: set[asyncio.Task] = set()
 
     def spawn(coro) -> None:

@@ -80,3 +80,24 @@ def test_sink_failure_is_swallowed():
         raise RuntimeError("down")
 
     asyncio.run(UiEvents(bad).emit("x"))
+
+
+def test_health_remembers_latest_per_component_and_resends():
+    sent = []
+
+    async def sink(text):
+        sent.append(json.loads(text))
+
+    ui = UiEvents(sink)
+
+    async def go():
+        await ui.health("google", False, "down")
+        await ui.health("asr", True, "connected")
+        await ui.health("google", True, "connected")
+        assert ui.last_health["google"]["ok"] is True
+        sent.clear()
+        await ui.resend_health()
+
+    asyncio.run(go())
+    assert sorted((e["component"], e["ok"]) for e in sent) == [("asr", True), ("google", True)]
+    assert all(e["type"] == "health" and e["v"] == 1 for e in sent)

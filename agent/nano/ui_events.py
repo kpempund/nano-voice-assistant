@@ -30,6 +30,7 @@ class UiEvents:
     def __init__(self, sink: EventSink, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._sink = sink
         self._clock = clock
+        self.last_health: dict[str, dict] = {}
 
     async def emit(self, type: str, **payload) -> None:
         try:
@@ -63,7 +64,13 @@ class UiEvents:
 
     async def health(self, component: Literal["asr", "google", "llm", "tts"], ok: bool,
                      detail: str = "") -> None:
+        self.last_health[component] = {"component": component, "ok": ok, "detail": detail}
         await self.emit("health", component=component, ok=ok, detail=detail)
+
+    async def resend_health(self) -> None:
+        """Re-emit the latest health per component (for a UI that joined after start-up)."""
+        for payload in list(self.last_health.values()):
+            await self.emit("health", **payload)
 
     async def error(self, code: str, message: str) -> None:
         await self.emit("error", code=code, message=message)
