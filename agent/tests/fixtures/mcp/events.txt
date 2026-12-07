@@ -1,3 +1,5 @@
-Successfully retrieved 2 events from calendar 'primary' for user@example.com:
+Successfully retrieved 4 events from calendar 'primary' for user@example.com:
 - "Team sync" (Starts: 2026-12-18T10:00:00+07:00 [Asia/Bangkok; weekday: Friday; ISO weekday: 5], Ends: 2026-12-18T11:00:00+07:00 [Asia/Bangkok; weekday: Friday; ISO weekday: 5]) ID: ev001 | Link: https://www.google.com/calendar/event?eid=x
 - "Company holiday" (Starts: 2026-12-19 [Asia/Bangkok; weekday: Saturday; ISO weekday: 6], Ends: 2026-12-20 [Asia/Bangkok; weekday: Sunday; ISO weekday: 7; exclusive all-day end]) ID: ev002 | Link: https://www.google.com/calendar/event?eid=y
+- "Design review" (Starts: 2026-12-21T14:00:00+07:00 [Asia/Bangkok; weekday: Monday; ISO weekday: 1], Ends: 2026-12-21T15:00:00+07:00 [Asia/Bangkok; weekday: Monday; ISO weekday: 1]) Meeting: https://meet.google.com/abc-defg-hij ID: ev003 | Link: https://www.google.com/calendar/event?eid=z
+- "Old standup" (Starts: 2026-12-22T09:00:00+07:00 [Asia/Bangkok; weekday: Tuesday; ISO weekday: 2], Ends: 2026-12-22T09:15:00+07:00 [Asia/Bangkok; weekday: Tuesday; ISO weekday: 2]) Status: cancelled ID: ev004 | Link: https://www.google.com/calendar/event?eid=w

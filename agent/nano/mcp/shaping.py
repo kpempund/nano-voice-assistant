@@ -7,16 +7,16 @@ import re
 
 AUTH_REQUIRED_MARKER = "ACTION REQUIRED: Google Authentication"
 
-_USAGE_MARKER = "💡 USAGE"
+_USAGE_MARKER = "💡 USAGE"  # only a line that starts with it is the server's footer
 _LINK_LINE = re.compile(r"^\s*(?:Web Link|Thread Link|Link):")
 _INLINE_LINK = re.compile(r"\s*\|\s*Link:.*$")
 
 _EVENT = re.compile(
     r'^\s*-\s*"(?P<title>.*)"\s*\(Starts:\s*(?P<start>\S+?)\s*(?:\[[^\]]*\])?\s*,'
-    r"\s*Ends:\s*(?P<end>\S+?)\s*(?:\[[^\]]*\])?\s*\)\s*ID:\s*(?P<id>\S+)"
+    r"\s*Ends:\s*(?P<end>\S+?)\s*(?:\[[^\]]*\])?\s*\)(?P<extra>.*?)\bID:\s*(?P<id>\S+)"
 )
 _MSG_ID = re.compile(r"^\s*\d+\.\s*Message ID:\s*(?P<id>\S+)")
-_UNTRUSTED_TAG = re.compile(r"(?i)<(/?)untrusted_mail_data")
+_UNTRUSTED_TAG = re.compile(r"(?i)<\s*(/?)\s*untrusted_mail_data")
 _MAIL_FIELDS = {"Subject": "subject", "From": "sender", "Date": "date"}
 
 
@@ -27,7 +27,7 @@ def is_auth_required(text: str) -> bool:
 def clean(text: str) -> str:
     out: list[str] = []
     for line in text.splitlines():
-        if _USAGE_MARKER in line:
+        if line.lstrip().startswith(_USAGE_MARKER):
             break
         if _LINK_LINE.match(line):
             continue
@@ -55,7 +55,7 @@ def parse_event_items(text: str) -> list[dict]:
     items = []
     for line in text.splitlines():
         m = _EVENT.match(line)
-        if m:
+        if m and "Status: cancelled" not in m.group("extra"):
             items.append(
                 {k: m.group(k) for k in ("title", "start", "end", "id")}
             )
