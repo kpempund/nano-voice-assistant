@@ -71,5 +71,8 @@ describe("keys", () => {
     d.setAttribute("contenteditable", "true");
     expect(isTextTarget(d)).toBe(true);
     expect(isTextTarget(document.createElement("button"))).toBe(false);
+    const inner = document.createElement("span");
+    d.appendChild(inner);
+    expect(isTextTarget(inner)).toBe(true);
   });
 });

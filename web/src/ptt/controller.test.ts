@@ -112,6 +112,7 @@ describe("PttController", () => {
     t.ctl.press();
     t.ctl.cancel();
     expect(t.ctl.state).toBe("idle");
+    await flush();
     expect(t.mic).toEqual([false, true]);
     await t.settle(0);
     expect(t.calls).toEqual(["start_turn", "cancel_turn"]);
@@ -183,13 +184,114 @@ describe("PttController", () => {
     t.ctl.press();
     t.ctl.release();
     t.ctl.dispose();
+    await flush();
     expect(t.mic).toEqual([false, true]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(t.mic).toEqual([false, true]);
     t.ctl.dispose();
-    expect(t.mic.filter((m) => m).length).toBeLessThanOrEqual(2);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(t.mic.filter((m) => m).length).toBeLessThanOrEqual(2);
+    expect(t.mic).toEqual([false, true]);
+  });
+
+  test("dispose while holding cancels the turn and ends muted", async () => {
+    const t = setup();
+    t.ctl.press();
+    await flush();
+    t.ctl.dispose();
+    await t.settle(0);
+    await t.settle(1);
+    expect(t.calls).toEqual(["start_turn", "cancel_turn"]);
+    expect(t.timeouts).toEqual([5000, 5000]);
+    expect(t.mic).toEqual([false, true]);
+  });
+
+  test("a throwing onError does not wedge the queue", async () => {
+    const t = setup();
+    t.onError.mockImplementationOnce(() => {
+      throw new Error("handler");
+    });
+    t.ctl.press();
+    await flush();
+    t.pending[0].reject(new Error("boom"));
+    await flush();
+    t.ctl.release();
+    await t.settle(1, "");
+    t.ctl.press();
+    t.ctl.release();
+    await t.settle(2);
+    await t.settle(3, "");
+    expect(t.calls).toEqual(["start_turn", "end_turn", "start_turn", "end_turn"]);
+  });
+
+  test("a throwing listener does not wedge the queue", async () => {
+    const t = setup();
+    t.ctl.subscribe(() => {
+      throw new Error("listener");
+    });
+    t.ctl.press();
+    t.ctl.release();
+    await t.settle(0);
+    expect(t.calls).toEqual(["start_turn", "end_turn"]);
+  });
+
+  test("mic calls apply in call order even when the first is slow", async () => {
+    const applied: boolean[] = [];
+    const gates: Array<() => void> = [];
+    const ctl = new PttController({
+      rpc: () => Promise.resolve("ok"),
+      setMicMuted: (m) =>
+        new Promise<void>((resolve) => {
+          gates.push(() => {
+            applied.push(m);
+            resolve();
+          });
+        }),
+      onError: () => {},
+    });
+    ctl.press(); // unmute starts at once
+    ctl.cancel(); // mute queued behind it
+    ctl.press(); // unmute queued behind that
+    expect(gates).toHaveLength(1);
+    gates[0]();
+    await flush();
+    gates[1]();
+    await flush();
+    gates[2]();
+    await flush();
+    expect(applied).toEqual([false, true, false]);
+  });
+
+  test("slow first end_turn: press, release, press, release", async () => {
+    const t = setup();
+    t.ctl.press();
+    t.ctl.release();
+    t.ctl.press();
+    t.ctl.release();
+    await t.settle(0);
+    expect(t.calls).toEqual(["start_turn", "end_turn"]);
+    await t.settle(1, "");
+    expect(t.ctl.state).toBe("finishing");
+    expect(t.calls).toEqual(["start_turn", "end_turn", "start_turn"]);
+    await t.settle(2);
+    expect(t.calls).toEqual(["start_turn", "end_turn", "start_turn", "end_turn"]);
+    expect(t.ctl.state).toBe("finishing");
+    await t.settle(3, "");
+    expect(t.ctl.state).toBe("idle");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(t.mic).toEqual([false, false, true]);
+  });
+
+  test("press, cancel, press keeps RPC order", async () => {
+    const t = setup();
+    t.ctl.press();
+    t.ctl.cancel();
+    t.ctl.press();
+    await t.settle(0);
+    await t.settle(1);
+    await t.settle(2);
+    expect(t.calls).toEqual(["start_turn", "cancel_turn", "start_turn"]);
+    expect(t.mic).toEqual([false, true, false]);
+    expect(t.ctl.state).toBe("holding");
   });
 
   test("custom timer deps are used", () => {

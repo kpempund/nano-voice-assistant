@@ -27,6 +27,8 @@ export class PttController {
   private _state: PttState = "idle";
   private readonly listeners = new Set<(s: PttState) => void>();
   private queue: Promise<void> = Promise.resolve();
+  private micTail: Promise<void> = Promise.resolve();
+  private micPending = 0;
   private timer: unknown = undefined;
   private hasTimer = false;
   private releaseSeq = 0;
@@ -81,6 +83,7 @@ export class PttController {
 
   dispose(): void {
     if (this.disposed) return;
+    if (this._state === "holding") this.enqueue("cancel_turn");
     this.disposed = true;
     this.clearMuteTimer();
     this.mic(true);
@@ -89,7 +92,13 @@ export class PttController {
 
   private setState(s: PttState): void {
     this._state = s;
-    for (const fn of [...this.listeners]) fn(s);
+    for (const fn of [...this.listeners]) {
+      try {
+        fn(s);
+      } catch (err) {
+        this.reportError(err);
+      }
+    }
   }
 
   private setTimer(fn: () => void, ms: number): unknown {
@@ -104,8 +113,30 @@ export class PttController {
     this.timer = undefined;
   }
 
+  private reportError(err: unknown): void {
+    try {
+      this.deps.onError(err);
+    } catch {
+      // a throwing error handler must never break the controller
+    }
+  }
+
+  // Mic calls apply in call order; an idle chain starts the call synchronously.
   private mic(muted: boolean): void {
-    this.deps.setMicMuted(muted).catch((err: unknown) => this.deps.onError(err));
+    const run = (): Promise<void> => {
+      try {
+        return Promise.resolve(this.deps.setMicMuted(muted));
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    };
+    const p = this.micPending === 0 ? run() : this.micTail.then(run);
+    this.micPending++;
+    this.micTail = p
+      .catch((err: unknown) => this.reportError(err))
+      .finally(() => {
+        this.micPending--;
+      });
   }
 
   private enqueue(method: PttMethod, after?: () => void): void {
@@ -113,9 +144,13 @@ export class PttController {
       try {
         await this.deps.rpc(method, RPC_TIMEOUT_MS[method]);
       } catch (err) {
-        this.deps.onError(err);
+        this.reportError(err);
       }
-      after?.();
+      try {
+        after?.();
+      } catch (err) {
+        this.reportError(err);
+      }
     });
   }
 }
