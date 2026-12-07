@@ -22,6 +22,7 @@ import { PttController, type PttMethod, type PttState } from "@/ptt/controller"
 import { IDLE_TIMEOUT_MS, IdleTimer } from "./idle"
 import { makeRoom } from "./room"
 import { makeTokenSource } from "./token"
+import { toTranscriptMessages } from "./transcripts"
 import { useNanoEvents, type AgentHealthMap } from "./useNanoEvents"
 
 type TrackRef = ReturnType<typeof useAgent>["microphoneTrack"]
@@ -67,7 +68,7 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
   const session = useSession(tokenSource, sessionOptions)
   const agent = useAgent(session)
   const { messages: rawMessages } = useSessionMessages(session)
-  const { events, agentHealth, clear } = useNanoEvents(room)
+  const { events, agentHealth, clear } = useNanoEvents(room, agent.identity)
 
   const [started, setStarted] = useState(false)
   const [startFailed, setStartFailed] = useState(false)
@@ -143,15 +144,23 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
     }
     ops.current = ops.current
       .then(async () => {
-        await sessionRef.current.start({ tracks: { microphone: { enabled: true } } })
+        try {
+          await sessionRef.current.start({ tracks: { microphone: { enabled: true } } })
+        } catch (err) {
+          setStartFailed(true)
+          toast.error("Could not connect", {
+            description: err instanceof Error ? err.message.slice(0, 200) : undefined,
+          })
+          return
+        }
+        try {
+          await room.localParticipant.setMicrophoneEnabled(false)
+        } catch (err) {
+          toast.error("Microphone unavailable", {
+            description: err instanceof Error ? err.message.slice(0, 200) : undefined,
+          })
+        }
         setStarted(true)
-        await room.localParticipant.setMicrophoneEnabled(false)
-      })
-      .catch((err: unknown) => {
-        setStartFailed(true)
-        toast.error("Could not connect", {
-          description: err instanceof Error ? err.message.slice(0, 200) : undefined,
-        })
       })
     window.addEventListener("pagehide", end)
     return () => {
@@ -177,27 +186,10 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
   }, [agent.state])
 
   const seenAt = useRef(new Map<string, number>())
-  const messages = useMemo<TranscriptMessage[]>(() => {
-    const out: TranscriptMessage[] = []
-    const lastIdx = rawMessages.length - 1
-    rawMessages.forEach((m, i) => {
-      if (m.type !== "userTranscript" && m.type !== "agentTranscript") return
-      let at = seenAt.current.get(m.id)
-      if (at === undefined) {
-        at = Date.now()
-        seenAt.current.set(m.id, at)
-      }
-      out.push({
-        id: m.id,
-        role: m.type === "userTranscript" ? "user" : "agent",
-        text: m.message,
-        // This components-react version carries no per-message status: only the newest message can still grow.
-        streaming: i === lastIdx && m.type === "agentTranscript" && agent.state === "speaking",
-        seenAt: at,
-      })
-    })
-    return out
-  }, [rawMessages, agent.state])
+  const messages = useMemo(
+    () => toTranscriptMessages(rawMessages, seenAt.current, Date.now()),
+    [rawMessages],
+  )
 
   let status: NanoContextValue["status"]
   if (agent.state === "failed" || startFailed) status = "failed"
