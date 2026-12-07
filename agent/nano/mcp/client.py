@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from livekit.agents.llm import ToolError
@@ -27,6 +28,9 @@ class McpClient:
         self._timeout_s = timeout_s
         self._server: MCPServerHTTP | None = None
         self._tools: dict[str, object] = {}
+        self._known: list[str] = []  # tool names from the last successful list
+        self._lock = asyncio.Lock()  # serialises connect/reconnect
+        self._generation = 0  # bumped on every successful connect
         self.healthy = False
         self.last_error: str | None = None
 
@@ -40,6 +44,17 @@ class McpClient:
         )
 
     async def connect(self) -> None:
+        async with self._lock:
+            await self._connect_locked()
+
+    async def _reconnect(self, seen_generation: int) -> None:
+        """Reconnect unless another caller already did since `seen_generation` was read."""
+        async with self._lock:
+            if self._generation != seen_generation and self._server is not None:
+                return
+            await self._connect_locked()
+
+    async def _connect_locked(self) -> None:
         await self._close_server()
         server = self._new_server()
         try:
@@ -56,6 +71,8 @@ class McpClient:
             raise McpUnavailable(self.last_error) from exc
         self._server = server
         self._tools = {get_raw_function_info(t).name: t for t in tools}
+        self._known = list(self._tools)
+        self._generation += 1
         self.healthy = True
         self.last_error = None
 
@@ -72,10 +89,12 @@ class McpClient:
         return schema.get("description") or "", schema.get("parameters") or {}
 
     async def call(self, name: str, args: dict) -> str:
-        if name not in self._tools:
+        if name not in (self._known or self._cfg.tools):
             raise McpUnavailable(f"tool {name!r} is not available")
-        if self._server is None or not self._server.initialized:
-            await self.connect()
+        generation = self._generation
+        if self._server is None or not self._server.initialized or name not in self._tools:
+            await self._reconnect(generation)  # raises McpUnavailable if still down
+            generation = self._generation
         try:
             return await self._invoke(name, args)
         except ToolError:
@@ -83,7 +102,7 @@ class McpClient:
         except Exception as exc:
             self._fail(exc)
             log.warning("MCP call %s failed (%s); reconnecting", name, self.last_error)
-        await self.connect()  # raises McpUnavailable if still down
+        await self._reconnect(generation)  # raises McpUnavailable if still down
         if name in self._cfg.write_tools:
             # The first attempt may have reached the server; never replay a write.
             raise McpUnavailable(f"connection lost during {name}; not retried")
