@@ -1,0 +1,151 @@
+"""Agent tools: workspace-mcp reads, gated writes, and the confirm/cancel voice tools."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from livekit.agents import RunContext
+from livekit.agents.llm import RawFunctionTool, ToolError, function_tool
+
+from nano.gate import Executor, Gate, PendingAction, UnsupportedAction, summarize
+from nano.mcp.client import McpClient, McpUnavailable
+from nano.mcp.config import McpServerConfig
+from nano.mcp.schemas import call_args, model_schema
+from nano.mcp.shaping import is_auth_required, parse_email_items, parse_event_items, shape_result
+from nano.session_log import SessionLog
+from nano.ui_events import UiEvents
+
+log = logging.getLogger(__name__)
+
+FALLBACK_FILLER = "ขอเช็คให้สักครู่ครับ"
+FALLBACK_FILLER_DELAY_S = 1.2
+GOOGLE_UNAVAILABLE_TH = "ตอนนี้ผมเชื่อมต่อ Google ไม่ได้ครับ ลองเชื่อมต่อใหม่ที่หน้า Connections นะครับ"
+UNSUPPORTED_TH = "รายการนี้ผมยังทำให้ไม่ได้ครับ"
+
+_CARD_PARSERS = {"events": parse_event_items, "emails": parse_email_items}
+
+
+@dataclass
+class ToolDeps:
+    client: McpClient
+    cfg: McpServerConfig
+    gate: Gate
+    events: UiEvents
+    log: Callable[[], SessionLog]  # current log (new_session swaps it); call at use time
+
+
+async def _call_mcp(deps: ToolDeps, name: str, args: dict) -> str:
+    """Call the MCP tool; auth-required and unreachable server become ToolError(GOOGLE_UNAVAILABLE_TH)."""
+    try:
+        raw = await deps.client.call(name, args)
+    except ToolError as exc:
+        if not is_auth_required(str(exc)):
+            raise
+        raw = str(exc)
+    except McpUnavailable as exc:
+        await deps.events.health("google", False, str(exc)[:200])
+        raise ToolError(GOOGLE_UNAVAILABLE_TH) from exc
+    if is_auth_required(raw):
+        await deps.events.health("google", False, "authorization required")
+        raise ToolError(GOOGLE_UNAVAILABLE_TH)
+    return raw
+
+
+def _shape(deps: ToolDeps, name: str, raw: str) -> str:
+    return shape_result(raw, domain=deps.cfg.tools[name], max_chars=deps.cfg.max_chars(name))
+
+
+def make_executor(deps: ToolDeps) -> Executor:
+    async def execute(action: PendingAction) -> str:
+        # Only reachable through Gate.confirm (PENDING -> EXECUTING).
+        return _shape(deps, action.tool, await _call_mcp(deps, action.tool, action.args))
+
+    return execute
+
+
+def _read_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
+    async def handler(raw_arguments: dict, ctx: RunContext) -> str:
+        args = call_args(name, raw_arguments)
+        await deps.events.tool_call(name, "running")
+        try:
+            started = time.monotonic()
+            async with ctx.with_filler(FALLBACK_FILLER, delay=FALLBACK_FILLER_DELAY_S):
+                raw = await _call_mcp(deps, name, args)
+            ms = round((time.monotonic() - started) * 1000)
+            shaped = _shape(deps, name, raw)
+            card = deps.cfg.ui_cards.get(name)
+            if card:
+                await deps.events.card(card, _CARD_PARSERS[card](raw))
+            deps.log().add_tool_call(
+                server=deps.cfg.name, tool=name, args=args, result_chars=len(shaped), ms=ms
+            )
+        except Exception:
+            await deps.events.tool_call(name, "error")
+            raise
+        await deps.events.tool_call(name, "done")
+        return shaped
+
+    return function_tool(handler, raw_schema=schema)
+
+
+def _write_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
+    async def handler(raw_arguments: dict, ctx: RunContext) -> str:
+        args = call_args(name, raw_arguments)
+        try:
+            summary_th, details = summarize(name, args)
+        except UnsupportedAction as exc:
+            raise ToolError(UNSUPPORTED_TH) from exc
+        action = deps.gate.propose(
+            server=deps.cfg.name, tool=name, args=args, summary_th=summary_th, details=details
+        )
+        await deps.events.confirm(action)
+        return (
+            f"รอการยืนยัน (action_id={action.id}): {action.summary_th} "
+            "ทวนรายละเอียดให้ผู้ใช้สั้นๆ แล้วถามว่ายืนยันไหม"
+        )
+
+    return function_tool(handler, raw_schema=schema)
+
+
+def _gate_tools(deps: ToolDeps) -> list[RawFunctionTool]:
+    id_schema = {
+        "type": "object",
+        "properties": {"action_id": {"type": "string"}},
+        "required": ["action_id"],
+    }
+
+    async def confirm(raw_arguments: dict, ctx: RunContext) -> str:
+        ctx.disallow_interruptions()
+        outcome = await deps.gate.confirm(str(raw_arguments.get("action_id", "")), decided_by="voice")
+        if outcome.ok and outcome.action is not None and outcome.action.result:
+            return f"{outcome.message_th}\n{outcome.action.result}"
+        return outcome.message_th
+
+    async def cancel(raw_arguments: dict, ctx: RunContext) -> str:
+        return deps.gate.cancel(str(raw_arguments.get("action_id", "")), decided_by="voice").message_th
+
+    return [
+        function_tool(confirm, raw_schema={
+            "name": "confirm_pending_action",
+            "description": "ยืนยันและทำรายการที่รอยืนยัน หลังผู้ใช้ตอบรับชัดเจนเท่านั้น",
+            "parameters": id_schema,
+        }),
+        function_tool(cancel, raw_schema={
+            "name": "cancel_pending_action",
+            "description": "ยกเลิกรายการที่รอยืนยัน เมื่อผู้ใช้ปฏิเสธหรือเปลี่ยนใจ",
+            "parameters": id_schema,
+        }),
+    ]
+
+
+def build_tools(deps: ToolDeps) -> list[RawFunctionTool]:
+    tools: list[RawFunctionTool] = []
+    for name in deps.client.available_tools():
+        description, server_schema = deps.client.describe(name)
+        schema = model_schema(name, description, server_schema)
+        make = _write_tool if name in deps.cfg.write_tools else _read_tool
+        tools.append(make(deps, name, schema))
+    return tools + _gate_tools(deps)

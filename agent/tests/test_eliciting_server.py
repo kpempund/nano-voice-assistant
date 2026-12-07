@@ -1,10 +1,6 @@
 import asyncio
-import socket
-import threading
-import time
 
 import pytest
-import uvicorn
 from livekit.agents.llm.mcp import MCPToolset
 from livekit.agents.llm.tool_context import get_raw_function_info
 
@@ -13,24 +9,8 @@ from tests.fakes.elicit_mcp_server import build_app
 
 
 @pytest.fixture
-def fake_url():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    server = uvicorn.Server(
-        uvicorn.Config(build_app(), host="127.0.0.1", port=port, log_level="warning")
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        assert time.monotonic() < deadline, "fake MCP server did not start"
-        time.sleep(0.02)
-    try:
-        yield f"http://127.0.0.1:{port}/mcp"
-    finally:
-        server.should_exit = True
-        thread.join(timeout=5)
+def fake_url(serve_app):
+    return serve_app(build_app)
 
 
 async def call(server, name, args):
