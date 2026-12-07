@@ -101,3 +101,20 @@ test("panel re-evaluates active on tick: expired card loses buttons", () => {
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
   expect(screen.getByText("Expired")).toBeInTheDocument()
 })
+
+test("only the newer pending proposal is active; older is Superseded; timers stop after expiry", () => {
+  vi.useFakeTimers()
+  const mk = (id: string, at: number, s: EventsState) =>
+    reduceEvent(s, { v: 1, type: "confirm", action: { id, tool: "x", summary: id, details: {}, expires_in_s: 5 } }, at)
+  const t = Date.now()
+  const events = mk("new", t + 10, mk("old", t, initialEvents))
+  nano = { messages: [], events, rpc: vi.fn() }
+  render(<TranscriptPanel />)
+  expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1)
+  expect(screen.getByText("Superseded")).toBeInTheDocument()
+  act(() => {
+    vi.advanceTimersByTime(6000)
+  })
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  expect(vi.getTimerCount()).toBe(0)
+})

@@ -28,14 +28,16 @@ function Details({ tool, details }: { tool: string; details: Record<string, unkn
   const d = details && typeof details === "object" ? details : {}
   if (tool === "send_gmail_message" || tool === "draft_gmail_message") {
     return (
+      <>
       <dl className="flex flex-col gap-1 text-sm">
         <Row label="To" value={display(d.to)} />
         {display(d.cc) && <Row label="Cc" value={display(d.cc)} />}
         <Row label="Subject" value={display(d.subject)} />
-        <pre className="mt-1 max-h-[12lh] overflow-y-auto whitespace-pre-wrap break-words font-[inherit] text-sm">
-          {display(d.body)}
-        </pre>
       </dl>
+      <pre className="mt-1 max-h-[12lh] overflow-y-auto whitespace-pre-wrap break-words font-[inherit] text-sm">
+        {display(d.body)}
+      </pre>
+      </>
     )
   }
   if (tool === "manage_event") {
@@ -78,7 +80,7 @@ export function ConfirmCard({
     }
   }, [])
 
-  const ticking = record.state === "PENDING" && record.expiresAt !== undefined
+  const ticking = record.state === "PENDING" && record.expiresAt !== undefined && now < record.expiresAt
   useEffect(() => {
     if (!ticking) return
     setNow(Date.now())

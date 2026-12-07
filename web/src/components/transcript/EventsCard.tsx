@@ -24,7 +24,7 @@ export function EventsCard({ items }: { items: CardItem[] }) {
       <CardContent>
         <ul className="flex flex-col gap-1.5 text-sm">
           {items.map((it, i) => (
-            <li key={text(it.id) || i} className="flex gap-3">
+            <li key={`${text(it.id)}-${i}`} className="flex gap-3">
               <span className="shrink-0 tabular-nums text-muted-foreground line-clamp-2 break-words">
                 {when(text(it.start), text(it.end))}
               </span>

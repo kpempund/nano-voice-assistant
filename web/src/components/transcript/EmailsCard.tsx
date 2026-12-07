@@ -8,7 +8,7 @@ export function EmailsCard({ items }: { items: CardItem[] }) {
       <CardContent>
         <ul className="flex flex-col gap-2 text-sm">
           {items.map((it, i) => (
-            <li key={text(it.id) || i} className="flex flex-col">
+            <li key={`${text(it.id)}-${i}`} className="flex flex-col">
               <span className="flex justify-between gap-3 text-xs text-muted-foreground">
                 <span className="min-w-0 line-clamp-2 break-words">{text(it.sender)}</span>
                 <span className="shrink-0 line-clamp-2 break-words">{text(it.date)}</span>

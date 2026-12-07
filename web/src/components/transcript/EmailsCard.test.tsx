@@ -37,3 +37,16 @@ test("non-string fields render defensively and text is clamped", () => {
   expect(subject.className).toContain("line-clamp-2")
   expect(subject.className).toContain("break-words")
 })
+
+test("2000-char subject renders clamped", () => {
+  const long = "ก".repeat(2000)
+  render(<EmailsCard items={[{ id: "m5", subject: long, sender: "S", date: "d" }]} />)
+  const el = screen.getByText(long)
+  expect(el.className).toContain("line-clamp-2")
+})
+
+test("duplicate ids do not collide", () => {
+  render(<EmailsCard items={[{ id: "x", subject: "one" }, { id: "x", subject: "two" }]} />)
+  expect(screen.getByText("one")).toBeInTheDocument()
+  expect(screen.getByText("two")).toBeInTheDocument()
+})

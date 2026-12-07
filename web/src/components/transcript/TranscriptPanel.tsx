@@ -21,9 +21,8 @@ export function TranscriptPanel() {
   const showLatency = settings.data?.latency_overlay === true
   const [now, setNow] = useState(() => Date.now())
 
-  const hasLivePending = useMemo(
-    () => Object.values(events.confirms).some((r) => r.state === "PENDING" && r.action !== undefined),
-    [events.confirms],
+  const hasLivePending = Object.values(events.confirms).some(
+    (r) => r.state === "PENDING" && r.action !== undefined && r.expiresAt !== undefined && r.expiresAt > now,
   )
   useEffect(() => {
     if (!hasLivePending) return
@@ -56,14 +55,14 @@ export function TranscriptPanel() {
         switch (e.kind) {
           case "message":
             return e.role === "user" ? (
-              <p key={e.id} className="text-sm">
+              <p key={e.id} className="text-sm leading-[1.7]">
                 <span className="text-muted-foreground">You: </span>
                 <span data-testid="msg-user" className={e.streaming ? "italic opacity-70" : undefined}>
                   {e.text}
                 </span>
               </p>
             ) : (
-              <p key={e.id} className="text-sm">
+              <p key={e.id} className="text-sm leading-[1.7]">
                 <span className="text-accent">Nano: </span>
                 <span data-testid="msg-agent">{e.text}</span>
               </p>

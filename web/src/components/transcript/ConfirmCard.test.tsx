@@ -126,3 +126,19 @@ test("pending non-active unexpired is Superseded", () => {
   expect(screen.getByText("Superseded")).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
 })
+
+test("object-valued details render as text", () => {
+  render(<ConfirmCard record={rec({}, "other_tool", { nested: { a: 1 } })} active onDecision={vi.fn()} />)
+  expect(screen.getByText('{"a":1}')).toBeInTheDocument()
+})
+
+test("no timers remain after expiry", () => {
+  vi.useFakeTimers()
+  render(<ConfirmCard record={rec({ expiresAt: Date.now() + 2000 })} active onDecision={vi.fn()} />)
+  expect(vi.getTimerCount()).toBeGreaterThan(0)
+  act(() => {
+    vi.advanceTimersByTime(3000)
+  })
+  expect(screen.getByText("Expired")).toBeInTheDocument()
+  expect(vi.getTimerCount()).toBe(0)
+})
