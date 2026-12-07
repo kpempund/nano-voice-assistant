@@ -66,6 +66,18 @@ def make_executor(deps: ToolDeps) -> Executor:
     return execute
 
 
+async def _emit_card(deps: ToolDeps, name: str, raw: str) -> None:
+    card = deps.cfg.ui_cards.get(name)
+    if not card:
+        return
+    try:
+        items = _CARD_PARSERS[card](raw)
+    except Exception:
+        log.warning("card parser for %s failed; skipping card", name, exc_info=True)
+        return
+    await deps.events.card(card, items)
+
+
 def _read_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
     async def handler(raw_arguments: dict, ctx: RunContext) -> str:
         args = call_args(name, raw_arguments)
@@ -76,9 +88,7 @@ def _read_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
                 raw = await _call_mcp(deps, name, args)
             ms = round((time.monotonic() - started) * 1000)
             shaped = _shape(deps, name, raw)
-            card = deps.cfg.ui_cards.get(name)
-            if card:
-                await deps.events.card(card, _CARD_PARSERS[card](raw))
+            await _emit_card(deps, name, raw)
             deps.log().add_tool_call(
                 server=deps.cfg.name, tool=name, args=args, result_chars=len(shaped), ms=ms
             )

@@ -87,6 +87,7 @@ async def test_confirm_tool_executes_write_once(env):
     await run(tools, "send_gmail_message", SEND)
     ctx = StubCtx()
     action_id = deps.gate.current.id
+    deps.gate.note_user_turn()
     out = await run(tools, "confirm_pending_action", {"action_id": action_id}, ctx)
     assert out.startswith("เรียบร้อยแล้วครับ")
     assert ctx.interruptions_disallowed
@@ -99,6 +100,7 @@ async def test_confirm_tool_executes_write_once(env):
 async def test_cancel_tool_cancels(env):
     deps, tools, _, _ = env
     await run(tools, "send_gmail_message", SEND)
+    deps.gate.note_user_turn()
     out = await run(tools, "cancel_pending_action", {"action_id": deps.gate.current.id})
     assert out == "ยกเลิกแล้วครับ"
     assert deps.gate.current is None
@@ -136,6 +138,32 @@ async def test_executor_auth_required_fails_action_and_reports_health(env):
     action = deps.gate.propose(
         server="google", tool="search_contacts", args={"query": "AUTH"}, summary_th="x", details={}
     )
+    deps.gate.note_user_turn()
     outcome = await deps.gate.confirm(action.id, decided_by="voice")
     assert not outcome.ok and action.state == State.FAILED
     assert any(e["type"] == "health" and e["ok"] is False for e in sent)
+
+
+async def test_confirm_in_same_turn_is_rejected(env):
+    deps, tools, _, _ = env
+    await run(tools, "send_gmail_message", SEND)
+    out = await run(tools, "confirm_pending_action", {"action_id": deps.gate.current.id})
+    assert out == "ต้องให้ผู้ใช้ยืนยันก่อนครับ"
+    assert not [c for c in fake.CALLS if c[0] == "send_gmail_message"]
+    assert deps.gate.current is not None
+
+
+async def test_card_parser_failure_does_not_discard_result(env, monkeypatch):
+    import nano.tools as nt
+
+    def boom(_raw):
+        raise ValueError("bad")
+
+    monkeypatch.setitem(nt._CARD_PARSERS, "emails", boom)
+    _, tools, sent, log = env
+    out = await run(tools, "search_gmail_messages", {"query": "in:inbox"})
+    assert out.startswith("<untrusted_mail_data>")
+    kinds = [(e["type"], e.get("status")) for e in sent]
+    assert ("tool_call", "done") in kinds and ("tool_call", "error") not in kinds
+    assert not any(e["type"] == "card" for e in sent)
+    assert len(log._turn()["tool_calls"]) == 1

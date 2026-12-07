@@ -19,6 +19,7 @@ ALREADY_TH = "รายการนี้ดำเนินการไปแล
 CANCELLED_TH = "ยกเลิกแล้วครับ"
 FAILED_TH = "ทำรายการไม่สำเร็จครับ"
 SUCCESS_TH = "เรียบร้อยแล้วครับ"
+NEEDS_USER_TH = "ต้องให้ผู้ใช้ยืนยันก่อนครับ"
 
 
 class State(StrEnum):
@@ -47,6 +48,7 @@ class PendingAction:
     decided_by: Decider | None = None
     result: str | None = None
     error: str | None = None
+    user_turn: int = 0
 
 
 Executor = Callable[[PendingAction], Awaitable[str]]
@@ -76,6 +78,11 @@ class Gate:
         self._actions: dict[str, PendingAction] = {}
         self._pending: PendingAction | None = None
         self._callbacks: list[Callable[[PendingAction], None]] = []
+        self._user_turns = 0
+
+    def note_user_turn(self) -> None:
+        """Call each time the user finishes a turn; a voice confirm needs one after the proposal."""
+        self._user_turns += 1
 
     def on_change(self, cb: Callable[[PendingAction], None]) -> None:
         self._callbacks.append(cb)
@@ -113,7 +120,7 @@ class Gate:
         action = PendingAction(
             id=self._new_id(), server=server, tool=tool, args=args,
             summary_th=summary_th, details=details,
-            created_at=now, expires_at=now + self.TTL_S,
+            created_at=now, expires_at=now + self.TTL_S, user_turn=self._user_turns,
         )
         self._actions[action.id] = action
         self._pending = action
@@ -133,6 +140,8 @@ class Gate:
                 return GateOutcome(False, msg, action)
             if action.state != State.PENDING:
                 return GateOutcome(False, ALREADY_TH, action)
+            if decided_by == "voice" and action.user_turn == self._user_turns:
+                return GateOutcome(False, NEEDS_USER_TH, action)
             action.state = State.EXECUTING
             action.decided_by = decided_by
             if self._pending is action:
