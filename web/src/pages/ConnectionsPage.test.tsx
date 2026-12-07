@@ -9,12 +9,14 @@ let google: Q = { error: null }
 let mcp: Q = { error: null }
 const disconnect = vi.fn()
 const refresh = vi.fn()
+let disconnectState: { error: unknown; data?: unknown } = { error: null }
+let refreshState: { error: unknown } = { error: null }
 
 vi.mock("@/api/queries", () => ({
   useGoogle: () => google,
   useMcp: () => mcp,
-  useDisconnectGoogle: () => ({ mutate: disconnect, isPending: false }),
-  useRefreshGoogle: () => ({ mutate: refresh, isPending: false }),
+  useDisconnectGoogle: () => ({ mutate: disconnect, isPending: false, ...disconnectState }),
+  useRefreshGoogle: () => ({ mutate: refresh, isPending: false, ...refreshState }),
 }))
 
 const status = (over: object = {}) => ({
@@ -32,6 +34,8 @@ afterEach(() => {
   refresh.mockReset()
   google = { error: null }
   mcp = { error: null }
+  disconnectState = { error: null }
+  refreshState = { error: null }
 })
 
 test("connect link only for accounts.google.com", () => {
@@ -58,12 +62,12 @@ test("lookalike host is rejected", () => {
 
 test("disconnect asks first and shows the note", async () => {
   mcp = { data: { servers: [] }, error: null }
-  google = { data: status({ connected: true, email: "me@example.com", note: "Revoke it in your Google account too." }), error: null }
+  google = { data: status({ connected: true, email: "me@example.com" }), error: null }
   const user = userEvent.setup()
   render(<ConnectionsPage />)
   expect(screen.getByText("Connected")).toBeInTheDocument()
   expect(screen.getByText("me@example.com")).toBeInTheDocument()
-  expect(screen.getByText("Revoke it in your Google account too.")).toBeInTheDocument()
+  expect(screen.queryByText("Revoke it in your Google account too.")).toBeNull()
   await user.click(screen.getByRole("button", { name: "Disconnect" }))
   expect(disconnect).not.toHaveBeenCalled()
   const dialog = screen.getByRole("dialog")
@@ -74,6 +78,28 @@ test("disconnect asks first and shows the note", async () => {
   ).toBeInTheDocument()
   await user.click(within(dialog).getByRole("button", { name: "Disconnect" }))
   expect(disconnect).toHaveBeenCalledTimes(1)
+  // the api answers: the cache now holds the disconnected status with its note
+  google = { data: status({ note: "Revoke it in your Google account too." }), error: null }
+  cleanup()
+  render(<ConnectionsPage />)
+  expect(screen.getByText("Revoke it in your Google account too.")).toBeInTheDocument()
+})
+
+test("failed disconnect shows the error", () => {
+  mcp = { data: { servers: [] }, error: null }
+  google = { data: status({ connected: true, email: "me@example.com" }), error: null }
+  disconnectState = { error: new ApiError(500, "disconnect failed") }
+  render(<ConnectionsPage />)
+  expect(screen.getByText(/disconnect failed/)).toBeInTheDocument()
+  expect(screen.getByText("Connected")).toBeInTheDocument()
+})
+
+test("failed refresh shows the error", () => {
+  mcp = { data: { servers: [] }, error: null }
+  google = { data: status(), error: null }
+  refreshState = { error: new ApiError(0, "network error") }
+  render(<ConnectionsPage />)
+  expect(screen.getByText(/network error/)).toBeInTheDocument()
 })
 
 test("refresh triggers a refresh", async () => {

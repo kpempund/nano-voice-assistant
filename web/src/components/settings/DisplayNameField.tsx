@@ -1,5 +1,6 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useUpdateSettings } from "@/api/queries"
+import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
@@ -9,6 +10,7 @@ export function DisplayNameField({ value }: { value: string }) {
   const update = useUpdateSettings()
   const [draft, setDraft] = useState(value)
   const [error, setError] = useState<string | null>(null)
+  const lastSent = useRef(value)
 
   const save = () => {
     const name = draft.trim()
@@ -17,7 +19,10 @@ export function DisplayNameField({ value }: { value: string }) {
       return
     }
     setError(null)
-    if (name !== value) update.mutate({ display_name: name })
+    if (name !== lastSent.current) {
+      lastSent.current = name
+      update.mutate({ display_name: name }, { onError: () => (lastSent.current = value) })
+    }
   }
 
   return (
@@ -34,6 +39,7 @@ export function DisplayNameField({ value }: { value: string }) {
         }}
       />
       <p className="text-xs text-muted-foreground">Used from the next session</p>
+      {update.error ? <ApiErrorNotice error={update.error} /> : null}
       {error ? (
         <p role="alert" className="text-sm text-danger">
           {error}

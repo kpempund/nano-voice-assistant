@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { useUpdateSettings } from "@/api/queries"
+import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { comboFromEvent, formatCombo, parseCombo } from "@/ptt/keys"
@@ -25,6 +26,7 @@ export function PttKeyField({ value }: { value: string }) {
           const combo = comboFromEvent(e.nativeEvent)
           if (!combo) return
           const text = formatCombo(combo)
+          // Defensive: comboFromEvent only yields allowed codes today.
           if (!parseCombo(text)) {
             setError("That key combination isn't supported")
             return
@@ -34,6 +36,7 @@ export function PttKeyField({ value }: { value: string }) {
         }}
       />
       <p className="text-xs text-muted-foreground">Focus the field and press the combination you want.</p>
+      {update.error ? <ApiErrorNotice error={update.error} /> : null}
       {error ? (
         <p role="alert" className="text-sm text-danger">
           {error}

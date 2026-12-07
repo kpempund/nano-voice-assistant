@@ -9,11 +9,12 @@ import { parseCombo } from "@/ptt/keys"
 type Q = { data?: unknown; error: unknown }
 let settings: Q
 const update = vi.fn()
+let updateError: unknown = null
 const setActive = vi.fn()
 
 vi.mock("@/api/queries", () => ({
   useSettings: () => settings,
-  useUpdateSettings: () => ({ mutate: update, isPending: false }),
+  useUpdateSettings: () => ({ mutate: update, isPending: false, error: updateError }),
 }))
 vi.mock("@livekit/components-react", () => ({
   useMaybeSessionContext: () => undefined,
@@ -32,6 +33,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   update.mockReset()
+  updateError = null
   setActive.mockReset()
   window.localStorage.clear()
 })
@@ -94,7 +96,7 @@ test("display name saved on enter", async () => {
   const input = screen.getByLabelText("Display name")
   await user.clear(input)
   await user.type(input, "Pim{Enter}")
-  expect(update).toHaveBeenCalledWith({ display_name: "Pim" })
+  expect(update).toHaveBeenCalledWith({ display_name: "Pim" }, expect.anything())
 })
 
 test("latency switch saves", async () => {
@@ -108,4 +110,26 @@ test("api error shows message", () => {
   render(<SettingsPage />)
   expect(screen.getByText("Can't reach the Nano api")).toBeInTheDocument()
   expect(screen.getByText(/network error/)).toBeInTheDocument()
+})
+
+test("escape in the capture field does not save", () => {
+  render(<SettingsPage />)
+  fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code: "Escape" })
+  expect(update).not.toHaveBeenCalled()
+})
+
+test("enter then blur sends the display name once", async () => {
+  const user = userEvent.setup()
+  render(<SettingsPage />)
+  const input = screen.getByLabelText("Display name")
+  await user.clear(input)
+  await user.type(input, "Pim{Enter}")
+  await user.tab()
+  expect(update).toHaveBeenCalledTimes(1)
+})
+
+test("a failed update shows an error", () => {
+  updateError = new ApiError(500, "save failed")
+  render(<SettingsPage />)
+  expect(screen.getAllByText(/save failed/).length).toBeGreaterThan(0)
 })

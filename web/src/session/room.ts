@@ -14,3 +14,14 @@ export function makeRoom(): Room {
     },
   })
 }
+
+/** Apply the stored speaker choice to a connected room. Never throws. */
+export async function applyStoredOutput(room: Pick<Room, "switchActiveDevice">): Promise<void> {
+  const id = readPref("nano.audiooutput")
+  if (!id) return
+  try {
+    await room.switchActiveDevice("audiooutput", id)
+  } catch (err) {
+    console.warn("could not apply the stored speaker", err)
+  }
+}

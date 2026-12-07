@@ -29,6 +29,8 @@ export function GoogleCard() {
       </CardHeader>
       <CardContent className="space-y-3">
         {error ? <ApiErrorNotice error={error} /> : null}
+        {refresh.error ? <ApiErrorNotice error={refresh.error} /> : null}
+        {disconnect.error ? <ApiErrorNotice error={disconnect.error} /> : null}
         {!data && !error ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
         {data ? (
           <>

@@ -20,7 +20,7 @@ import { toast } from "sonner"
 import type { EventsState, TranscriptMessage } from "@/agent/timeline"
 import { PttController, type PttMethod, type PttState } from "@/ptt/controller"
 import { IDLE_TIMEOUT_MS, IdleTimer } from "./idle"
-import { makeRoom } from "./room"
+import { applyStoredOutput, makeRoom } from "./room"
 import { makeTokenSource } from "./token"
 import { toTranscriptMessages } from "./transcripts"
 import { useNanoEvents, type AgentHealthMap } from "./useNanoEvents"
@@ -160,6 +160,7 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
             description: err instanceof Error ? err.message.slice(0, 200) : undefined,
           })
         }
+        await applyStoredOutput(room)
         setStarted(true)
       })
     window.addEventListener("pagehide", end)

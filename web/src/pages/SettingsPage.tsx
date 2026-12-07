@@ -37,6 +37,7 @@ export default function SettingsPage() {
                 onCheckedChange={(on) => update.mutate({ latency_overlay: on })}
               />
             </div>
+            {update.error ? <ApiErrorNotice error={update.error} /> : null}
             <DisplayNameField key={data.display_name} value={data.display_name} />
           </CardContent>
         </Card>
