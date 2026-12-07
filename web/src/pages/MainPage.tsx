@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { Orb } from "@/components/Orb"
 import { PttButton } from "@/components/PttButton"
 import { usePttKeyboard } from "@/components/usePttKeyboard"
+import { TranscriptPanel } from "@/components/transcript/TranscriptPanel"
 import { Button } from "@/components/ui/button"
 import { useSettings } from "@/api/queries"
 import { formatCombo, parseCombo } from "@/ptt/keys"
@@ -36,7 +37,9 @@ export default function MainPage() {
           <PttButton controller={nano.ptt} disabled={!ready} hint={hint} />
         )}
       </section>
-      <section data-testid="transcript-placeholder" className="min-h-48 rounded-xl border border-border" />
+      <section>
+        <TranscriptPanel />
+      </section>
     </main>
   )
 }

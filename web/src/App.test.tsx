@@ -12,6 +12,9 @@ vi.mock("@/session/NanoSessionProvider", () => ({
     pttState: "idle",
     ptt: { state: "idle", press: vi.fn(), release: vi.fn(), cancel: vi.fn(), subscribe: () => () => {} },
     newSession: vi.fn(),
+    messages: [],
+    events: { entries: [], confirms: {}, cutoff: 0 },
+    rpc: vi.fn(),
   }),
 }))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))

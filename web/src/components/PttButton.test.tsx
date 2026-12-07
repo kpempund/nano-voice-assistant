@@ -7,7 +7,9 @@ import { orbColor } from "./Orb"
 
 let nano: Partial<NanoContextValue> = {}
 
-vi.mock("@/session/NanoSessionProvider", () => ({ useNano: () => nano }))
+vi.mock("@/session/NanoSessionProvider", () => ({
+  useNano: () => ({ messages: [], events: { entries: [], confirms: {}, cutoff: 0 }, rpc: vi.fn(), ...nano }),
+}))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))
 vi.mock("@/components/agent-audio-visualizer-aura", () => ({
   AgentAudioVisualizerAura: () => <div data-testid="aura" />,
