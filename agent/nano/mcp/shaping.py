@@ -16,6 +16,7 @@ _EVENT = re.compile(
     r"\s*Ends:\s*(?P<end>\S+?)\s*(?:\[[^\]]*\])?\s*\)\s*ID:\s*(?P<id>\S+)"
 )
 _MSG_ID = re.compile(r"^\s*\d+\.\s*Message ID:\s*(?P<id>\S+)")
+_UNTRUSTED_TAG = re.compile(r"(?i)<(/?)untrusted_mail_data")
 _MAIL_FIELDS = {"Subject": "subject", "From": "sender", "Date": "date"}
 
 
@@ -41,6 +42,7 @@ def trim(text: str, max_chars: int) -> str:
 
 
 def wrap_untrusted(text: str) -> str:
+    text = _UNTRUSTED_TAG.sub(r"<untrusted_mail_data_escaped", text)
     return f"<untrusted_mail_data>\n{text}\n</untrusted_mail_data>"
 
 
