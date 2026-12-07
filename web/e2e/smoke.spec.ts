@@ -1,6 +1,6 @@
 import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
-import { installFakeMic } from "./fake-mic"
+import { installFakeMic } from "./fake-mic.ts"
 
 const API = "http://localhost:8080"
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "p1.wav")
@@ -9,7 +9,8 @@ let originalOverlay: boolean | undefined
 
 test.beforeAll(async ({ request }) => {
   const res = await request.get(`${API}/settings`)
-  if (res.ok()) originalOverlay = (await res.json()).latency_overlay
+  expect(res.ok(), "GET /settings must succeed so the original value can be restored").toBe(true)
+  originalOverlay = (await res.json()).latency_overlay
 })
 
 test.afterAll(async ({ request }) => {
@@ -26,6 +27,13 @@ test.beforeEach(async ({ page }) => {
 const pttButton = (page: Page) => page.getByRole("button", { name: /hold to talk/i })
 
 async function waitReady(page: Page) {
+  // On a cold stack the first room can be created before the agent worker has registered and
+  // never gets an agent. Reconnect (reload) once if PTT is still disabled after 30 s.
+  try {
+    await expect(pttButton(page)).toBeEnabled({ timeout: 30_000 })
+  } catch {
+    await page.reload()
+  }
   await expect(pttButton(page)).toBeEnabled({ timeout: 120_000 })
   await expect(page.getByText(/speech recognition is warming up/i)).toBeHidden({ timeout: 120_000 })
 }
@@ -56,9 +64,14 @@ test("tap is not a turn", async ({ page }) => {
   await waitReady(page)
   const before = await page.getByTestId("msg-user").count()
   const btn = pttButton(page)
-  await btn.dispatchEvent("pointerdown", { button: 0, pointerId: 1, isPrimary: true })
-  await page.waitForTimeout(100)
-  await btn.dispatchEvent("pointerup", { button: 0, pointerId: 1, isPrimary: true })
+  await page.keyboard.down("Control")
+  await page.keyboard.down("Space")
+  await expect(btn).toHaveAttribute("aria-pressed", "true")
+  await page.waitForTimeout(80)
+  await page.keyboard.up("Space")
+  await page.keyboard.up("Control")
+  await expect(btn).toHaveAttribute("aria-pressed", "false")
+  await expect(btn).toBeEnabled()
   await page.waitForTimeout(2_000)
   expect(await page.getByTestId("msg-user").count()).toBe(before)
   await expect(btn).toBeEnabled()
@@ -73,11 +86,27 @@ test("new session clears the transcript", async ({ page }) => {
   await expect(page.getByTestId("msg-agent")).toHaveCount(0)
 })
 
-test("connections and history render", async ({ page }) => {
+test("connections and history render", async ({ page, request }) => {
+  await page.goto("/")
+  await waitReady(page)
+  await voiceTurn(page)
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`${API}/sessions`)
+        return res.ok() ? ((await res.json()).sessions as unknown[]).length : -1
+      },
+      { message: "GET /sessions should list at least one session after a turn", timeout: 20_000 },
+    )
+    .toBeGreaterThan(0)
+
   await page.goto("/connections")
   await expect(page.getByText("Connected", { exact: true }).first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText(/\d+\/\d+ tools/).first()).toBeVisible()
+
+  const sessions = page.waitForResponse((r) => r.url().includes("/sessions") && r.request().method() === "GET")
   await page.goto("/history")
+  expect((await sessions).ok()).toBe(true)
   await expect(page.locator("tbody tr").first()).toBeVisible({ timeout: 15_000 })
 })
 
