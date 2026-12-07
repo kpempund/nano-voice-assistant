@@ -1,7 +1,14 @@
 import { render, screen } from "@testing-library/react"
-import { vi } from "vitest"
+import { afterEach, vi } from "vitest"
 import App from "./App"
 import { readPref } from "./lib/storage"
+
+vi.mock("@/session/NanoSessionProvider", () => ({
+  NanoSessionRoot: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  useNano: () => ({ status: "connecting", agentIdentity: undefined, newSession: vi.fn() }),
+}))
+
+afterEach(() => vi.restoreAllMocks())
 
 test("header shows the product name and nav links", () => {
   render(<App />)

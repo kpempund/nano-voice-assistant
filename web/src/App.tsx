@@ -8,6 +8,7 @@ import HistoryPage from "@/pages/HistoryPage"
 import MainPage from "@/pages/MainPage"
 import SessionDetailPage from "@/pages/SessionDetailPage"
 import SettingsPage from "@/pages/SettingsPage"
+import { NanoSessionRoot } from "@/session/NanoSessionProvider"
 
 const queryClient = new QueryClient()
 
@@ -16,14 +17,16 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <BrowserRouter>
-          <Header />
-          <Routes>
-            <Route path="/" element={<MainPage />} />
-            <Route path="/connections" element={<ConnectionsPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/history" element={<HistoryPage />} />
-            <Route path="/history/:sessionId" element={<SessionDetailPage />} />
-          </Routes>
+          <NanoSessionRoot>
+            <Header />
+            <Routes>
+              <Route path="/" element={<MainPage />} />
+              <Route path="/connections" element={<ConnectionsPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/history" element={<HistoryPage />} />
+              <Route path="/history/:sessionId" element={<SessionDetailPage />} />
+            </Routes>
+          </NanoSessionRoot>
         </BrowserRouter>
         <Toaster />
       </TooltipProvider>
