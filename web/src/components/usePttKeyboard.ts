@@ -11,6 +11,14 @@ export function usePttKeyboard(
     if (!enabled && controller.state === "holding") controller.cancel()
   }, [controller, enabled])
 
+  // Navigating away mid-hold must not leave the controller holding with the mic open.
+  useEffect(
+    () => () => {
+      if (controller.state === "holding") controller.cancel()
+    },
+    [controller],
+  )
+
   useEffect(() => {
     const releaseIfHolding = () => {
       if (controller.state === "holding") controller.release()

@@ -95,4 +95,19 @@ describe("usePttKeyboard", () => {
     rerender(<Harness c={c} enabled={false} />)
     expect(c.cancel).toHaveBeenCalledTimes(1)
   })
+
+  test("unmounting while holding cancels", () => {
+    const c = fakeController("holding")
+    const { unmount } = render(<Harness c={c} />)
+    expect(c.cancel).not.toHaveBeenCalled()
+    unmount()
+    expect(c.cancel).toHaveBeenCalledTimes(1)
+  })
+
+  test("unmounting while idle does nothing", () => {
+    const c = fakeController()
+    const { unmount } = render(<Harness c={c} />)
+    unmount()
+    expect(c.cancel).not.toHaveBeenCalled()
+  })
 })
