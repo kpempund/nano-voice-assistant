@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+import yaml
 from fastapi import APIRouter, Request
 
 from nano_api.config import ApiSettings
@@ -35,12 +36,15 @@ def delete_google_connection(request: Request) -> dict[str, Any]:
 
 
 @router.get("/connections/mcp")
-async def get_mcp_connections(request: Request) -> dict[str, list[dict[str, Any]]]:
+async def get_mcp_connections(request: Request) -> dict[str, Any]:
     settings: ApiSettings = request.app.state.settings
     env = {
-        **({"WORKSPACE_MCP_URL": settings.workspace_mcp_url} if settings.workspace_mcp_url else {}),
         **os.environ,
+        **({"WORKSPACE_MCP_URL": settings.workspace_mcp_url} if settings.workspace_mcp_url else {}),
     }
-    servers = load_servers(Path(settings.mcp_config_path), env)
+    try:
+        servers = load_servers(Path(settings.mcp_config_path), env)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as exc:
+        return {"servers": [], "error": f"cannot load MCP config: {exc}"}
     statuses = await asyncio.gather(*(server_status(srv) for srv in servers))
     return {"servers": list(statuses)}

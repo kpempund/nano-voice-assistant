@@ -100,3 +100,45 @@ async def test_server_status_hanging_is_not_ok_fast(hanging_server):
     )
     assert time.monotonic() - t0 < 2.5
     assert res["ok"] is False
+
+
+def _client_with_cfg(settings, cfg_path, **extra):
+    from dataclasses import replace
+    from fastapi.testclient import TestClient
+    from nano_api.app import create_app
+
+    return TestClient(create_app(replace(settings, mcp_config_path=str(cfg_path), **extra)))
+
+
+def test_connections_mcp_settings_url_wins_over_environ(settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSPACE_MCP_URL", "http://env.invalid/mcp")
+    cfg = tmp_path / "mcp.yaml"
+    cfg.write_text(
+        "servers:\n  google:\n    url: ${WORKSPACE_MCP_URL}\n    allowed_tools:\n      c: [a]\n",
+        encoding="utf-8",
+    )
+    c = _client_with_cfg(settings, cfg, workspace_mcp_url="http://127.0.0.1:1/mcp")
+    servers = c.get("/connections/mcp").json()["servers"]
+    assert servers[0]["url"] == "http://127.0.0.1:1/mcp"
+
+
+def test_connections_mcp_missing_config_is_200_with_error(settings, tmp_path):
+    c = _client_with_cfg(settings, tmp_path / "nope.yaml")
+    resp = c.get("/connections/mcp")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["servers"] == []
+    assert body["error"]
+
+
+def test_connections_mcp_invalid_config_is_200_with_error(settings, tmp_path, monkeypatch):
+    monkeypatch.delenv("WORKSPACE_MCP_URL", raising=False)
+    cfg = tmp_path / "bad.yaml"
+    cfg.write_text("servers:\n  google:\n    url: ${WORKSPACE_MCP_URL}\n", encoding="utf-8")
+    c = _client_with_cfg(settings, cfg, workspace_mcp_url="")
+    resp = c.get("/connections/mcp")
+    assert resp.status_code == 200
+    assert resp.json()["servers"] == [] and resp.json()["error"]
+    cfg.write_text("servers: [unclosed\n", encoding="utf-8")
+    resp = c.get("/connections/mcp")
+    assert resp.status_code == 200 and resp.json()["error"]

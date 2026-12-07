@@ -40,6 +40,11 @@ All published ports are bound to `127.0.0.1` only:
 - `127.0.0.1:8001` — `workspace-mcp`
 - `127.0.0.1:8080` — `nano-api`
 
+### LiveKit notes
+
+- `agent` shares `livekit`'s network namespace. If `livekit` is recreated, restart `agent` too (`docker compose restart agent`).
+- `livekit` runs with `--dev`, so `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` must stay `devkey` / `secret`.
+
 ### Logs and lifecycle
 
 ```bash
