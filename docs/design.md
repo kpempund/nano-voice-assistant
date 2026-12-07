@@ -130,7 +130,7 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - Measured (S3b): 9/10 correct first tool calls, median time to first token **643 ms** (p90 848 ms), no errors in 30 requests. The one miss looked up a contact before replying to an email, which is reasonable.
 - Alternatives measured: Gemma 4 26B A4B on OpenRouter (paid route 10/10, 838 ms; the free routes are rate-limited or return 503 about half the time) and DeepSeek V4.1 Flash via TokenMe (9/10, 2366 ms).
 - Streaming chat completions with tool calling. `max_tool_steps` stays at the default of 3. The prompt is kept small for time to first token.
-- **Reasoning effort (S3c):** `none` is kept. `low` needs the Responses API for tools, uses only 10–16 reasoning tokens per call, doesn't improve tool choice, costs 13 % more and has a worse p90. Cost at the third-party list price ($0.10/M input, $0.50/M output) is about $0.15–$0.20 per 1,000 tool turns.
+- **Reasoning effort (S3c):** `none` is kept. `low` needs the Responses API for tools, uses only 10–16 reasoning tokens per call, doesn't improve tool choice, costs 13 % more and has a worse p90. `medium` (63–75 reasoning tokens) doubles the time to first output without the filler (1.05 s against 0.57 s), costs 34–40 % more and gives the same tool choice. Cost at the third-party list price ($0.10/M input, $0.50/M output) is about $0.15–$0.20 per 1,000 tool turns.
 - **Times and numbers:** the model sometimes writes times as digits ("10:00–11:00 น."); the persona must say to phrase them in words.
 
 **Persona prompt (outline)**
@@ -361,7 +361,7 @@ Details are in `docs/spikes/`.
 | S1 | **Pending** (needs your Google OAuth client and one contact name; the script `agent/spikes/s1_google_mcp.py` is ready) | D11 stays as written until it runs |
 | S2 | **Fail** via TokenMe: TTFB median 2.3 s. **S2b pass** calling Paxa directly: median ~100 ms over WS or HTTP stream. Mixed-reading check pending your listening | D8 revised to direct Paxa WebSocket (done). Free tier limits 10 requests/min, 1 concurrent |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
-| S3c | `gpt-6-luna` effort none vs low × a spoken filler: `none` kept; the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
+| S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` kept; the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
 | S4 | **Pass:** finalize 34–104 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
 | S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency: median 2.5 s with `gpt-6-luna` + direct Paxa (8.5 s originally) | Four agent bugs fixed (§5.1, §5.2). Target 1.5 s not yet met |
 

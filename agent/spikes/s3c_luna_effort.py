@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import statistics
+import sys
 from collections import Counter
 
 from dotenv import load_dotenv
@@ -127,7 +128,7 @@ async def main() -> None:
     client = AsyncOpenAI(api_key=os.environ["OPENAI_API_KEY"], max_retries=0)
     await call(client, "none", SYSTEM, input="สวัสดี")  # warm-up
     rows = []
-    for effort in ("none", "low"):
+    for effort in sys.argv[1:] or ("none", "low"):
         for filler in (False, True):
             r = await bench(client, effort, filler)
             rows.append(r)

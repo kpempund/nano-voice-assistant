@@ -1,4 +1,4 @@
-# S3c — gpt-6-luna: reasoning effort (none vs low) × a spoken filler before tool calls
+# S3c — gpt-6-luna: reasoning effort (none / low / medium) × a spoken filler before tool calls
 
 Run 2026-12-07 with `uv run python -m spikes.s3c_luna_effort`. The same 12 tools and 10 Thai cases as S3, 3 runs per case for the first step (30 requests per combination), and, on the first run of every tool case, a second step where a fake tool result is fed back and the model writes the spoken answer (9 per combination). About 160 requests in all.
 
@@ -14,9 +14,14 @@ Run 2026-12-07 with `uv run python -m spikes.s3c_luna_effort`. The same 12 tools
 | none | **yes** | **27/27** | 529 / 617 ms | **525 ms** | 1053 ms | 8 | 0 | $0.000180 |
 | low | no | 2/27 | 493 / 744 ms | only after the tool | 2648 ms | 9 | 10.6 | $0.000168 |
 | low | yes | 27/27 | 573 / 1091 ms | 574 ms | 1174 ms | 8 | 15.7 | $0.000200 |
+| medium | no | 3/27 | 1045 / 1675 ms | only after the tool | 1756 ms | 8 | 62.9 | $0.000207 |
+| medium | **yes** | 27/27 | 693 / 1436 ms | 721 ms | 1222 ms | 8 | 75 | $0.000241 |
+
+`medium` was added afterwards (same script, `uv run python -m spikes.s3c_luna_effort medium`, same 3 runs per case).
 
 - **Time to first spoken word in a tool turn:** without the filler the user hears nothing until the tool call is complete, the tool has run and the second answer starts: about 0.5–0.6 s + tool time + 1.05 s, so **≥ 1.6 s plus the tool's own time**. With the filler the first word is at about 0.5 s, and the tool runs while it plays.
 - **`low` does almost no reasoning here** (10–16 tokens per call) and buys nothing: the same tool-choice score, 13 % more cost, a worse p90 (1.09 s with the filler, against 0.62 s at `none`), and a final answer that took 2.6 s in one combination (no filler; n = 9, not explained).
+- **`medium` is slower and dearer, with no gain.** It reasons 63–75 tokens per call. The first model output without the filler is 1.05 s (about twice `none`'s 0.57 s) and p90 1.4–1.7 s. Tool choice is 8/10 like the others. Cost is about 34–40 % above `none` ($0.000207 without the filler, $0.000241 with it). With the filler, the first spoken word comes at 0.72 s, against 0.53 s at `none`. Its final answers were fine (8/8 with the filler, 5/8 without; the crude style check again, n small).
 - **Cost** uses $0.10 / $0.50 / $0.01 per million input / output / cached-input tokens, which comes from third-party price trackers (see sources), not OpenAI's own page: treat it as approximate. Reasoning tokens bill as output. A tool turn (both steps) costs **$0.00015–$0.00020**, i.e. **$0.15–$0.20 per 1,000 tool turns**. The filler adds about 22 % ($0.03 per 1,000 turns) plus about 35 TTS characters (about 0.35 Paxa credit).
 
 ## Tool choice on the endpoint the agent uses (chat completions, effort none, 6 runs per case)
@@ -34,7 +39,7 @@ Fake tool results were turned into short spoken Thai in every combination, for e
 
 ## Recommendation
 
-- **Keep `reasoning_effort="none"` on chat completions** (what the agent uses). `low` doesn't pay for itself and would need the Responses API.
+- **Keep `reasoning_effort="none"` on chat completions** (what the agent uses). `low` and `medium` don't pay for themselves, and both would need the Responses API.
 - **Add the filler instruction to the persona** (design §5.1, §5.3). The code-side filler (a fixed phrase when a tool is slow) stays as a fallback.
 - Test tool choice over several runs per case in v1, not one.
 
