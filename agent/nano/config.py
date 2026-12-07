@@ -29,13 +29,14 @@ class Settings:
     asr_ws_url: str = "ws://localhost:8000/v1/realtime"
     asr_latency_ms: int = 1040
     workspace_mcp_url: str = "http://127.0.0.1:8001/mcp"
+    api_url: str = "http://127.0.0.1:8080"
     sessions_dir: str = str(_REPO_ROOT / "data" / "sessions")
     user_display_name: str = ""
 
 
 _OPTIONAL_STR = (
     "tokenme_base_url", "livekit_url", "livekit_api_key", "livekit_api_secret", "asr_ws_url",
-    "workspace_mcp_url", "sessions_dir", "user_display_name",
+    "workspace_mcp_url", "api_url", "sessions_dir", "user_display_name",
 )
 
 

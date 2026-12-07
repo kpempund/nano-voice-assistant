@@ -51,3 +51,11 @@ def test_v1_overrides():
     s = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p",
                        "WORKSPACE_MCP_URL": "http://127.0.0.1:9/mcp", "SESSIONS_DIR": "/tmp/s", "USER_DISPLAY_NAME": "ต้น"})
     assert (s.workspace_mcp_url, s.sessions_dir, s.user_display_name) == ("http://127.0.0.1:9/mcp", "/tmp/s", "ต้น")
+
+
+def test_api_url_setting():
+    default = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p"})
+    assert default.api_url == "http://127.0.0.1:8080"
+
+    overridden = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p", "API_URL": "http://api:8080"})
+    assert overridden.api_url == "http://api:8080"

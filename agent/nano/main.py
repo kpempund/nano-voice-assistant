@@ -28,6 +28,7 @@ from livekit.agents import (
 )
 from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
+from nano.api_client import fetch_display_name
 from nano.config import Settings, load_settings
 from nano.gate import Gate, PendingAction, State
 from nano.mcp.client import McpClient, McpUnavailable
@@ -278,8 +279,9 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
     ctx.add_shutdown_callback(shutdown)
 
+    user_name = await fetch_display_name(s.api_url, s.user_display_name)
     await session.start(
-        agent=NanoAgent(tools=tools, user_name=s.user_display_name, on_user_turn=gate.note_user_turn),
+        agent=NanoAgent(tools=tools, user_name=user_name, on_user_turn=gate.note_user_turn),
         room=ctx.room,
     )
     session.input.set_audio_enabled(False)
