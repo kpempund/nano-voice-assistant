@@ -13,6 +13,8 @@ import asyncio
 import json
 import os
 import time
+
+import requests
 from pathlib import Path
 
 from google.auth.transport.requests import Request
@@ -31,7 +33,7 @@ TOOLS_OUT = ROOT / "docs" / "spikes" / "S1-google-tools.json"
 SERVERS = {
     "calendar": "https://calendarmcp.googleapis.com/mcp/v1",
     "gmail": "https://gmailmcp.googleapis.com/mcp/v1",
-    "people": "https://peoplemcp.googleapis.com/mcp/v1",
+    "people": "https://people.googleapis.com/mcp/v1",
 }
 SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",
@@ -151,26 +153,24 @@ async def main() -> None:
     if cal := toolsets.get("calendar"):
         n, tool = find(cal, "list_events", "search_events")
         today = time.strftime("%Y-%m-%d")
-        await timed(f"calendar.{n} today", tool(raw_arguments={"time_min": f"{today}T00:00:00+07:00", "time_max": f"{today}T23:59:59+07:00"} if n == "list_events" else {"query": ""}))
+        await timed(f"calendar.{n} today", tool(raw_arguments={"startTime": f"{today}T00:00:00", "endTime": f"{today}T23:59:59", "pageSize": 10} if n == "list_events" else {"query": ""}))
     if gm := toolsets.get("gmail"):
         n, tool = find(gm, "search_threads", "search_messages")
         await timed(f"gmail.{n} newer_than:1d", tool(raw_arguments={"query": "newer_than:1d"}))
     if pp := toolsets.get("people"):
         names = [get_raw_function_info(t).name for t in pp.tools]
-        cand = [x for x in names if "search" in x]
+        # search_directory_people is Workspace-only (fails for personal accounts); use search_contacts
+        cand = [x for x in names if x == "search_contacts"] or [x for x in names if "search" in x]
         if cand:
             n, tool = find(pp, *cand)
-            await timed(f"people.{n} {args.contact!r}", tool(raw_arguments={"query": args.contact}))
+            await timed(f"people.{n} {args.contact!r}", tool(raw_arguments={"query": args.contact, "maxResults": 5}))
         else:
             print(f"people: no search tool among {names}")
     if gm:
-        try:
-            n_me, tool_me = find(gm, "get_profile")
-            prof, _, _ = await timed("gmail.get_profile", tool_me(raw_arguments={}))
-            email = json.loads(prof).get("emailAddress") if prof else None
-        except KeyError:
-            pass
-        email = email or input("Your Gmail address (send-to-self test): ").strip()
+        # the Gmail MCP has no get_profile tool: read the address from the OIDC userinfo endpoint
+        email = requests.get("https://openidconnect.googleapis.com/v1/userinfo", headers={"Authorization": f"Bearer {creds.token}"}, timeout=15).json().get("email")
+        if not email:
+            raise SystemExit("could not read the account email from userinfo")
         subject = f"nano S1 elicitation test {int(time.time())}"
         n, tool = find(gm, "send_message")
         await timed("gmail.send_message to self", tool(raw_arguments={"to": [email], "subject": subject, "body": "Sent by the nano S1 spike."}))

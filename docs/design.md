@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft v1.1 — decisions settled 2026-12-05; spikes S2–S5 run 2026-12-06/07 (results in §13.1); S1 (Google MCP) pending |
+| Status | Draft v1.1 — decisions settled 2026-12-05; spikes S2–S5 run 2026-12-06/07 (results in §13.1); S1 (Google MCP) run 2026-12-07: partial pass |
 | Scope | v1: Thai push-to-talk voice assistant with Google Calendar + Gmail over MCP, web frontend |
 | Later | Hands-free VAD, Drive, more MCP servers, desktop app |
 
@@ -206,7 +206,7 @@ servers:
     write_tools: []
 ```
 
-The tool names are illustrative. They are fixed during spike S1 against Google's MCP tool reference.
+Tool names and URLs are confirmed by S1, but the argument shapes differ from the S3 mock tools (`startTime`/`endTime` as local ISO without offset, `attendeeEmails` required for `suggest_time`); the People tool to allow is `search_contacts` (not the Workspace-only `search_directory_people`). See `docs/spikes/S1-google-tools.json`. **Gmail caveat:** the Gmail MCP currently hides received mail for the test account (S1), so `search_threads` / `get_thread` can't be relied on until that is resolved.
 
 ### 6.2 Loader (`agent/nano/mcp/`)
 
@@ -215,7 +215,7 @@ The tool names are illustrative. They are fixed during spike S1 against Google's
 - After `setup()`, tools in `write_tools` are **re-wrapped** by the confirm gate (§7).
 - **Auth refresh:** for `auth: google_oauth`, the agent fetches an access token from `api/` at session start and on a timer (expiry minus 5 min), then updates `server.headers`.
 - **Scaling (D15):** the total allowed tools are counted at startup. Above ~12, a router agent and per-`domain` agents with LiveKit handoffs take over. v1 stays flat.
-- **Elicitation:** subclass `MCPServerHTTP` so the underlying `mcp.ClientSession` gets an `elicitation_callback` that converts the request into a gate pending action (§7). **Undocumented. Validated in spike S1.**
+- **Elicitation:** subclass `MCPServerHTTP` so the underlying `mcp.ClientSession` gets an `elicitation_callback` that converts the request into a gate pending action (§7). **Undocumented. S1 received no elicitation requests from Google's servers (`send_message` sends immediately), so the confirm gate wraps write tools itself.**
 
 ## 7. Confirmation gate
 
@@ -360,7 +360,7 @@ Details are in `docs/spikes/`.
 
 | ID | Result | Consequence |
 |---|---|---|
-| S1 | **Pending** (needs your Google OAuth client and one contact name; the script `agent/spikes/s1_google_mcp.py` is ready) | D11 stays as written until it runs |
+| S1 | **Partial pass** ([S1-google-mcp.md](spikes/S1-google-mcp.md)). Calendar (9 tools) and People (3) work with a personal account; the People URL is `https://people.googleapis.com/mcp/v1`. Google sends **no elicitation**. **Gmail returns only mail you sent** (`omittedContent: DATA_PROTECTION_POLICY` hides all received mail) | Decision needed on mail reading (REST API, `workspace-mcp`, or defer) |
 | S2 | **Fail** via TokenMe: TTFB median 2.3 s. **S2b pass** calling Paxa directly: median ~100 ms over WS or HTTP stream. Mixed-reading check pending your listening | D8 revised to direct Paxa WebSocket (done). Free tier limits 10 requests/min, 1 concurrent |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
 | S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` and `low` equal (you chose `low` on Responses); the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
@@ -383,7 +383,7 @@ Details are in `docs/spikes/`.
 | Risk | Mitigation |
 |---|---|
 | Streaming ASR accuracy (~19% CER on TVSpeech) causes misunderstandings | Short confirm readbacks, lookup-based entities, an upgrade path to 0.6B or offline 114M |
-| Official Google MCP doesn't support personal Gmail or elicitation | Spike S1 first; `workspace-mcp` fallback through config |
+| Official Google MCP doesn't support personal Gmail or elicitation | S1: Calendar and People work; Gmail MCP hides received mail and sends no elicitation. Fall back to the Gmail REST API for reads or `workspace-mcp` |
 | Google REST policy change (Feb 1, 2027) for direct-REST agents | The official MCP path avoids it. The fallback stays within Standard quotas for one user |
 | The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
 | TTS latency through TokenMe (2.3 s) missed the 1.5 s target | **Realized and fixed:** direct Paxa WebSocket (~100 ms). The TTS sits behind LiveKit's interface |
