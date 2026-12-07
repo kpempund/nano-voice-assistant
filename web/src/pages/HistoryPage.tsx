@@ -28,7 +28,7 @@ export default function HistoryPage() {
             {data.map((s) => (
               <tr key={s.session_id} className="border-b border-border/50">
                 <td className="py-2 pr-4">
-                  <Link to={`/history/${encodeURIComponent(s.session_id)}`} className="text-accent hover:underline">
+                  <Link to={`/history/${encodeURIComponent(s.session_id)}`} className="text-accent-brand hover:underline">
                     {formatStart(s.started_at)}
                   </Link>
                 </td>

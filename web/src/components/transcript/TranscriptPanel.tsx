@@ -63,7 +63,7 @@ export function TranscriptPanel() {
               </p>
             ) : (
               <p key={e.id} className="text-sm leading-[1.7]">
-                <span className="text-accent">Nano: </span>
+                <span className="text-accent-brand">Nano: </span>
                 <span data-testid="msg-agent">{e.text}</span>
               </p>
             )
