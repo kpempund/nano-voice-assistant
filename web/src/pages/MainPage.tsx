@@ -36,7 +36,9 @@ export default function MainPage() {
           <div className="flex flex-col items-center gap-3">
             <p className="text-muted-foreground">
               {nano.status === "failed"
-                ? "Could not connect to Nano"
+                ? nano.failure === "mic-blocked"
+                  ? "Microphone blocked — allow microphone access and press Reconnect"
+                  : "Could not connect to Nano"
                 : `Disconnected${nano.status === "idle-disconnected" ? " after 10 min idle" : ""}`}
             </p>
             <Button onClick={nano.reconnect}>Reconnect</Button>

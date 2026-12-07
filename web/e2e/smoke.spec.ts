@@ -27,14 +27,9 @@ test.beforeEach(async ({ page }) => {
 const pttButton = (page: Page) => page.getByRole("button", { name: /hold to talk/i })
 
 async function waitReady(page: Page) {
-  // On a cold stack the first room can be created before the agent worker has registered and
-  // never gets an agent. Reconnect (reload) once if PTT is still disabled after 30 s.
-  try {
-    await expect(pttButton(page)).toBeEnabled({ timeout: 30_000 })
-  } catch {
-    await page.reload()
-  }
-  await expect(pttButton(page)).toBeEnabled({ timeout: 120_000 })
+  // No reload workaround: on a cold stack the first room can miss the agent, and the app itself
+  // must recover (one automatic fresh-room retry), so this exercises that recovery.
+  await expect(pttButton(page)).toBeEnabled({ timeout: 60_000 })
   await expect(page.getByText(/speech recognition is warming up/i)).toBeHidden({ timeout: 120_000 })
 }
 

@@ -19,8 +19,11 @@ import {
 import { toast } from "sonner"
 import type { EventsState, TranscriptMessage } from "@/agent/timeline"
 import { PttController, type PttMethod, type PttState } from "@/ptt/controller"
+import { errorMessage, toastNoResponse } from "@/lib/errors"
 import { IDLE_TIMEOUT_MS, IdleTimer } from "./idle"
+import { RetryBudget, shouldAutoRetry } from "./retry"
 import { applyStoredOutput, makeRoom } from "./room"
+import { isMicPermissionError } from "./startError"
 import { makeTokenSource } from "./token"
 import { toTranscriptMessages } from "./transcripts"
 import { useNanoEvents, type AgentHealthMap } from "./useNanoEvents"
@@ -30,6 +33,8 @@ type TrackRef = ReturnType<typeof useAgent>["microphoneTrack"]
 export interface NanoContextValue {
   status: "connecting" | "connected" | "idle-disconnected" | "disconnected" | "failed"
   agentState: AgentState
+  /** Set with status "failed": why the session could not start. */
+  failure?: "mic-blocked" | "connect"
   agentIdentity?: string
   agentAudioTrack?: TrackRef
   localMicTrack?: TrackRef
@@ -53,15 +58,36 @@ export function useNano(): NanoContextValue {
 
 export function NanoSessionRoot({ children }: { children: ReactNode }) {
   const [connectionId, setConnectionId] = useState(0)
-  const reconnect = useCallback(() => setConnectionId((n) => n + 1), [])
+  // One automatic fresh-room retry per failure episode (e.g. a cold agent that missed the first room).
+  const budget = useRef(new RetryBudget())
+  const reconnect = useCallback(() => {
+    budget.current.reset()
+    setConnectionId((n) => n + 1)
+  }, [])
+  const autoRetry = useCallback(() => {
+    if (budget.current.consume()) setConnectionId((n) => n + 1)
+  }, [])
+  const onHealthy = useCallback(() => budget.current.reset(), [])
   return (
-    <NanoSessionInner key={connectionId} reconnect={reconnect}>
+    <NanoSessionInner key={connectionId} reconnect={reconnect} budget={budget.current} autoRetry={autoRetry} onHealthy={onHealthy}>
       {children}
     </NanoSessionInner>
   )
 }
 
-function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconnect: () => void }) {
+function NanoSessionInner({
+  children,
+  reconnect,
+  budget,
+  autoRetry,
+  onHealthy,
+}: {
+  children: ReactNode
+  reconnect: () => void
+  budget: RetryBudget
+  autoRetry: () => void
+  onHealthy: () => void
+}) {
   const [room] = useState(makeRoom)
   const [tokenSource] = useState(makeTokenSource)
   const sessionOptions = useMemo(() => ({ room, agentConnectTimeoutMilliseconds: 20000 }), [room])
@@ -71,7 +97,7 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
   const { events, agentHealth, clear } = useNanoEvents(room, agent.identity)
 
   const [started, setStarted] = useState(false)
-  const [startFailed, setStartFailed] = useState(false)
+  const [startFailed, setStartFailed] = useState<"mic-blocked" | "connect" | null>(null)
   const [idleDisconnected, setIdleDisconnected] = useState(false)
 
   const sessionRef = useRef(session)
@@ -104,10 +130,7 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
         setMicMuted: async (m) => {
           await room.localParticipant.setMicrophoneEnabled(!m)
         },
-        onError: (err) =>
-          toast.error("Nano didn't respond", {
-            description: err instanceof Error ? err.message : String(err),
-          }),
+        onError: toastNoResponse,
       }),
     [rpc, room],
   )
@@ -147,17 +170,22 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
         try {
           await sessionRef.current.start({ tracks: { microphone: { enabled: true } } })
         } catch (err) {
-          setStartFailed(true)
-          toast.error("Could not connect", {
-            description: err instanceof Error ? err.message.slice(0, 200) : undefined,
-          })
+          if (isMicPermissionError(err)) {
+            setStartFailed("mic-blocked")
+            toast.error("Microphone blocked", { description: "Allow microphone access, then press Reconnect." })
+          } else {
+            setStartFailed("connect")
+            toast.error("Could not connect", {
+              description: err instanceof Error ? err.message.slice(0, 200) : undefined,
+            })
+          }
           return
         }
         try {
           await room.localParticipant.setMicrophoneEnabled(false)
         } catch (err) {
           toast.error("Microphone unavailable", {
-            description: err instanceof Error ? err.message.slice(0, 200) : undefined,
+            description: errorMessage(err).slice(0, 200),
           })
         }
         await applyStoredOutput(room)
@@ -192,8 +220,20 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
     [rawMessages],
   )
 
+  const retrying = shouldAutoRetry(agent.state, session.connectionState, budget)
+  useEffect(() => {
+    if (agent.state !== "failed") return
+    // Reasons are agent-side status strings (no user data).
+    console.warn("nano: agent failed", agent.failureReasons)
+    if (shouldAutoRetry(agent.state, room.state, budget)) autoRetry()
+  }, [agent.state, agent.failureReasons, room, budget, autoRetry])
+  useEffect(() => {
+    if (started && agent.identity !== undefined && session.connectionState === ConnectionState.Connected) onHealthy()
+  }, [started, agent.identity, session.connectionState, onHealthy])
+
   let status: NanoContextValue["status"]
-  if (agent.state === "failed" || startFailed) status = "failed"
+  if (retrying && !startFailed) status = "connecting"
+  else if (agent.state === "failed" || startFailed) status = "failed"
   else if (idleDisconnected) status = "idle-disconnected"
   else if (!started && session.connectionState === ConnectionState.Disconnected) status = "connecting"
   else if (session.connectionState === ConnectionState.Disconnected) status = "disconnected"
@@ -205,21 +245,30 @@ function NanoSessionInner({ children, reconnect }: { children: ReactNode; reconn
     clear()
   }, [rpc, clear])
 
-  const value: NanoContextValue = {
-    status,
-    agentState: agent.state,
-    agentIdentity: agent.identity,
-    agentAudioTrack: agent.microphoneTrack,
-    localMicTrack: session.local.microphoneTrack,
-    ptt,
-    pttState,
-    rpc,
-    events,
-    messages,
-    agentHealth,
-    newSession,
-    reconnect,
-  }
+  const agentState = agent.state
+  const agentIdentity = agent.identity
+  const agentAudioTrack = agent.microphoneTrack
+  const localMicTrack = session.local.microphoneTrack
+  const failure = startFailed ?? (status === "failed" ? "connect" : undefined)
+  const value = useMemo<NanoContextValue>(
+    () => ({
+      status,
+      failure,
+      agentState,
+      agentIdentity,
+      agentAudioTrack,
+      localMicTrack,
+      ptt,
+      pttState,
+      rpc,
+      events,
+      messages,
+      agentHealth,
+      newSession,
+      reconnect,
+    }),
+    [status, failure, agentState, agentIdentity, agentAudioTrack, localMicTrack, ptt, pttState, rpc, events, messages, agentHealth, newSession, reconnect],
+  )
 
   return (
     <SessionProvider session={session}>
