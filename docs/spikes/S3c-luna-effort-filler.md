@@ -8,7 +8,7 @@ Run 2026-12-07 with `uv run python -m spikes.s3c_luna_effort`. The same 12 tools
 
 ## Results (Responses API)
 
-| effort | filler | spoke before the call | first model output, median / p90 | first spoken text | step 2: first text of the final answer | tool choice (majority, of 10) | reasoning tokens / call | cost per tool turn |
+| effort | filler | spoke before the call | first model output, median / p90 | first spoken text | step 2: first text of the final answer | single-label tool choice (majority, of 10; a crude score, see the rescored table) | reasoning tokens / call | cost per tool turn |
 |---|---|---|---|---|---|---|---|---|
 | none | no | 0/27 | 573 / 795 ms | only after the tool: step 1 + tool + 1.05 s | 1055 ms | 9 | 0 | $0.000148 |
 | none | **yes** | **27/27** | 529 / 617 ms | **525 ms** | 1053 ms | 8 | 0 | $0.000180 |
@@ -32,6 +32,24 @@ Run 2026-12-07 with `uv run python -m spikes.s3c_luna_effort`. The same 12 tools
 | with filler | 50 |
 
 **The filler does not hurt tool choice.** The weak spot is the same either way: "create a team meeting Monday 10–11" picks `suggest_time` or `list_events` about as often as `create_event` (2–3 of 6 correct in both), because the model checks free time first, which is arguably sensible. "Reply to Somchai's email" picked `search_contacts` 6/6 without the filler and `search_threads` 6/6 with it. These are test-expectation ambiguities to settle in the v1 tool descriptions, not filler regressions.
+
+## Rescored: acceptable first steps, with the filler (`spikes/s3c_picks.py`, 6 runs per case, 60 per effort)
+
+The tables above score the first tool call against **one** expected name. For ambiguous requests that is too strict, so I re-ran with a set of acceptable first steps per case (for example, "move the stand-up" accepts `search_events` or `list_events`; "reply to Somchai" accepts `search_threads` or `search_contacts`; "create a meeting" accepts a free-time check or a clarifying question) and read what the model said.
+
+| effort | acceptable first step | API errors | first output, median / p90 | first spoken word | reasoning tokens / call | step 1 cost |
+|---|---|---|---|---|---|---|
+| none | 60/60 | 0 | 647 / 863 ms | 647 ms | 0 | $0.000084 |
+| low | 60/60 | 0 | 582 / 885 ms | 587 ms | 12 | $0.000089 |
+| medium | 58/60 | 2 | 889 / 1589 ms | 890 ms | 84 | $0.000124 |
+
+- **The earlier "9 vs 8 of 10" was a scoring artifact.** In the cases where the efforts differed, none of the answers was wrong.
+  - *Create a meeting Monday 10–11:* today is Monday 7 December, so "Monday" is ambiguous. `none` and `low` check free time first (`suggest_time` in 9 of 12 runs between them). `medium` asked "do you mean the 7th or the 14th?" in 4 of 6 runs, which is the most careful behaviour. No effort calls `create_event` straight away.
+  - *Reply to Somchai:* `none` always searches the mailbox; `low` and `medium` usually look up the contact first (the reply needs the address). Both are valid.
+  - *Move the stand-up:* `search_events` and `list_events` both find it.
+- **`medium`'s two errors:** one HTTP 503, and one stream that ended after 4 s with no completion event and partial text. Earlier medium runs also hit one such failure, while `none` and `low` had none in about 400 requests. The sample is small and 503s may not depend on effort, but `medium` was the only effort that failed.
+- **Speed and cost** repeat the earlier finding: `low` is about the same as `none` (+6 % cost, 12 reasoning tokens), `medium` is about 240 ms slower at the median, 700 ms slower at p90, and about 48 % dearer in step 1.
+- Quality differences between efforts are small and unscored beyond tool choice. The ambiguity behaviour that `medium` shows can be requested from `none` in the persona ("if the day or time is ambiguous, ask first").
 
 ## Answer quality
 
