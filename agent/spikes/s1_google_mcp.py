@@ -14,10 +14,9 @@ import json
 import os
 import time
 
-import requests
 from pathlib import Path
 
-from google.auth.transport.requests import Request
+from google.auth.transport.requests import AuthorizedSession, Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from livekit.agents.llm.mcp import MCPToolset
@@ -168,7 +167,7 @@ async def main() -> None:
             print(f"people: no search tool among {names}")
     if gm:
         # the Gmail MCP has no get_profile tool: read the address from the OIDC userinfo endpoint
-        email = requests.get("https://openidconnect.googleapis.com/v1/userinfo", headers={"Authorization": f"Bearer {creds.token}"}, timeout=15).json().get("email")
+        email = AuthorizedSession(creds).get("https://openidconnect.googleapis.com/v1/userinfo", timeout=15).json().get("email")
         if not email:
             raise SystemExit("could not read the account email from userinfo")
         subject = f"nano S1 elicitation test {int(time.time())}"

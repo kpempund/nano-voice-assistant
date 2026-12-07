@@ -88,9 +88,13 @@ async def test_handler_timeout_cancels(fake_url):
 
 
 async def test_tools_without_elicitation_unaffected(fake_url):
+    calls: list = []
+
     async def handler(req):
-        raise AssertionError("should not elicit")
+        calls.append(req)  # the client swallows handler exceptions, so record instead of raising
+        return None
 
     assert "pong" in str(
         await call(ElicitingMCPServerHTTP(fake_url, server_id="fake", on_elicit=handler), "ping", {})
     )
+    assert calls == []

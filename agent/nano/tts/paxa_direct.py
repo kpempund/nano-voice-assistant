@@ -192,4 +192,9 @@ def _status_error(event: dict[str, Any]) -> APIStatusError:
     code = str(event.get("code") or event.get("title") or err.get("code") or "internal")
     message = str(event.get("message") or event.get("detail") or err.get("message") or code)
     status = _STATUS_BY_CODE.get(code, 500)
-    return APIStatusError(f"Paxa TTS {code}: {message}", status_code=status, body=event)
+    # rate_limited is a per-minute budget (retry_after ~15 s): LiveKit's 0.1 s / 2 s retries would
+    # only burn more of it. concurrency_limited clears when the in-flight request ends: retry.
+    retryable = False if code == "rate_limited" else None
+    return APIStatusError(
+        f"Paxa TTS {code}: {message}", status_code=status, body=event, retryable=retryable
+    )

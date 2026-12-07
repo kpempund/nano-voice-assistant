@@ -71,6 +71,22 @@ async def test_rate_limited_account_raises_status_error():
         assert e.value.status_code == 429
 
 
+async def test_per_minute_rate_limit_is_not_retried():
+    err = {"code": "rate_limited", "message": "slow down", "retry_after": 15}
+    async with FakePaxaServer(error_on_start=err) as srv:
+        with pytest.raises(APIStatusError) as e:
+            await synth(make(srv), ["สวัสดีครับ"])
+        assert e.value.status_code == 429 and e.value.retryable is False
+
+
+async def test_concurrency_limit_stays_retryable():
+    err = {"code": "concurrency_limited", "message": "wait for an in-flight request"}
+    async with FakePaxaServer(error_on_start=err) as srv:
+        with pytest.raises(APIStatusError) as e:
+            await synth(make(srv), ["สวัสดีครับ"])
+        assert e.value.retryable is True
+
+
 async def test_interrupt_cancels_and_releases_the_slot():
     async with FakePaxaServer(leg_delay=5.0) as srv:
         tts = make(srv)
