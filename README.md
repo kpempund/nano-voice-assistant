@@ -43,7 +43,7 @@ All published ports are bound to `127.0.0.1` only:
 
 ### Web UI
 
-The compose `web` service serves the built UI at http://localhost:5173 (hold the button or Ctrl+Space to talk). For development, run `pnpm --dir web dev` (also port 5173, so stop the compose `web` service first) against the compose `api`. Checks: `pnpm --dir web test`, `typecheck`, `build`, and `pnpm --dir web e2e` (Playwright smoke test with a fake mic; needs the running stack; run `pnpm --dir web exec playwright install chromium` once).
+The compose `web` service serves the built UI at http://localhost:5173 (open that exact address, not 127.0.0.1: the api CORS `WEB_ORIGIN` defaults to `http://localhost:5173`; hold the button or Ctrl+Space to talk). For development, run `pnpm --dir web dev` (also port 5173, so stop the compose `web` service first) against the compose `api`. Checks: `pnpm --dir web test`, `typecheck`, `build`, and `pnpm --dir web e2e` (Playwright smoke test with a fake mic; needs the running stack; run `pnpm --dir web exec playwright install chromium` once).
 
 ### LiveKit notes
 
