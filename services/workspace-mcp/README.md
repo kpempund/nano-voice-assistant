@@ -4,6 +4,14 @@ Google Workspace MCP server (`workspace-mcp` 2.8.0) giving the agent Gmail, Cale
 
 ## Start
 
+The root compose command starts the full stack (`livekit`, `asr`, `workspace-mcp`, `agent`, `api`):
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d
+```
+
+To start only `workspace-mcp`:
+
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d workspace-mcp
 ```

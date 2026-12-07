@@ -35,6 +35,48 @@ services:
     volumes:
       - ../secrets/google_client_secret.json:/secrets/google_client_secret.json:ro
       - google-creds:/root/.google_workspace_mcp
+    restart: unless-stopped
+
+  agent:
+    build: ../agent
+    network_mode: "service:livekit"
+    env_file: ../.env
+    environment:
+      - LIVEKIT_URL=ws://127.0.0.1:7880
+      - ASR_WS_URL=ws://asr:8000/v1/realtime
+      - WORKSPACE_MCP_URL=http://workspace-mcp:8001/mcp
+      - API_URL=http://api:8080
+      - SESSIONS_DIR=/data/sessions
+    volumes:
+      - ../data:/data
+    depends_on:
+      - livekit
+      - asr
+      - workspace-mcp
+    restart: unless-stopped
+
+  api:
+    build: ../api
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY:-devkey}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET:-secret}
+      - LIVEKIT_PUBLIC_URL=ws://localhost:7880
+      - LIVEKIT_HTTP_URL=http://livekit:7880
+      - AGENT_HEALTH_URL=http://livekit:8081/
+      - ASR_WS_URL=ws://asr:8000/v1/realtime
+      - WORKSPACE_MCP_URL=http://workspace-mcp:8001/mcp
+      - MCP_CONFIG_PATH=/config/mcp_servers.yaml
+      - SESSIONS_DIR=/data/sessions
+      - NANO_DB_PATH=/data/nano.db
+      - GOOGLE_CREDS_DIR=/google-creds/credentials
+      - WEB_ORIGIN=${WEB_ORIGIN:-http://localhost:5173}
+    volumes:
+      - ../data:/data
+      - ../agent/config:/config:ro
+      - google-creds:/google-creds
+    restart: unless-stopped
 
 volumes:
   asr-models:

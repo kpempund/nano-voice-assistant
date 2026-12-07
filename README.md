@@ -1,0 +1,54 @@
+# Nano (นาโน)
+
+Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon Streaming ASR, OpenAI Responses, Paxa TTS, and `workspace-mcp`.
+
+## Run with docker compose
+
+Start all 5 services (`livekit`, `asr`, `workspace-mcp`, `agent`, `api`) with one command:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d --build
+```
+
+### Required `.env` keys
+
+Copy `.env.example` to `.env` and fill in at least:
+
+- `OPENAI_API_KEY` — OpenAI key used by the agent
+- `PAXA_API_KEY` — Paxa TTS key used by the agent
+- `USER_GOOGLE_EMAIL` — Google account email for `workspace-mcp`
+- `GOOGLE_CLIENT_SECRET_PATH` — path to your Google OAuth client secret JSON (`secrets/google_client_secret.json`)
+
+The `api` container does not receive `.env` (`OPENAI_API_KEY` / `PAXA_API_KEY` stay isolated to `agent`).
+
+### First-time Google consent
+
+Open the Connections screen (once the web app is running) or query the API directly:
+
+```bash
+curl -s "http://127.0.0.1:8080/connections/google?refresh=true"
+```
+
+If `connected` is `false` and `consent_url` is set, open `consent_url` in a browser and approve access once. Credentials persist in the `google-creds` Docker volume. Set the GCP OAuth consent screen to **In production** so refresh tokens do not expire after 7 days.
+
+### Ports and security
+
+All published ports are bound to `127.0.0.1` only:
+
+- `127.0.0.1:7880`, `7881`, `7882/udp` — LiveKit server
+- `127.0.0.1:8000` — Typhoon ASR
+- `127.0.0.1:8001` — `workspace-mcp`
+- `127.0.0.1:8080` — `nano-api`
+
+### Logs and lifecycle
+
+```bash
+# Tail logs for all or specific services
+docker compose --env-file .env -f infra/docker-compose.yml logs -f agent api
+
+# Check aggregated health
+curl -s http://127.0.0.1:8080/health
+
+# Stop the stack (keeps volumes and ./data)
+docker compose --env-file .env -f infra/docker-compose.yml down
+```
