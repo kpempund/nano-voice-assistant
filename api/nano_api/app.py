@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from nano_api.config import ApiSettings, load_api_settings
+from nano_api.routes import token as token_routes
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
@@ -25,6 +26,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
+
+    app.include_router(token_routes.router)
 
     return app
 
