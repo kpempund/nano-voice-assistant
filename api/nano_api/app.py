@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from nano_api.config import ApiSettings, load_api_settings
+from nano_api.google import GoogleConnection
+from nano_api.routes import connections as connections_routes
 from nano_api.routes import sessions as sessions_routes
 from nano_api.routes import settings as settings_routes
 from nano_api.routes import token as token_routes
@@ -18,6 +22,10 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app = FastAPI(title="Nano API", version="0.1.0")
     app.state.settings = resolved
     app.state.settings_store = SettingsStore(resolved.db_path)
+    app.state.google_connection = GoogleConnection(
+        mcp_url=resolved.workspace_mcp_url,
+        creds_dir=Path(resolved.google_creds_dir),
+    )
 
     app.add_middleware(
         CORSMiddleware,
@@ -34,6 +42,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(token_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(sessions_routes.router)
+    app.include_router(connections_routes.router)
 
     return app
 

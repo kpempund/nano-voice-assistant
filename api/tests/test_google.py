@@ -1,0 +1,125 @@
+import socket
+import time
+from dataclasses import replace
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from nano_api.app import create_app
+from nano_api.google import GoogleConnection
+from tests.fakes import workspace_mcp as fake_mcp
+
+
+def _unused_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _make_client(settings, url: str) -> TestClient:
+    return TestClient(create_app(replace(settings, workspace_mcp_url=url)))
+
+
+def test_status_connected(settings, serve_app, monkeypatch):
+    monkeypatch.setattr(fake_mcp, "AUTHORIZED", True)
+    creds = Path(settings.google_creds_dir)
+    creds.mkdir(parents=True)
+    (creds / "user@example.com.json").write_text("{}", encoding="utf-8")
+
+    url = serve_app(fake_mcp.build_app)
+    client = _make_client(settings, url)
+    resp = client.get("/connections/google")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "connected": True,
+        "email": "user@example.com",
+        "consent_url": None,
+        "detail": "ok",
+    }
+
+
+def test_status_needs_auth(settings, serve_app, monkeypatch):
+    monkeypatch.setattr(fake_mcp, "AUTHORIZED", False)
+    url = serve_app(fake_mcp.build_app)
+    client = _make_client(settings, url)
+    resp = client.get("/connections/google")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["consent_url"] is not None
+    assert body["consent_url"].startswith("https://accounts.google.com/")
+
+
+async def test_status_cached_30s(tmp_path, serve_app, monkeypatch):
+    monkeypatch.setattr(fake_mcp, "AUTHORIZED", True)
+    fake_mcp.CALLS.clear()
+    creds = tmp_path / "creds"
+    creds.mkdir()
+    (creds / "user@example.com.json").write_text("{}", encoding="utf-8")
+
+    now = 100.0
+    conn = GoogleConnection(
+        mcp_url=serve_app(fake_mcp.build_app),
+        creds_dir=creds,
+        clock=lambda: now,
+    )
+    first = await conn.status()
+    assert first.connected is True
+    assert len(fake_mcp.CALLS) == 1
+
+    now = 120.0  # within 30s
+    second = await conn.status()
+    assert second == first
+    assert len(fake_mcp.CALLS) == 1
+
+    third = await conn.status(refresh=True)
+    assert third.connected is True
+    assert len(fake_mcp.CALLS) == 2
+
+    now = 155.0  # past 30s from refresh
+    await conn.status()
+    assert len(fake_mcp.CALLS) == 3
+
+
+def test_status_when_mcp_down(settings):
+    port = _unused_port()
+    client = _make_client(settings, f"http://127.0.0.1:{port}/mcp")
+    t0 = time.monotonic()
+    resp = client.get("/connections/google")
+    elapsed = time.monotonic() - t0
+    assert elapsed < 2.5
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["detail"].startswith("workspace-mcp unreachable")
+
+
+def test_disconnect_deletes_credentials(settings, serve_app, monkeypatch):
+    monkeypatch.setattr(fake_mcp, "AUTHORIZED", True)
+    creds = Path(settings.google_creds_dir)
+    creds.mkdir(parents=True)
+    cred_file = creds / "user@example.com.json"
+    cred_file.write_text("{}", encoding="utf-8")
+
+    url = serve_app(fake_mcp.build_app)
+    client = _make_client(settings, url)
+    assert client.get("/connections/google").json()["connected"] is True
+
+    resp = client.delete("/connections/google")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["connected"] is False
+    assert body["email"] is None
+    assert "note" in body and body["note"]
+    assert not cred_file.exists()
+
+
+def test_disconnect_is_idempotent(settings, serve_app):
+    url = serve_app(fake_mcp.build_app)
+    client = _make_client(settings, url)
+    r1 = client.delete("/connections/google")
+    r2 = client.delete("/connections/google")
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json() == r2.json()
+    assert r2.json()["connected"] is False
