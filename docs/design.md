@@ -41,10 +41,10 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
-| D11 | Google | **Google's official Workspace MCP servers** (Calendar, Gmail, People read-only), pending a spike. The fallback is `taylorwilsdon/google_workspace_mcp`. |
+| D11 | Google | **`workspace-mcp`** (taylorwilsdon/google_workspace_mcp, pinned, local single-user server over streamable HTTP) for Gmail, Calendar and Contacts. **Revised 2026-12-07** (you chose it, Option B): Google's own Gmail MCP hides all received mail for a personal account (S1), while `workspace-mcp` shows it (S1b). |
 | D12 | Write safety | One **pending-action gate** in code. Google's MCP elicitation feeds the same gate. Confirmation is by voice (LLM tool) or UI buttons, with a 60 s expiry. |
 | D13 | Recipients | Resolved by lookup only (People + recent Gmail correspondents). Never dictated. |
-| D14 | Google OAuth | The backend runs a **Connections** page. The refresh token is encrypted in SQLite, and the agent receives fresh access tokens. |
+| D14 | Google OAuth | **Revised:** `workspace-mcp` owns the Google sign-in and the token refresh (credential file under `~/.google_workspace_mcp/`). The **Connections** page shows status and opens the consent URL; `api/` no longer stores tokens. |
 | D15 | Tool scaling | A flat agent (~10 tools) for now. Past ~12 tools, a router hands off to per-domain agents. |
 | D16 | Memory | None across sessions in v1. A static profile only. |
 | D17 | Frontend | Vite + React SPA, Tailwind + shadcn/ui + LiveKit Agents UI. |
@@ -85,7 +85,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | Component | Responsibility |
 |---|---|
 | `web/` | The UI (§10). Gets a LiveKit token from `api`, joins the room, publishes the mic track, and calls PTT RPCs. Renders transcriptions, state, and cards from agent text streams. Sends confirm decisions. |
-| `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google OAuth flow (`/connections/google/*`), `GET /internal/google/access-token` (agent only, shared-secret header), health aggregation, session-history listing and reading. SQLite for connections and settings. |
+| `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google connection status and consent link (the sign-in itself belongs to `workspace-mcp`, §8), health aggregation, session-history listing and reading. SQLite for connections and settings. |
 | `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
 | `services/asr/` | Typhoon streaming-115M in a CUDA container. Vendored `warit-s/typhoon-asr-streaming` realtime WS server pinned to a commit. fp32. |
 | `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
@@ -182,38 +182,32 @@ The agent records each stage per turn using LiveKit metrics plus its own timesta
 
 ```yaml
 servers:
-  google_calendar:
-    domain: calendar
-    url: https://calendarmcp.googleapis.com/mcp/v1
-    auth: google_oauth            # headers injected + refreshed by the agent from api/
-    allowed_tools: [list_events, search_events, get_event, suggest_time, create_event, update_event, delete_event]
-    write_tools:   [create_event, update_event, delete_event]
-    result_max_chars: 1500
-    ui_cards: {list_events: events, search_events: events}
-  gmail:
-    domain: mail
-    url: https://gmailmcp.googleapis.com/mcp/v1
-    auth: google_oauth
-    allowed_tools: [search_threads, get_thread, create_draft, reply, send_message]
-    write_tools:   [create_draft, reply, send_message]
-    result_max_chars: 2000
-    ui_cards: {search_threads: emails}
-  people:
-    domain: contacts
-    url: <People MCP endpoint>
-    auth: google_oauth
-    allowed_tools: [<search contacts tool>]   # read-only
-    write_tools: []
+  google:                                   # workspace-mcp (S1b): one server for Gmail, Calendar and Contacts
+    url: http://127.0.0.1:8000/mcp          # single-user, localhost only; holds the Google credentials
+    auth: none
+    allowed_tools:                          # 10 tools (D15 flat limit ~12)
+      calendar: [get_events, query_freebusy, manage_event]
+      mail:     [search_gmail_messages, get_gmail_message_content, get_gmail_messages_content_batch, get_gmail_thread_content, draft_gmail_message, send_gmail_message]
+      contacts: [search_contacts]
+    write_tools: [manage_event, draft_gmail_message, send_gmail_message]   # manage_event is gated by its `action`
+    result_max_chars: {mail: 2000, calendar: 1500, contacts: 600}
+    ui_cards: {get_events: events, search_gmail_messages: emails}
 ```
 
-Tool names and URLs are confirmed by S1, but the argument shapes differ from the S3 mock tools (`startTime`/`endTime` as local ISO without offset, `attendeeEmails` required for `suggest_time`); the People tool to allow is `search_contacts` (not the Workspace-only `search_directory_people`). See `docs/spikes/S1-google-tools.json`. **Gmail caveat:** the Gmail MCP currently hides received mail for the test account (S1), so `search_threads` / `get_thread` can't be relied on until that is resolved.
+How `workspace-mcp` is run: `uvx --from workspace-mcp==2.8.0 workspace-mcp --single-user --transport streamable-http --permissions gmail:readonly+drafts+send calendar:full contacts:readonly`, with `GOOGLE_CLIENT_SECRET_PATH`, `GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8000/oauth2callback`, `USER_GOOGLE_EMAIL` (makes `user_google_email` optional on every tool), `WORKSPACE_MCP_HOST=127.0.0.1`. Tool names, arguments and timings come from S1b ([tools JSON](spikes/S1b-workspace-mcp-tools.json)); the S3 mock tool names are replaced by these.
+
+Notes from S1b that the loader and gate must handle:
+- **`manage_event` is action-multiplexed** (`create`, `update`, `delete`, `move`, `rsvp`), has about 35 parameters and `send_updates` defaulting to "all". Expose a trimmed schema to the model (title, start, end, attendees, location, description, action) and word the confirmation from `action` and the attendees who will be notified.
+- **Mail search returns IDs** unless `include_headers=true` (one call, 1.26 s for 10 messages); bodies are long (about 7,000 characters for a promotional mail), so `result_max_chars` is applied hard. Treat mail text as untrusted data.
+- **Times** go as RFC 3339 / local ISO with `timezone`; the prompt carries today's date and the time zone.
+- **Contacts:** a contact may have a phone but no email (the test contact); the agent asks for an address. No fuzzy match ("<misspelling>" ≠ "<contact>"), so the lookup tries spelling variants.
 
 ### 6.2 Loader (`agent/nano/mcp/`)
 
 - Builds one `mcp.MCPServerHTTP(url, transport_type="streamable_http", headers=…, allowed_tools=…)` per entry, wraps each in `mcp.MCPToolset`, and passes them in `tools=` on the `Agent`. A failing server is logged and marked unhealthy, and the agent continues without it.
 - `tool_result_resolver` trims results to `result_max_chars` and strips noisy fields. If `ui_cards` maps the tool, it also emits a structured card to the UI.
 - After `setup()`, tools in `write_tools` are **re-wrapped** by the confirm gate (§7).
-- **Auth refresh:** for `auth: google_oauth`, the agent fetches an access token from `api/` at session start and on a timer (expiry minus 5 min), then updates `server.headers`.
+- **Auth:** none on the agent side. `workspace-mcp` refreshes Google tokens itself; the agent only checks that the server is reachable (health) and reports "Google isn't connected" when a tool returns an authorization-required message.
 - **Scaling (D15):** the total allowed tools are counted at startup. Above ~12, a router agent and per-`domain` agents with LiveKit handoffs take over. v1 stays flat.
 - **Elicitation:** subclass `MCPServerHTTP` so the underlying `mcp.ClientSession` gets an `elicitation_callback` that converts the request into a gate pending action (§7). **Undocumented. S1 received no elicitation requests from Google's servers (`send_message` sends immediately), so the confirm gate wraps write tools itself.**
 
@@ -239,13 +233,15 @@ PendingAction { id, server, tool, args, summary_th, details(ui), created_at, exp
 - **Execution:** for a wrapper action, call the real MCP tool. For an elicitation, resolve the future with `accept`. Execution runs under `run_ctx.disallow_interruptions()`. The result is spoken briefly and the card is updated.
 - **Invariant (tested):** no `write_tools` MCP call and no elicitation `accept` happens without a `PENDING → EXECUTING` transition caused by a confirm event.
 
-## 8. Google OAuth
+## 8. Google OAuth (revised after S1/S1b)
 
-- **GCP project:** you create your own OAuth client, either with Google's "Quick setup for personal use" or as an External app set **In production** (unverified, one-time warning). Avoid "Testing" status, which expires refresh tokens after 7 days. Enable the "AI-powered agent" option required by the MCP servers.
-- **Flow:** Connections page → `GET /connections/google/start` (PKCE, `access_type=offline`, `prompt=consent`) → Google → `GET /connections/google/callback` on `localhost` → store the encrypted refresh token in SQLite (`Fernet`, key from `.env`).
-- **Scopes (v1):** Calendar events read/write, Gmail read + compose/send, Contacts read-only. The exact scope strings follow Google's MCP config guide.
-- **Agent access:** `GET /internal/google/access-token` (shared-secret header, compose network only) returns a valid access token, refreshing if needed.
-- **Health:** an invalid or revoked refresh token turns the Google pill red, and the agent says it can't reach Google.
+- **Owner:** `workspace-mcp` runs the sign-in and the token refresh (single-user mode). `api/` no longer stores Google tokens, and the earlier `/connections/google/*` flow and `/internal/google/access-token` are dropped.
+- **GCP project:** you create your own **Desktop app** OAuth client (done for S1; the JSON is in `secrets/google_client_secret.json`, gitignored) and point `GOOGLE_CLIENT_SECRET_PATH` at it. Set the consent screen **In production** (unverified, one-time warning) so refresh tokens don't expire after 7 days in "Testing". Enable the Gmail, Calendar and People APIs in the project.
+- **Flow:** the first tool call without credentials returns an "authorization required" message with a Google consent URL; the Connections page shows that link, you approve in the browser, and the callback `http://localhost:8000/oauth2callback` stores the credentials.
+- **Scopes (v1), narrowed with `--permissions gmail:readonly+drafts+send calendar:full contacts:readonly`:** Calendar read/write, Gmail read + compose + send, Contacts read-only. (Without the flag the server asks for 14 scopes, including `gmail.modify` and full Contacts.)
+- **Storage:** a JSON file under `~/.google_workspace_mcp/credentials/` holding the access and refresh tokens. S1b did not check whether it is encrypted; treat it like a password file and keep the folder out of backups and the repo.
+- **Exposure:** in single-user mode the server needs no authentication, so anything that can reach `127.0.0.1:8000` can read your mail and calendar. Bind to localhost only and never publish the port.
+- **Health:** an authorization-required or invalid-grant response turns the Google pill red, and the agent says it can't reach Google.
 
 ## 9. Agent ↔ UI protocol
 
@@ -342,7 +338,7 @@ nano-voice-assistant/
 └── .env.example
 ```
 
-**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` (LLM), `PAXA_API_KEY` (TTS), `TOKENME_API_KEY` (optional fallback), `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `INTERNAL_API_SECRET`, `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
+**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` (LLM), `PAXA_API_KEY` (TTS), `TOKENME_API_KEY` (optional fallback), `GOOGLE_CLIENT_SECRET_PATH`, `USER_GOOGLE_EMAIL` (both for `workspace-mcp`), `WORKSPACE_MCP_URL`, `INTERNAL_API_SECRET`, `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
 
 ## 13. Spikes (do first)
 
@@ -360,7 +356,8 @@ Details are in `docs/spikes/`.
 
 | ID | Result | Consequence |
 |---|---|---|
-| S1 | **Partial pass** ([S1-google-mcp.md](spikes/S1-google-mcp.md)). Calendar (9 tools) and People (3) work with a personal account; the People URL is `https://people.googleapis.com/mcp/v1`. Google sends **no elicitation**. **Gmail returns only mail you sent** (`omittedContent: DATA_PROTECTION_POLICY` hides all received mail) | Decision needed on mail reading (REST API, `workspace-mcp`, or defer) |
+| S1 | **Partial pass** ([S1-google-mcp.md](spikes/S1-google-mcp.md)); resolved by S1b below. Calendar (9 tools) and People (3) work with a personal account; the People URL is `https://people.googleapis.com/mcp/v1`. Google sends **no elicitation**. **Gmail returns only mail you sent** (`omittedContent: DATA_PROTECTION_POLICY` hides all received mail) | You chose Option B (`workspace-mcp`) |
+| S1b | `workspace-mcp` 2.8.0: received mail visible (10 of 10 inbox messages from 7 senders), calendar, contacts and `list_calendars` work; mail search 0.56–1.26 s, calendar 0.5 s, contacts 0.3–0.7 s; no elicitation | **Pass** ([S1b-workspace-mcp.md](spikes/S1b-workspace-mcp.md)): D11 revised, OAuth moves out of `api/` (§6, §8) |
 | S2 | **Fail** via TokenMe: TTFB median 2.3 s. **S2b pass** calling Paxa directly: median ~100 ms over WS or HTTP stream. Mixed-reading check pending your listening | D8 revised to direct Paxa WebSocket (done). Free tier limits 10 requests/min, 1 concurrent |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
 | S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` and `low` equal (you chose `low` on Responses); the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
@@ -383,7 +380,7 @@ Details are in `docs/spikes/`.
 | Risk | Mitigation |
 |---|---|
 | Streaming ASR accuracy (~19% CER on TVSpeech) causes misunderstandings | Short confirm readbacks, lookup-based entities, an upgrade path to 0.6B or offline 114M |
-| Official Google MCP doesn't support personal Gmail or elicitation | S1: Calendar and People work; Gmail MCP hides received mail and sends no elicitation. Fall back to the Gmail REST API for reads or `workspace-mcp` |
+| Google's official MCP hides received mail for a personal account (S1) | Resolved: `workspace-mcp` is used instead (S1b). New risks: it is a community package with frequent releases (pin the version), it has no authentication in single-user mode (localhost only), and it applies no data-protection filter (mail text is untrusted input) |
 | Google REST policy change (Feb 1, 2027) for direct-REST agents | The official MCP path avoids it. The fallback stays within Standard quotas for one user |
 | The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
 | TTS latency through TokenMe (2.3 s) missed the 1.5 s target | **Realized and fixed:** direct Paxa WebSocket (~100 ms). The TTS sits behind LiveKit's interface |
