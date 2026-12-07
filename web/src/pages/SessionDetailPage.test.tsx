@@ -20,7 +20,7 @@ const session = {
   user_id: "u1",
   started_at: "2026-12-07T09:00:00Z",
   ended_at: "2026-12-07T09:01:05Z",
-  config: { llm: "llm-x", tts_voice: "voice-y", stt: "stt-z" },
+  config: { asr_latency_ms: 310, mcp: "workspace" },
   turns: [
     {
       idx: 0,
@@ -61,7 +61,7 @@ test("replay shows cancelled turn, tool call and decision", () => {
   expect(screen.getByText("send_mail · CANCELLED · decided by user")).toBeTruthy()
   expect(screen.getByText("interrupted")).toBeTruthy()
   expect(screen.getByText("1:05")).toBeTruthy()
-  expect(screen.getByText(/llm-x/)).toBeTruthy()
+  expect(screen.getByText(/asr_latency_ms 310 · mcp workspace/)).toBeTruthy()
   const pre = document.querySelector("details pre")!
   expect(pre.textContent).toContain("<b>invoice</b>")
   expect(document.querySelector("details b")).toBeNull()
@@ -96,4 +96,11 @@ test("other errors show notice", () => {
   detail = { error: new Error("down") }
   renderPage()
   expect(screen.getByRole("alert").textContent).toContain("down")
+})
+
+test("empty config omits the config line", () => {
+  detail = { data: { ...session, config: {} }, error: null }
+  renderPage()
+  expect(screen.queryByText(/asr_latency_ms/)).toBeNull()
+  expect(screen.queryByText(/undefined/)).toBeNull()
 })

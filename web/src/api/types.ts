@@ -69,7 +69,7 @@ export interface SessionDetail {
   user_id: string
   started_at: string
   ended_at: string | null
-  config: { llm: string; tts_voice: string; stt: string }
+  config: Record<string, unknown>
   turns: SessionTurn[]
 }
 

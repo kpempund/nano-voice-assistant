@@ -4,7 +4,7 @@ import { ApiError } from "@/api/client"
 import type { SessionTurn } from "@/api/types"
 import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { LatencyRow } from "@/components/transcript/LatencyRow"
-import { formatDuration, formatStart } from "@/lib/format"
+import { formatDuration, formatStart, formatConfig } from "@/lib/format"
 
 const n = (x: number | null | undefined) => x ?? null
 
@@ -45,7 +45,7 @@ function Turn({ turn }: { turn: SessionTurn }) {
 
 function Back() {
   return (
-    <Link to="/history" className="text-sm text-accent hover:underline">
+    <Link to="/history" className="text-sm text-accent-brand hover:underline">
       ← History
     </Link>
   )
@@ -76,6 +76,7 @@ export default function SessionDetailPage() {
 
   const duration =
     data.ended_at === null ? null : (new Date(data.ended_at).getTime() - new Date(data.started_at).getTime()) / 1000
+  const configText = formatConfig(data.config)
   return (
     <main className="mx-auto max-w-3xl space-y-4 p-6">
       <Back />
@@ -83,7 +84,7 @@ export default function SessionDetailPage() {
         <h1 className="text-xl font-semibold">{formatStart(data.started_at)}</h1>
         <p className="text-sm text-muted-foreground tabular-nums">
           <span>{formatDuration(Number.isNaN(duration) ? null : duration)}</span>
-          {` · llm ${data.config.llm} · tts ${data.config.tts_voice} · stt ${data.config.stt}`}
+          {configText ? ` · ${configText}` : ""}
         </p>
       </header>
       <ol className="space-y-3">
