@@ -5,7 +5,7 @@ Google Workspace MCP server (`workspace-mcp` 2.8.0) giving the agent Gmail, Cale
 ## Start
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d workspace-mcp
+docker compose --env-file .env -f infra/docker-compose.yml up -d workspace-mcp
 ```
 
 Requires `secrets/google_client_secret.json` (OAuth client) and `USER_GOOGLE_EMAIL` in `.env`.

@@ -31,7 +31,7 @@ services:
       - GOOGLE_CLIENT_SECRET_PATH=/secrets/google_client_secret.json
       - GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8001/oauth2callback
       - OAUTHLIB_INSECURE_TRANSPORT=1
-      - USER_GOOGLE_EMAIL=${USER_GOOGLE_EMAIL}
+      - USER_GOOGLE_EMAIL=${USER_GOOGLE_EMAIL:?set USER_GOOGLE_EMAIL in .env}
     volumes:
       - ../secrets/google_client_secret.json:/secrets/google_client_secret.json:ro
       - google-creds:/root/.google_workspace_mcp
