@@ -11,7 +11,7 @@
 | Tools offered | Calendar 9, Gmail 30, People 3 |
 | `calendar.list_events` with `startTime` / `endTime` | 0.5–0.6 s; returned two events for the rest of December and none for today |
 | `calendar.search_events` with a Thai query ("ประชุม") | 0.6 s, returned events (semantic search) |
-| `people.search_contacts` "<contact>" | 0.25–0.5 s; found the contact, returned `{"results":[{"name":"<contact>"}]}` with **no email address** (that contact may have none stored). Lowercase "<contact>" matched; the misspelling "<misspelling>" returned `{}`, so there is no fuzzy match |
+| `people.search_contacts` "<contact>" | 0.25–0.5 s; found the contact, returned one result with the name only with **no email address** (that contact may have none stored). Lowercase matched; a one-letter misspelling returned `{}`, so there is no fuzzy match |
 | `gmail.send_message` to yourself | 0.7 s; arrived (verified by a search 5 s later) |
 | Elicitation | **0 elicitation requests.** `send_message` sent immediately with no confirmation request. The agent's confirm gate (§7) is therefore the only approval step; nothing comes from Google's side |
 

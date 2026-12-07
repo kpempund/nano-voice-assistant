@@ -15,12 +15,12 @@
 
 | Check | Result |
 |---|---|
-| **Received mail visible** | **Yes.** `in:inbox newer_than:30d` returned 10 messages from 7 sender domains. Google's own MCP returned 1 of 20 |
+| **Received mail visible** | **Yes.** `in:inbox newer_than:30d` returned 10 messages from 7 different sender domains. Google's own MCP returned 1 of 20 |
 | Search (message IDs only) | 0.56 s |
 | Batch metadata for 10 messages (subject, from, date) | 0.49 s |
 | One full message body | 0.9 s |
 | "List my recent mail with subjects" | **one call with `include_headers=true`: 1.26 s** (subject, from, date, labels); or 2 calls (search, then batch), about 1.05 s. Google's MCP returned this in one 0.9 s call, but only your own mail |
-| `search_contacts "<contact>"` | 0.28–0.67 s; found the contact with a **phone number and no email address**. The misspelling "<misspelling>" finds nothing |
+| `search_contacts "<contact>"` | 0.28–0.67 s; found the contact with a **phone number and no email address**. A one-letter misspelling finds nothing |
 | `get_events` (2026-12-07 to 2026-12-31) | 0.5 s, 2 events with weekday annotations |
 | `list_calendars` | 0.47 s, 9 calendars (this one failed with Google's MCP because of a data-protection policy) |
 | Tools offered (permissions above) | 22: Gmail 9 (`search_gmail_messages`, `get_gmail_message_content`, `get_gmail_messages_content_batch`, `get_gmail_thread_content`, `get_gmail_threads_content_batch`, `get_gmail_attachment_content`, `draft_gmail_message`, `send_gmail_message`, `list_gmail_labels`), Calendar 8 (`get_events`, `manage_event`, `query_freebusy`, `list_calendars`, `manage_calendar`, `manage_out_of_office`, `manage_focus_time`), Contacts 5, plus `start_google_auth` |

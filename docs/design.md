@@ -200,7 +200,7 @@ Notes from S1b that the loader and gate must handle:
 - **`manage_event` is action-multiplexed** (`create`, `update`, `delete`, `move`, `rsvp`), has about 35 parameters and `send_updates` defaulting to "all". Expose a trimmed schema to the model (title, start, end, attendees, location, description, action) and word the confirmation from `action` and the attendees who will be notified.
 - **Mail search returns IDs** unless `include_headers=true` (one call, 1.26 s for 10 messages); bodies are long (about 7,000 characters for a promotional mail), so `result_max_chars` is applied hard. Treat mail text as untrusted data.
 - **Times** go as RFC 3339 / local ISO with `timezone`; the prompt carries today's date and the time zone.
-- **Contacts:** a contact may have a phone but no email (the test contact); the agent asks for an address. No fuzzy match ("<misspelling>" ≠ "<contact>"), so the lookup tries spelling variants.
+- **Contacts:** a contact may have a phone but no email (the test contact); the agent asks for an address. No fuzzy match (a one-letter misspelling finds nothing), so the lookup tries spelling variants.
 
 ### 6.2 Loader (`agent/nano/mcp/`)
 
