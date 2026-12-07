@@ -27,7 +27,7 @@ export function PttButton({
   }
 
   const onDown = (e: PointerEvent<HTMLButtonElement>) => {
-    if (disabled) return
+    if (disabled || e.button !== 0) return
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
     } catch {

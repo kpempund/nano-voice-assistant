@@ -8,7 +8,10 @@ export function usePttKeyboard(
   enabled: boolean,
 ): void {
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled && controller.state === "holding") controller.cancel()
+  }, [controller, enabled])
+
+  useEffect(() => {
     const releaseIfHolding = () => {
       if (controller.state === "holding") controller.release()
     }
@@ -17,7 +20,7 @@ export function usePttKeyboard(
         controller.cancel()
         return
       }
-      if (combo && matchesPress(combo, e) && !isTextTarget(e.target)) {
+      if (enabled && combo && matchesPress(combo, e) && !isTextTarget(e.target)) {
         e.preventDefault()
         controller.press()
       }

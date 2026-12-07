@@ -12,7 +12,10 @@ function Harness({ c, enabled = true }: { c: ReturnType<typeof fakeController>; 
   return <input data-testid="field" />
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const press = { code: "Space", ctrlKey: true }
 
@@ -75,6 +78,21 @@ describe("usePttKeyboard", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
     fireEvent(document, new Event("visibilitychange"))
     expect(c.release).toHaveBeenCalledTimes(1)
-    vi.restoreAllMocks()
+  })
+
+  test("release paths work while disabled", () => {
+    const c = fakeController("holding")
+    render(<Harness c={c} enabled={false} />)
+    fireEvent.keyUp(window, { code: "Space" })
+    fireEvent.blur(window)
+    expect(c.release).toHaveBeenCalledTimes(2)
+  })
+
+  test("enabled dropping while holding cancels", () => {
+    const c = fakeController("holding")
+    const { rerender } = render(<Harness c={c} />)
+    expect(c.cancel).not.toHaveBeenCalled()
+    rerender(<Harness c={c} enabled={false} />)
+    expect(c.cancel).toHaveBeenCalledTimes(1)
   })
 })

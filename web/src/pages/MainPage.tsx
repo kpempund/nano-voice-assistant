@@ -13,7 +13,8 @@ export default function MainPage() {
   const combo = useMemo(() => parseCombo(settings.data?.ptt_key ?? "Ctrl+Space"), [settings.data?.ptt_key])
 
   const ready = nano.status === "connected" && nano.agentIdentity !== undefined
-  const gone = nano.status === "idle-disconnected" || nano.status === "disconnected"
+  const gone =
+    nano.status === "idle-disconnected" || nano.status === "disconnected" || nano.status === "failed"
   usePttKeyboard(nano.ptt, combo, ready)
 
   const hint = !ready ? "Waiting for Nano…" : combo ? `or hold ${formatCombo(combo)}` : ""
@@ -25,7 +26,9 @@ export default function MainPage() {
         {gone ? (
           <div className="flex flex-col items-center gap-3">
             <p className="text-muted-foreground">
-              Disconnected{nano.status === "idle-disconnected" ? " after 10 min idle" : ""}
+              {nano.status === "failed"
+                ? "Could not connect to Nano"
+                : `Disconnected${nano.status === "idle-disconnected" ? " after 10 min idle" : ""}`}
             </p>
             <Button onClick={nano.reconnect}>Reconnect</Button>
           </div>
