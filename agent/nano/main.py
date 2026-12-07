@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from datetime import date
 
 from livekit import agents, rtc
@@ -20,7 +21,7 @@ from livekit.agents import (
     TurnHandlingOptions,
     metrics,
 )
-from livekit.agents.llm import ChatContext, ChatMessage, StopResponse
+from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
 from nano.config import load_settings
 from nano.metrics import TurnTimer
@@ -37,12 +38,23 @@ STT_FLUSH_S = 0.2
 
 
 class NanoAgent(Agent):
-    def __init__(self) -> None:
-        super().__init__(instructions=build_instructions(date.today()))
+    def __init__(
+        self,
+        *,
+        tools: list[RawFunctionTool] | None = None,
+        user_name: str = "",
+        on_user_turn: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(
+            instructions=build_instructions(date.today(), user_name=user_name), tools=tools or []
+        )
+        self._on_user_turn = on_user_turn
 
     async def on_user_turn_completed(self, turn_ctx: ChatContext, new_message: ChatMessage) -> None:
         if not (new_message.text_content or "").strip():
             raise StopResponse()
+        if self._on_user_turn is not None:
+            self._on_user_turn()
 
 
 

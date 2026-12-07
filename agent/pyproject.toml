@@ -29,5 +29,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["integration: needs real local services (ASR container etc.)"]
-addopts = "-m 'not integration'"
+markers = [
+    "integration: needs real local services (ASR container etc.)",
+    "llm: needs OPENAI_API_KEY and calls the real LLM (opt-in: pytest -m llm)",
+]
+addopts = "-m 'not integration and not llm'"

@@ -42,3 +42,13 @@ def test_asr_outage_fails_the_turn_not_the_session():
     opts = main.session_connect_options()
     assert opts.max_unrecoverable_errors >= 1000
     assert opts.stt_conn_options.max_retry == 0
+
+
+async def test_user_turn_callback_fires_only_for_non_empty_turns():
+    calls = []
+    agent = NanoAgent(on_user_turn=lambda: calls.append(1))
+    with pytest.raises(StopResponse):
+        await agent.on_user_turn_completed(ChatContext.empty(), ChatMessage(role="user", content=[" "]))
+    assert calls == []
+    await agent.on_user_turn_completed(ChatContext.empty(), ChatMessage(role="user", content=["สวัสดีครับ"]))
+    assert calls == [1]
