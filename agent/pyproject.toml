@@ -10,6 +10,7 @@ dependencies = [
     "pythainlp>=5.1",
     "websockets>=13",
     "numpy",
+    "pyyaml>=6.0.4",
 ]
 
 [dependency-groups]

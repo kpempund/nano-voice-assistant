@@ -750,6 +750,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pythainlp" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "websockets" },
 ]
 
@@ -770,6 +771,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "pythainlp", specifier = ">=5.1" },
     { name = "python-dotenv" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "websockets", specifier = ">=13" },
 ]
 

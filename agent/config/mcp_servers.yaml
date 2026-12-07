@@ -1,0 +1,11 @@
+servers:
+  google:                                   # workspace-mcp (S1b): one server for Gmail, Calendar and Contacts
+    url: ${WORKSPACE_MCP_URL:-http://127.0.0.1:8001/mcp}   # single-user, localhost only; holds the Google credentials
+    auth: none
+    allowed_tools:                          # 10 tools (D15 flat limit ~12)
+      calendar: [get_events, query_freebusy, manage_event]
+      mail:     [search_gmail_messages, get_gmail_message_content, get_gmail_messages_content_batch, get_gmail_thread_content, draft_gmail_message, send_gmail_message]
+      contacts: [search_contacts]
+    write_tools: [manage_event, draft_gmail_message, send_gmail_message]   # manage_event is gated by its `action`
+    result_max_chars: {mail: 2000, calendar: 1500, contacts: 600}
+    ui_cards: {get_events: events, search_gmail_messages: emails}
