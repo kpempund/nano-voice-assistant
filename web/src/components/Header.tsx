@@ -3,6 +3,7 @@ import { Link } from "react-router"
 import { HealthPills } from "@/components/HealthPills"
 import { Button } from "@/components/ui/button"
 import { useNano } from "@/session/NanoSessionProvider"
+import { errorMessage } from "@/lib/errors"
 import { toast } from "sonner"
 
 export default function Header() {
@@ -19,7 +20,7 @@ export default function Header() {
         onClick={() =>
           newSession().catch((err: unknown) =>
             toast.error("Could not start a new session", {
-              description: err instanceof Error ? err.message : String(err),
+              description: errorMessage(err),
             }),
           )
         }

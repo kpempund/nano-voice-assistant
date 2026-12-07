@@ -77,7 +77,7 @@ test("rejection shows no-response toast", async () => {
   render(<ConfirmCard record={rec()} active onDecision={onDecision} />)
   fireEvent.click(screen.getByRole("button", { name: "Approve" }))
   await act(async () => {})
-  expect(toast.error).toHaveBeenCalledWith("Nano didn't respond")
+  expect(toast.error).toHaveBeenCalledWith("Nano didn't respond", { description: "timeout" })
 })
 
 test("mail details show exact address and body", () => {
@@ -97,13 +97,17 @@ test("mail details show exact address and body", () => {
 test("manage_event details and generic details", () => {
   const { unmount } = render(
     <ConfirmCard
-      record={rec({}, "manage_event", { action: "create", summary: "Sync", start: "S", end: "E", attendees: ["a@example.com", "b@example.com"] })}
+      record={rec({}, "manage_event", { action: "create", summary: "Sync", start_time: "2026-12-09T10:00:00+07:00", end_time: "2026-12-09T11:00:00+07:00", location: "Room 1", description: "<b>agenda</b>", attendees: ["a@example.com", "b@example.com"] })}
       active
       onDecision={vi.fn()}
     />,
   )
   expect(screen.getByText("Sync")).toBeInTheDocument()
   expect(screen.getByText("a@example.com, b@example.com")).toBeInTheDocument()
+  expect(screen.getByText("2026-12-09T10:00:00+07:00")).toBeInTheDocument()
+  expect(screen.getByText("2026-12-09T11:00:00+07:00")).toBeInTheDocument()
+  expect(screen.getByText("Room 1")).toBeInTheDocument()
+  expect(screen.getByText("<b>agenda</b>")).toBeInTheDocument()
   unmount()
   render(<ConfirmCard record={rec({}, "other_tool", { foo: "bar" })} active onDecision={vi.fn()} />)
   expect(screen.getByText("foo")).toBeInTheDocument()
@@ -141,4 +145,10 @@ test("no timers remain after expiry", () => {
   })
   expect(screen.getByText("Expired")).toBeInTheDocument()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+test("manage_event by id falls back to event_id as title", () => {
+  render(<ConfirmCard record={rec({}, "manage_event", { action: "delete", event_id: "evt123" })} active onDecision={vi.fn()} />)
+  expect(screen.getByText("evt123")).toBeInTheDocument()
+  expect(screen.queryByText("Location")).toBeNull()
 })

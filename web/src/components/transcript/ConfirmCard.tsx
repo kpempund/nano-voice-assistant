@@ -4,6 +4,7 @@ import type { ConfirmRecord } from "@/agent/timeline"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { toastNoResponse } from "@/lib/errors"
 import { display } from "./text"
 
 export type Decision = "approve" | "cancel"
@@ -15,11 +16,11 @@ const BADGES: Record<string, string> = {
   CANCELLED: "Cancelled",
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value, clamp }: { label: string; value: string; clamp?: boolean }) {
   return (
     <div className="flex gap-2">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{value}</dd>
+      <dd className={clamp ? "min-w-0 line-clamp-4 break-words" : "min-w-0 break-words"}>{value}</dd>
     </div>
   )
 }
@@ -44,9 +45,13 @@ function Details({ tool, details }: { tool: string; details: Record<string, unkn
     return (
       <dl className="flex flex-col gap-1 text-sm">
         <Row label="Action" value={display(d.action)} />
-        <Row label="Title" value={display(d.summary)} />
-        <Row label="Start" value={display(d.start)} />
-        <Row label="End" value={display(d.end)} />
+        <Row label="Title" value={display(d.summary) || display(d.title) || display(d.event_id)} />
+        <Row label="Start" value={display(d.start_time)} />
+        <Row label="End" value={display(d.end_time)} />
+        {display(d.location) && <Row label="Location" value={display(d.location)} />}
+        {display(d.description) && (
+          <Row label="Description" value={display(d.description)} clamp />
+        )}
         <Row label="Attendees" value={display(d.attendees)} />
       </dl>
     )
@@ -98,8 +103,8 @@ export function ConfirmCard({
     try {
       const res = await onDecision(decision)
       if (res !== "ok") toast.error(res.startsWith("error:") ? res.slice(6).trim() : res)
-    } catch {
-      toast.error("Nano didn't respond")
+    } catch (err) {
+      toastNoResponse(err)
     } finally {
       if (mounted.current) setBusy(false)
     }
