@@ -157,6 +157,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         task.add_done_callback(background.discard)
 
     async def warm() -> None:
+        await events.health("asr", False, "warming")
         ok, detail = await warm_asr(s.asr_ws_url)
         await events.health("asr", ok, detail)
 

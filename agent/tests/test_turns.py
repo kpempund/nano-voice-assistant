@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from nano.gate import Gate, State
 from nano.metrics import TurnTimer
 from nano.session_log import SessionLog
-from nano.turns import RELEASE_TAIL_S, TurnController
+from nano.turns import MIN_HOLD_S, RELEASE_TAIL_S, TurnController
 from nano.ui_events import UiEvents
 
 
@@ -43,7 +43,7 @@ class FakeSession:
         self.calls.append("generate_reply")
 
 
-def make(tmp_path, *, executed=None, transcript="สวัสดีครับ"):
+def make(tmp_path, *, executed=None, transcript="สวัสดีครับ", clock=None):
     calls: list = []
     session = FakeSession(calls, transcript)
     sent: list[dict] = []
@@ -68,7 +68,8 @@ def make(tmp_path, *, executed=None, transcript="สวัสดีครับ"
         return log
 
     ctl = TurnController(session, gate=gate, events=UiEvents(sink), new_log=new_log,
-                         timer=TurnTimer(), sleep=sleep)
+                         timer=TurnTimer(), sleep=sleep,
+                         **({"clock": clock} if clock else {}))
     return ctl, session, gate, calls, logs
 
 
@@ -141,3 +142,25 @@ async def test_new_session_resets_everything(tmp_path):
     assert old._data["ended_at"] is not None
     assert ctl.log is not old and ctl.log.session_id != old.session_id
     assert ctl.log.path.exists()
+
+
+async def test_short_tap_skips_release_tail_and_commit(tmp_path):
+    now = [100.0]
+    ctl, session, gate, calls, logs = make(tmp_path, clock=lambda: now[0])
+    await ctl.start_turn()
+    calls.clear()
+    now[0] += 0.1
+    assert await ctl.end_turn() == ""
+    assert calls == [("audio", False), "clear_user_turn"]
+    assert not ctl.log._data["turns"]
+
+
+async def test_hold_past_minimum_behaves_as_before(tmp_path):
+    now = [100.0]
+    ctl, session, gate, calls, logs = make(tmp_path, clock=lambda: now[0])
+    await ctl.start_turn()
+    calls.clear()
+    now[0] += 0.5
+    assert await ctl.end_turn() == "สวัสดีครับ"
+    assert calls == [("sleep", RELEASE_TAIL_S), ("audio", False), ("commit", 2.5, 0.2)]
+    assert MIN_HOLD_S == 0.3

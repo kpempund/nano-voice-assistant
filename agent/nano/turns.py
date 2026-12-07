@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 from livekit.agents.llm import ChatContext
@@ -17,6 +18,7 @@ from nano.ui_events import UiEvents
 logger = logging.getLogger(__name__)
 
 RELEASE_TAIL_S = 0.2  # keep the mic open briefly after release so the last word is not clipped
+MIN_HOLD_S = 0.3  # a shorter press is a tap: Typhoon emits no final for near-silence
 APOLOGY_TH = "ขออภัยครับ ระบบมีปัญหาชั่วคราว ลองพูดใหม่อีกครั้งนะครับ"
 BAD_PAYLOAD = "error: bad payload"
 
@@ -33,6 +35,7 @@ class TurnController:
         commit_timeout_s: float = 2.5,
         stt_flush_s: float = 0.2,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._session = session
         self._gate = gate
@@ -42,15 +45,24 @@ class TurnController:
         self._commit_timeout_s = commit_timeout_s
         self._stt_flush_s = stt_flush_s
         self._sleep = sleep
+        self._clock = clock
+        self._turn_started_at: float | None = None
         self.log: SessionLog = new_log()
 
     async def start_turn(self) -> str:
         self._session.interrupt()
         self._session.clear_user_turn()
         self._session.input.set_audio_enabled(True)
+        self._turn_started_at = self._clock()
         return "ok"
 
     async def end_turn(self) -> str:
+        started, self._turn_started_at = self._turn_started_at, None
+        if started is not None and self._clock() - started < MIN_HOLD_S:
+            # an accidental tap: do not wait for a transcript that will never come
+            self._session.input.set_audio_enabled(False)
+            self._session.clear_user_turn()
+            return ""
         await self._sleep(RELEASE_TAIL_S)
         self._session.input.set_audio_enabled(False)
         self._timer.mark("release")

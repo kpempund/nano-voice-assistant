@@ -2,16 +2,66 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import json
+
 from websockets.asyncio.client import connect
 
+_SAMPLE_RATE = 16000
+_LATENCY_MS = 480
+_SILENCE_S = 0.5
+_CHUNK_S = 0.1
+_COMPLETED = "conversation.item.input_audio_transcription.completed"
 
-async def warm_asr(ws_url: str, *, open_timeout_s: float = 60.0) -> tuple[bool, str]:
-    """Open and close one realtime session so the first real turn does not pay the cold start."""
+
+def _silence_events() -> list[str]:
+    chunk = base64.b64encode(bytes(int(_SAMPLE_RATE * _CHUNK_S) * 2)).decode("ascii")
+    event = json.dumps({"type": "input_audio_buffer.append", "audio": chunk})
+    return [event] * round(_SILENCE_S / _CHUNK_S)
+
+
+async def warm_asr(
+    ws_url: str, *, open_timeout_s: float = 60.0, ready_timeout_s: float = 120.0
+) -> tuple[bool, str]:
+    """Run one silent utterance through the ASR so the first real turn does not pay the cold start.
+
+    Ready only after the full round trip: the server answers the commit with a completed
+    transcript once its model is loaded and has processed the audio.
+    """
     try:
         async with connect(
             ws_url, subprotocols=["realtime"], open_timeout=open_timeout_s, ping_interval=None,
-        ):
-            pass
+        ) as ws:
+            first = json.loads(await asyncio.wait_for(ws.recv(), ready_timeout_s))
+            if first.get("type") == "error":
+                return False, str(first.get("error", {}).get("message", "error"))[:200]
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "session.update",
+                        "session": {
+                            "type": "transcription",
+                            "audio": {
+                                "input": {"format": {"type": "audio/pcm", "rate": _SAMPLE_RATE}}
+                            },
+                            "typhoon": {"latency_ms": _LATENCY_MS},
+                        },
+                    }
+                )
+            )
+            for event in _silence_events():
+                await ws.send(event)
+            await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+            async with asyncio.timeout(ready_timeout_s):
+                async for raw in ws:
+                    event = json.loads(raw)
+                    if event.get("type") == "error":
+                        return False, str(event.get("error", {}).get("message", "error"))[:200]
+                    if event.get("type") == _COMPLETED:
+                        return True, "ready"
+            return False, "closed before the warm-up transcript"
+    except TimeoutError:
+        return False, f"no warm-up transcript within {ready_timeout_s:.0f}s"
     except Exception as exc:
         return False, f"{type(exc).__name__}: {exc}"[:200]
-    return True, "connected"
