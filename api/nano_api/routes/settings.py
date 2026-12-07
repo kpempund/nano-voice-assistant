@@ -1,0 +1,42 @@
+"""Settings GET/PUT endpoints."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from nano_api.settings_store import SettingsStore
+
+router = APIRouter()
+
+
+class SettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ptt_key: str | None = Field(default=None, min_length=1, max_length=32)
+    latency_overlay: bool | None = None
+    display_name: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> SettingsPatch:
+        for name in self.model_fields_set:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} must not be null")
+        return self
+
+
+def _store(request: Request) -> SettingsStore:
+    return request.app.state.settings_store
+
+
+@router.get("/settings")
+def get_settings(request: Request) -> dict[str, Any]:
+    return _store(request).get_all()
+
+
+@router.put("/settings")
+def put_settings(body: SettingsPatch, request: Request) -> dict[str, Any]:
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    return _store(request).update(changes)

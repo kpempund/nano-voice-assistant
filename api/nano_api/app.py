@@ -6,7 +6,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from nano_api.config import ApiSettings, load_api_settings
+from nano_api.routes import settings as settings_routes
 from nano_api.routes import token as token_routes
+from nano_api.settings_store import SettingsStore
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
@@ -14,6 +16,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     resolved = settings or load_api_settings()
     app = FastAPI(title="Nano API", version="0.1.0")
     app.state.settings = resolved
+    app.state.settings_store = SettingsStore(resolved.db_path)
 
     app.add_middleware(
         CORSMiddleware,
@@ -28,6 +31,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         return {"ok": True}
 
     app.include_router(token_routes.router)
+    app.include_router(settings_routes.router)
 
     return app
 
