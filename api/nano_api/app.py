@@ -1,0 +1,32 @@
+"""FastAPI application factory for nano-api."""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from nano_api.config import ApiSettings, load_api_settings
+
+
+def create_app(settings: ApiSettings | None = None) -> FastAPI:
+    """Create and configure the FastAPI application."""
+    resolved = settings or load_api_settings()
+    app = FastAPI(title="Nano API", version="0.1.0")
+    app.state.settings = resolved
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[resolved.web_origin],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, bool]:
+        return {"ok": True}
+
+    return app
+
+
+app = create_app()

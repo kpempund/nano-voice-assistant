@@ -8,3 +8,4 @@ data/
 agent/tests/fixtures/audio/human/
 *.local.json
 .superpowers/
+api/.venv/
