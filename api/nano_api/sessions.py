@@ -36,10 +36,12 @@ def _read_and_validate(path: Path) -> dict[str, Any]:
         raise UnreadableSession(f"{path.name}: invalid session_id or turns type")
 
     try:
-        started = datetime.fromisoformat(data["started_at"])
-        ended_raw = data.get("ended_at")
-        if ended_raw is not None:
-            datetime.fromisoformat(ended_raw)
+        for key in ("started_at", "ended_at"):
+            raw_ts = data.get(key)
+            if raw_ts is None and key == "ended_at":
+                continue
+            if datetime.fromisoformat(raw_ts).tzinfo is None:
+                raise ValueError(f"{key} is not timezone-aware")
     except (TypeError, ValueError) as e:
         raise UnreadableSession(f"{path.name}: invalid timestamp: {e}") from e
 
@@ -47,11 +49,13 @@ def _read_and_validate(path: Path) -> dict[str, Any]:
     for turn in data["turns"]:
         if not isinstance(turn, dict):
             raise UnreadableSession(f"{path.name}: turn is not an object")
-        for tc in turn.get("tool_calls") or []:
+        tool_calls = turn.get("tool_calls")
+        if tool_calls is not None and not isinstance(tool_calls, list):
+            raise UnreadableSession(f"{path.name}: tool_calls is not a list")
+        for tc in tool_calls or []:
             if not isinstance(tc, dict) or not isinstance(tc.get("tool"), str):
                 raise UnreadableSession(f"{path.name}: invalid tool_call entry")
 
-    _ = started
     return data
 
 
@@ -95,7 +99,7 @@ def list_sessions(root: Path, *, limit: int = 50) -> list[dict[str, Any]]:
             data = _read_and_validate(path)
             summary = _summarize(path, data)
             rows.append((datetime.fromisoformat(summary["started_at"]), summary))
-        except UnreadableSession as e:
+        except (UnreadableSession, TypeError, ValueError, KeyError) as e:
             _log.warning("Skipping unreadable session file %s: %s", path, e)
 
     rows.sort(key=lambda item: item[0], reverse=True)

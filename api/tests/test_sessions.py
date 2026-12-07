@@ -87,3 +87,29 @@ def test_missing_dir_is_empty(client):
     resp = client.get("/sessions")
     assert resp.status_code == 200
     assert resp.json() == {"sessions": []}
+
+
+def _write_session(root, name, *, started="2026-12-07T09:00:00+00:00", ended=None, tool_calls=None):
+    turn = {"user": "hi", "assistant": "yo"}
+    if tool_calls is not None:
+        turn["tool_calls"] = tool_calls
+    doc = {"v": 1, "session_id": name, "started_at": started, "ended_at": ended, "turns": [turn]}
+    (root / "2026-12-07" / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_hand_edited_sessions_do_not_break_list(client, seeded_sessions):
+    _write_session(seeded_sessions, "naive-end", ended="2026-12-07T09:05:00")
+    _write_session(seeded_sessions, "bad-tc", tool_calls=5)
+    _write_session(seeded_sessions, "mixed", started="2026-12-07T09:00:00", ended="2026-12-07T09:05:00+00:00")
+    resp = client.get("/sessions")
+    assert resp.status_code == 200
+    assert [i["session_id"] for i in resp.json()["sessions"]] == ["s-new", "s-old"]
+    for bad in ("naive-end", "bad-tc", "mixed"):
+        r = client.get(f"/sessions/{bad}")
+        assert r.status_code == 409, bad
+        assert r.json() == {"detail": "unreadable session"}
+
+
+def test_null_tool_calls_is_fine(client, seeded_sessions):
+    _write_session(seeded_sessions, "null-tc", tool_calls=None)
+    assert client.get("/sessions/null-tc").status_code == 200
