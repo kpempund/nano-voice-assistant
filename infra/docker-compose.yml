@@ -79,6 +79,17 @@ services:
       - google-creds:/google-creds
     restart: unless-stopped
 
+  web:
+    build:
+      context: ../web
+      args:
+        VITE_API_BASE_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - api
+    restart: unless-stopped
+
 volumes:
   asr-models:
   google-creds:

@@ -253,7 +253,7 @@ PendingAction { id, server, tool, args, summary_th, details(ui), created_at, exp
 | UI → agent | RPC `new_session` | resets chat context and starts a new session log |
 | agent → UI | LiveKit transcriptions | user interim/final text, agent text synced to speech |
 | agent → UI | agent state attribute | `listening / thinking / speaking / idle` (drives the orb) |
-| agent → UI | text stream topic `nano.events` | JSON: `tool_call {name,status}`, `card {type: events\|emails, items}`, `confirm {action}` / `confirm_update {id,state}`, `latency {asr_ms, llm_ttft_ms, tts_first_ms, total_ms}`, `health {component, ok, detail}`, `error {code, message}` |
+| agent → UI | text stream topic `nano.events` | JSON: `tool_call {name,status}`, `card {card: events\|emails, items}` (the key is `card`, not `type`, since `type` is the envelope), `confirm {action}` / `confirm_update {id,state}`, `latency {asr_ms, llm_ttft_ms, tts_first_ms, total_ms}`, `health {component, ok, detail}`, `error {code, message}` |
 
 All event payloads are versioned with `{"v":1,"type":…}`.
 
@@ -334,7 +334,7 @@ nano-voice-assistant/
 ├── api/                       # FastAPI (uv)
 ├── web/                       # Vite + React (pnpm)
 ├── services/asr/              # Dockerfile, pinned vendored server
-├── infra/docker-compose.yml   # livekit-server, asr, agent, api
+├── infra/docker-compose.yml   # livekit-server, asr, workspace-mcp, agent, api, web
 ├── docs/design.md
 └── .env.example
 ```

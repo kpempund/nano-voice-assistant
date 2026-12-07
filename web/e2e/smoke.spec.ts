@@ -1,0 +1,98 @@
+import path from "node:path"
+import { expect, test, type Page } from "@playwright/test"
+import { installFakeMic } from "./fake-mic"
+
+const API = "http://localhost:8080"
+const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "p1.wav")
+
+let originalOverlay: boolean | undefined
+
+test.beforeAll(async ({ request }) => {
+  const res = await request.get(`${API}/settings`)
+  if (res.ok()) originalOverlay = (await res.json()).latency_overlay
+})
+
+test.afterAll(async ({ request }) => {
+  if (originalOverlay !== undefined) {
+    await request.put(`${API}/settings`, { data: { latency_overlay: originalOverlay } })
+  }
+})
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(installFakeMic)
+  await page.route("**/__e2e/p1.wav", (r) => r.fulfill({ path: FIXTURE, contentType: "audio/wav" }))
+})
+
+const pttButton = (page: Page) => page.getByRole("button", { name: /hold to talk/i })
+
+async function waitReady(page: Page) {
+  await expect(pttButton(page)).toBeEnabled({ timeout: 120_000 })
+  await expect(page.getByText(/speech recognition is warming up/i)).toBeHidden({ timeout: 120_000 })
+}
+
+async function voiceTurn(page: Page) {
+  await page.keyboard.down("Control")
+  await page.keyboard.down("Space")
+  const ms = await page.evaluate(
+    () => (window as unknown as { __nanoPlayFixture: (u: string) => Promise<number> }).__nanoPlayFixture("/__e2e/p1.wav"),
+  )
+  await page.waitForTimeout(ms + 300)
+  await page.keyboard.up("Space")
+  await page.keyboard.up("Control")
+  await expect(page.getByTestId("msg-user").last()).not.toBeEmpty({ timeout: 10_000 })
+  await expect(page.getByTestId("msg-agent").last()).not.toBeEmpty({ timeout: 30_000 })
+}
+
+test("voice turn round trip", async ({ page, request }) => {
+  await request.put(`${API}/settings`, { data: { latency_overlay: true } })
+  await page.goto("/")
+  await waitReady(page)
+  await voiceTurn(page)
+  await expect(page.getByTestId("latency-row").last()).toBeVisible({ timeout: 20_000 })
+})
+
+test("tap is not a turn", async ({ page }) => {
+  await page.goto("/")
+  await waitReady(page)
+  const before = await page.getByTestId("msg-user").count()
+  const btn = pttButton(page)
+  await btn.dispatchEvent("pointerdown", { button: 0, pointerId: 1, isPrimary: true })
+  await page.waitForTimeout(100)
+  await btn.dispatchEvent("pointerup", { button: 0, pointerId: 1, isPrimary: true })
+  await page.waitForTimeout(2_000)
+  expect(await page.getByTestId("msg-user").count()).toBe(before)
+  await expect(btn).toBeEnabled()
+})
+
+test("new session clears the transcript", async ({ page }) => {
+  await page.goto("/")
+  await waitReady(page)
+  await voiceTurn(page)
+  await page.getByRole("button", { name: "New session" }).click()
+  await expect(page.getByTestId("msg-user")).toHaveCount(0)
+  await expect(page.getByTestId("msg-agent")).toHaveCount(0)
+})
+
+test("connections and history render", async ({ page }) => {
+  await page.goto("/connections")
+  await expect(page.getByText("Connected", { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText(/\d+\/\d+ tools/).first()).toBeVisible()
+  await page.goto("/history")
+  await expect(page.locator("tbody tr").first()).toBeVisible({ timeout: 15_000 })
+})
+
+test("settings round trip", async ({ page }) => {
+  await page.goto("/settings")
+  const sw = page.getByRole("switch", { name: /latency overlay/i })
+  await expect(sw).toBeVisible()
+  const initial = await sw.getAttribute("aria-checked")
+  await sw.click()
+  const flipped = initial === "true" ? "false" : "true"
+  await expect(sw).toHaveAttribute("aria-checked", flipped)
+  await page.reload()
+  await expect(page.getByRole("switch", { name: /latency overlay/i })).toHaveAttribute("aria-checked", flipped)
+  await page.getByRole("switch", { name: /latency overlay/i }).click()
+  await expect(page.getByRole("switch", { name: /latency overlay/i })).toHaveAttribute("aria-checked", initial ?? "true")
+  await page.reload()
+  await expect(page.getByRole("switch", { name: /latency overlay/i })).toHaveAttribute("aria-checked", initial ?? "true")
+})

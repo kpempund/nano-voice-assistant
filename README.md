@@ -4,7 +4,7 @@ Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon Streaming ASR
 
 ## Run with docker compose
 
-Start all 5 services (`livekit`, `asr`, `workspace-mcp`, `agent`, `api`) with one command:
+Start all 6 services (`livekit`, `asr`, `workspace-mcp`, `agent`, `api`, `web`) with one command:
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build
@@ -39,6 +39,11 @@ All published ports are bound to `127.0.0.1` only:
 - `127.0.0.1:8000` — Typhoon ASR
 - `127.0.0.1:8001` — `workspace-mcp`
 - `127.0.0.1:8080` — `nano-api`
+- `127.0.0.1:5173` — web UI (nginx)
+
+### Web UI
+
+The compose `web` service serves the built UI at http://localhost:5173 (hold the button or Ctrl+Space to talk). For development, run `pnpm --dir web dev` (also port 5173, so stop the compose `web` service first) against the compose `api`. Checks: `pnpm --dir web test`, `typecheck`, `build`, and `pnpm --dir web e2e` (Playwright smoke test with a fake mic; needs the running stack; run `pnpm --dir web exec playwright install chromium` once).
 
 ### LiveKit notes
 
