@@ -1,0 +1,25 @@
+Found 2 messages matching 'in:inbox':
+
+📧 MESSAGES:
+
+  1. Message ID: m001
+     Subject: เลื่อนประชุม
+     From: Boss Example <boss@example.com>
+     Date: Mon, 7 Dec 2026 09:00:00 +0700
+     Labels: UNREAD, INBOX
+     Web Link: https://mail.google.com/mail/?authuser=user@example.com#all/m001
+     Thread ID: t001
+     Thread Link: https://mail.google.com/mail/?authuser=user@example.com#all/t001
+
+  2. Message ID: m002
+     Subject: Invoice December
+     From: Billing Example <billing@example.com>
+     Date: Sun, 6 Dec 2026 18:30:00 +0700
+     Labels: INBOX
+     Web Link: https://mail.google.com/mail/?authuser=user@example.com#all/m002
+     Thread ID: t002
+     Thread Link: https://mail.google.com/mail/?authuser=user@example.com#all/t002
+
+💡 USAGE:
+  - Use get_gmail_message_content with a Message ID to read one message
+  - Use get_gmail_messages_content_batch to read several at once

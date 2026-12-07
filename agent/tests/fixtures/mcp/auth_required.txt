@@ -1,0 +1,3 @@
+**ACTION REQUIRED: Google Authentication Needed for Google Gmail for 'user@example.com'**
+
+Authorization URL: https://accounts.google.com/o/oauth2/auth?client_id=example&redirect_uri=http://localhost:8001/oauth2callback

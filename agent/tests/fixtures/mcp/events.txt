@@ -1,0 +1,3 @@
+Successfully retrieved 2 events from calendar 'primary' for user@example.com:
+- "Team sync" (Starts: 2026-12-18T10:00:00+07:00 [Asia/Bangkok; weekday: Friday; ISO weekday: 5], Ends: 2026-12-18T11:00:00+07:00 [Asia/Bangkok; weekday: Friday; ISO weekday: 5]) ID: ev001 | Link: https://www.google.com/calendar/event?eid=x
+- "Company holiday" (Starts: 2026-12-19 [Asia/Bangkok; weekday: Saturday; ISO weekday: 6], Ends: 2026-12-20 [Asia/Bangkok; weekday: Sunday; ISO weekday: 7; exclusive all-day end]) ID: ev002 | Link: https://www.google.com/calendar/event?eid=y

@@ -1,0 +1,78 @@
+from pathlib import Path
+
+from nano.mcp.shaping import (
+    clean,
+    is_auth_required,
+    parse_email_items,
+    parse_event_items,
+    shape_result,
+    trim,
+)
+
+FIX = Path(__file__).parent / "fixtures" / "mcp"
+
+
+def read(name: str) -> str:
+    return (FIX / name).read_text(encoding="utf-8")
+
+
+def test_detects_auth_required():
+    assert is_auth_required(read("auth_required.txt"))
+    assert not is_auth_required(read("emails.txt"))
+
+
+def test_clean_strips_links_and_usage():
+    out = clean(read("emails.txt"))
+    assert "m001" in out and "เลื่อนประชุม" in out
+    for bad in ("Web Link:", "Thread Link:", "💡 USAGE", "get_gmail_message_content"):
+        assert bad not in out
+
+
+def test_clean_strips_inline_event_link_but_keeps_id():
+    out = clean(read("events.txt"))
+    assert "ID: ev001" in out and "ID: ev002" in out
+    assert "Link:" not in out and "google.com/calendar" not in out
+
+
+def test_trim_marks_the_cut():
+    out = trim("ก" * 50, 10)
+    assert out.startswith("ก" * 10)
+    assert out.endswith("[ตัดเหลือ 10 จาก 50 ตัวอักษร]")
+    assert trim("abc", 10) == "abc"
+
+
+def test_mail_results_are_wrapped_as_untrusted():
+    mail = shape_result(read("emails.txt"), domain="mail", max_chars=2000)
+    assert mail.startswith("<untrusted_mail_data>")
+    assert mail.endswith("</untrusted_mail_data>")
+    cal = shape_result(read("events.txt"), domain="calendar", max_chars=2000)
+    assert not cal.startswith("<untrusted_mail_data>")
+
+
+def test_parse_events():
+    items = parse_event_items(read("events.txt"))
+    assert len(items) == 2
+    assert items[0] == {
+        "title": "Team sync",
+        "start": "2026-12-18T10:00:00+07:00",
+        "end": "2026-12-18T11:00:00+07:00",
+        "id": "ev001",
+    }
+    assert items[1]["start"] == "2026-12-19"
+    assert items[1]["end"] == "2026-12-20"
+
+
+def test_parse_emails():
+    items = parse_email_items(read("emails.txt"))
+    assert len(items) == 2
+    assert items[0] == {
+        "id": "m001",
+        "subject": "เลื่อนประชุม",
+        "sender": "Boss Example <boss@example.com>",
+        "date": "Mon, 7 Dec 2026 09:00:00 +0700",
+    }
+
+
+def test_parsers_tolerate_unknown_text():
+    assert parse_event_items("No events found.") == []
+    assert parse_email_items("No events found.") == []
