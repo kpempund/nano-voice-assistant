@@ -13,7 +13,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 ## 2. Goals and non-goals
 
 **Goals (v1)**
-- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply. **Measured so far: median 2.5 s** (§5.5), with the LLM and ASR now the largest parts.
+- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply. **Measured so far: median 2.5 s** (§5.5; measured with chat completions, effort `none`, over HTTPS, before the switch to Responses `low` over WebSocket, not yet re-run), with the LLM and ASR now the largest parts.
 - Calendar: list events, find free time, create/move/delete events. Gmail: search, read/summarize, draft, reply/send.
 - No write action ever runs without explicit confirmation **enforced in code**.
 - Adding a new integration is a config entry (an MCP server), not new agent code.
@@ -64,17 +64,17 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 │  - Connections/Settings/  │                               │ room
 │    History                │                     ┌─────────▼──────────────────────────┐
 └────────────┬─────────────┘                     │ agent/  LiveKit Agents worker (Py) │
-             │ HTTP (token, OAuth, history)      │  - AgentSession (manual turns)     │
+             │ HTTP (token, history)            │  - AgentSession (manual turns)     │
 ┌────────────▼─────────────┐   access token      │  - TyphoonSTT plugin ──WS──┐       │
 │ api/  FastAPI            │◄────────────────────│  - openai.LLM (gpt-6-luna) │       │
 │  - LiveKit tokens        │   session JSON       │  - PaxaTTS (WS live)    + │       │
-│  - Google OAuth/refresh  │   (shared volume)    │    Thai splitter          │       │
-│  - SQLite (encrypted tok)│                     │  - MCP layer + confirm gate│       │
+│  - settings (SQLite)     │   (shared volume)    │    Thai splitter          │       │
+│                          │                     │  - MCP layer + confirm gate│       │
 │  - history file listing  │                     └──────┬─────────────────────┼───────┘
 └──────────────────────────┘                            │ MCP (streamable HTTP) │
                                                         ▼                       ▼
-                         Google official MCP (calendarmcp / gmailmcp /   ┌──────────────┐
-                         peoplemcp .googleapis.com/mcp/v1)               │ services/asr │
+                         workspace-mcp (Gmail / Calendar / Contacts;    ┌──────────────┐
+                         owns Google OAuth, :8001)                        │ services/asr │
                                                                          │ Typhoon 115M │
                          OpenAI (LLM) · Paxa (TTS)                       │ GPU, NeMo    │
                                                                          └──────────────┘
@@ -142,7 +142,6 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - You never ask the user to spell email addresses. Look up people by name.
 - Writes need confirmation. Read back a short summary and wait.
 - Before any tool call, say one short phrase that you are checking (nothing more), then call the tool.
-- Say times and numbers in words, and end every answer with ครับ.
 - Static profile: user name, timezone `Asia/Bangkok`, primary calendar, and today's date, injected per session.
 
 ### 5.4 TTS — Paxa TTS Flash v2, direct WebSocket
@@ -174,6 +173,8 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 
 The LLM's time to first token (0.8–2.0 s inside the agent, 0.64 s isolated) and the ASR finalize (up to ~1 s) are now the largest parts. The target is close but not met.
 
+*These numbers were measured with chat completions, effort `none`, over HTTPS. The agent now uses the Responses API with `low` over WebSocket, which has not yet run through the full agent (S5 not re-run).*
+
 The agent records each stage per turn using LiveKit metrics plus its own timestamps. The values go to the UI dev overlay and the session JSON.
 
 ## 6. MCP integration layer
@@ -183,7 +184,7 @@ The agent records each stage per turn using LiveKit metrics plus its own timesta
 ```yaml
 servers:
   google:                                   # workspace-mcp (S1b): one server for Gmail, Calendar and Contacts
-    url: http://127.0.0.1:8000/mcp          # single-user, localhost only; holds the Google credentials
+    url: http://127.0.0.1:8001/mcp          # single-user, localhost only; holds the Google credentials
     auth: none
     allowed_tools:                          # 10 tools (D15 flat limit ~12)
       calendar: [get_events, query_freebusy, manage_event]
@@ -194,7 +195,7 @@ servers:
     ui_cards: {get_events: events, search_gmail_messages: emails}
 ```
 
-How `workspace-mcp` is run: `uvx --from workspace-mcp==2.8.0 workspace-mcp --single-user --transport streamable-http --permissions gmail:readonly+drafts+send calendar:full contacts:readonly`, with `GOOGLE_CLIENT_SECRET_PATH`, `GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8000/oauth2callback`, `USER_GOOGLE_EMAIL` (makes `user_google_email` optional on every tool), `WORKSPACE_MCP_HOST=127.0.0.1`. Tool names, arguments and timings come from S1b ([tools JSON](spikes/S1b-workspace-mcp-tools.json)); the S3 mock tool names are replaced by these.
+How `workspace-mcp` is run: `uvx --from workspace-mcp==2.8.0 workspace-mcp --single-user --transport streamable-http --permissions gmail:readonly+drafts+send calendar:full contacts:readonly`, with `GOOGLE_CLIENT_SECRET_PATH`, `GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8001/oauth2callback`, `WORKSPACE_MCP_PORT=8001` (the ASR container owns 8000), `USER_GOOGLE_EMAIL` (makes `user_google_email` optional on every tool), `WORKSPACE_MCP_HOST=127.0.0.1`. Tool names, arguments and timings come from S1b ([tools JSON](spikes/S1b-workspace-mcp-tools.json)); the S3 mock tool names are replaced by these.
 
 Notes from S1b that the loader and gate must handle:
 - **`manage_event` is action-multiplexed** (`create`, `update`, `delete`, `move`, `rsvp`), has about 35 parameters and `send_updates` defaulting to "all". Expose a trimmed schema to the model (title, start, end, attendees, location, description, action) and word the confirmation from `action` and the attendees who will be notified.
@@ -216,7 +217,7 @@ Notes from S1b that the loader and gate must handle:
 The gate is the single mechanism for every side effect. It has two entry points:
 
 1. **Wrapped write tool** (servers that don't elicit). The LLM calls `send_message(...)`. The wrapper **does not call MCP**. Instead it creates a `PendingAction` and returns a readback, such as `"รอการยืนยัน: ส่งอีเมลถึง <name> <addr> เรื่อง <subject>"`.
-2. **Elicitation** (Google `/mcp/v1`). The MCP server asks for approval during the call. The callback creates a `PendingAction` that carries the elicitation future.
+2. **Elicitation** (an MCP server that asks for approval during the call; reserved, **unused by both Google layers** since neither `workspace-mcp` nor the official servers elicit). The callback creates a `PendingAction` that carries the elicitation future.
 
 ```
 PendingAction { id, server, tool, args, summary_th, details(ui), created_at, expires_at(+60s), source: wrapper|elicitation }
@@ -237,10 +238,10 @@ PendingAction { id, server, tool, args, summary_th, details(ui), created_at, exp
 
 - **Owner:** `workspace-mcp` runs the sign-in and the token refresh (single-user mode). `api/` no longer stores Google tokens, and the earlier `/connections/google/*` flow and `/internal/google/access-token` are dropped.
 - **GCP project:** you create your own **Desktop app** OAuth client (done for S1; the JSON is in `secrets/google_client_secret.json`, gitignored) and point `GOOGLE_CLIENT_SECRET_PATH` at it. Set the consent screen **In production** (unverified, one-time warning) so refresh tokens don't expire after 7 days in "Testing". Enable the Gmail, Calendar and People APIs in the project.
-- **Flow:** the first tool call without credentials returns an "authorization required" message with a Google consent URL; the Connections page shows that link, you approve in the browser, and the callback `http://localhost:8000/oauth2callback` stores the credentials.
+- **Flow:** the first tool call without credentials returns an "authorization required" message with a Google consent URL; the Connections page shows that link, you approve in the browser, and the callback `http://localhost:8001/oauth2callback` stores the credentials.
 - **Scopes (v1), narrowed with `--permissions gmail:readonly+drafts+send calendar:full contacts:readonly`:** Calendar read/write, Gmail read + compose + send, Contacts read-only. (Without the flag the server asks for 14 scopes, including `gmail.modify` and full Contacts.)
 - **Storage:** a JSON file under `~/.google_workspace_mcp/credentials/` holding the access and refresh tokens. S1b did not check whether it is encrypted; treat it like a password file and keep the folder out of backups and the repo.
-- **Exposure:** in single-user mode the server needs no authentication, so anything that can reach `127.0.0.1:8000` can read your mail and calendar. Bind to localhost only and never publish the port.
+- **Exposure:** in single-user mode the server needs no authentication, so anything that can reach `127.0.0.1:8001` can read your mail and calendar. Bind to localhost only and never publish the port.
 - **Health:** an authorization-required or invalid-grant response turns the Google pill red, and the agent says it can't reach Google.
 
 ## 9. Agent ↔ UI protocol
@@ -297,7 +298,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 
 ## 11. Data
 
-- **SQLite (`api/`):** `connections` (provider, account, encrypted refresh token, scopes, status) and `settings`.
+- **SQLite (`api/`):** `settings` (Google tokens live in `workspace-mcp`'s own credential store, not here; D14).
 - **Session logs:** `data/sessions/<YYYY-MM-DD>/<session_id>.json`. The agent writes incrementally (append and rewrite on each turn) to a shared volume, and `api/` lists and serves them.
 
 ```json
@@ -324,7 +325,7 @@ nano-voice-assistant/
 │   │   ├── persona.py         # prompt + static profile
 │   │   ├── stt/typhoon.py     # Typhoon WS STT plugin
 │   │   ├── tts/thai_tokenizer.py
-│   │   ├── mcp/               # loader, auth refresh, result shaping, elicitation
+│   │   ├── mcp/               # loader, result shaping, elicitation
 │   │   ├── gate/              # PendingAction state machine + tools
 │   │   ├── ui_events.py       # nano.events emitter
 │   │   └── session_log.py
@@ -338,7 +339,7 @@ nano-voice-assistant/
 └── .env.example
 ```
 
-**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` (LLM), `PAXA_API_KEY` (TTS), `TOKENME_API_KEY` (optional fallback), `GOOGLE_CLIENT_SECRET_PATH`, `USER_GOOGLE_EMAIL` (both for `workspace-mcp`), `WORKSPACE_MCP_URL`, `INTERNAL_API_SECRET`, `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
+**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` (LLM), `PAXA_API_KEY` (TTS), `TOKENME_API_KEY` (optional fallback), `GOOGLE_CLIENT_SECRET_PATH`, `USER_GOOGLE_EMAIL` (both for `workspace-mcp`), `WORKSPACE_MCP_URL` (`http://127.0.0.1:8001/mcp`), `ASR_WS_URL`, `VITE_API_BASE_URL`, `VITE_LIVEKIT_URL`.
 
 ## 13. Spikes (do first)
 
@@ -361,7 +362,7 @@ Details are in `docs/spikes/`.
 | S2 | **Fail** via TokenMe: TTFB median 2.3 s. **S2b pass** calling Paxa directly: median ~100 ms over WS or HTTP stream. Mixed-reading check pending your listening | D8 revised to direct Paxa WebSocket (done). Free tier limits 10 requests/min, 1 concurrent |
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
 | S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` and `low` equal (you chose `low` on Responses); the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
-| S4 | **Pass:** finalize 34–104 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
+| S4 | **Pass:** finalize 8–84 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
 | S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency: median 2.5 s with `gpt-6-luna` + direct Paxa (8.5 s originally) | Four agent bugs fixed (§5.1, §5.2). Target 1.5 s not yet met |
 
 ## 14. Testing
@@ -372,7 +373,7 @@ Details are in `docs/spikes/`.
   - **The gate invariant:** writes never execute without confirm, and they expire, cancel, and replace correctly.
   - Recipient lookup is used instead of dictated addresses.
   - Replies are short Thai ending with ครับ (LLM judge).
-- **Unit tests:** Thai splitter (boundaries, min/max, mixed English), Typhoon plugin against a fake WS server (interim/final, flush, reconnect), MCP loader (allowed tools, result trimming, write wrapping), OAuth refresh logic, session-log writer.
+- **Unit tests:** Thai splitter (boundaries, min/max, mixed English), Typhoon plugin against a fake WS server (interim/final, flush, reconnect), MCP loader (allowed tools, result trimming, write wrapping), session-log writer.
 - **Manual:** voice smoke checklist per release, and the latency overlay checked against §5.5.
 
 ## 15. Risks
@@ -381,7 +382,7 @@ Details are in `docs/spikes/`.
 |---|---|
 | Streaming ASR accuracy (~19% CER on TVSpeech) causes misunderstandings | Short confirm readbacks, lookup-based entities, an upgrade path to 0.6B or offline 114M |
 | Google's official MCP hides received mail for a personal account (S1) | Resolved: `workspace-mcp` is used instead (S1b). New risks: it is a community package with frequent releases (pin the version), it has no authentication in single-user mode (localhost only), and it applies no data-protection filter (mail text is untrusted input) |
-| Google REST policy change (Feb 1, 2027) for direct-REST agents | The official MCP path avoids it. The fallback stays within Standard quotas for one user |
+| Google REST policy change (Feb 1, 2027) for direct-REST agents | **Now live:** `workspace-mcp` calls the Gmail/Calendar/People REST APIs on your own OAuth client. Mitigation: single user within standard quotas; pinned `workspace-mcp` version. Unverified whether the Feb 2027 policy applies to a personal Desktop OAuth client |
 | The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
 | TTS latency through TokenMe (2.3 s) missed the 1.5 s target | **Realized and fixed:** direct Paxa WebSocket (~100 ms). The TTS sits behind LiveKit's interface |
 | Paxa free tier (10 requests/min, 1 concurrent) limits replies per minute | A paid plan, fewer/larger clauses, a spoken apology on `rate_limited` (`retry_after` is in the error) |

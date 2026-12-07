@@ -57,7 +57,8 @@ Fake tool results were turned into short spoken Thai in every combination, for e
 
 ## Recommendation
 
-- **Keep `reasoning_effort="none"` on chat completions** (what the agent uses). `low` and `medium` don't pay for themselves, and both would need the Responses API.
+- *Addendum: you later chose the Responses API with `low` (design D7); the agent now uses that. The recommendation below was the spike's.*
+- **Keep `reasoning_effort="none"` on chat completions** (what the agent used at the time). `low` and `medium` don't pay for themselves, and both would need the Responses API.
 - **Add the filler instruction to the persona** (design §5.1, §5.3). The code-side filler (a fixed phrase when a tool is slow) stays as a fallback.
 - Test tool choice over several runs per case in v1, not one.
 
