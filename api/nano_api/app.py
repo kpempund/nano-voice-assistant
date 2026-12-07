@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from nano_api.config import ApiSettings, load_api_settings
+from nano_api.routes import sessions as sessions_routes
 from nano_api.routes import settings as settings_routes
 from nano_api.routes import token as token_routes
 from nano_api.settings_store import SettingsStore
@@ -32,6 +33,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
 
     app.include_router(token_routes.router)
     app.include_router(settings_routes.router)
+    app.include_router(sessions_routes.router)
 
     return app
 

@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "session_id": "s-old",
+  "user_id": "me",
+  "started_at": "2026-12-06T09:15:00+00:00",
+  "ended_at": null,
+  "config": {
+    "llm_model": "gpt-6-luna",
+    "tts": "paxa"
+  },
+  "turns": [
+    {
+      "idx": 0,
+      "user": {
+        "final": "Hello Nano",
+        "interims": 0,
+        "cancelled": false
+      },
+      "tool_calls": [],
+      "pending_actions": [],
+      "agent": {
+        "text": "Hello! How can I help?",
+        "interrupted": false
+      },
+      "latency_ms": {
+        "total": 640
+      }
+    }
+  ]
+}
