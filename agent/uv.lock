@@ -751,6 +751,7 @@ dependencies = [
     { name = "pythainlp" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "tzdata" },
     { name = "websockets" },
 ]
 
@@ -772,6 +773,7 @@ requires-dist = [
     { name = "pythainlp", specifier = ">=5.1" },
     { name = "python-dotenv" },
     { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "tzdata" },
     { name = "websockets", specifier = ">=13" },
 ]
 

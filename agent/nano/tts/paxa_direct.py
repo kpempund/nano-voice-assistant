@@ -12,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import websockets
@@ -54,6 +56,7 @@ class PaxaTTS(tts.TTS):
         model: str = MODEL,
         voice: str = VOICE,
         sample_rate: int = SAMPLE_RATE,
+        on_first_audio: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(
             capabilities=tts.TTSCapabilities(streaming=True),
@@ -64,6 +67,7 @@ class PaxaTTS(tts.TTS):
         self._ws_url = ws_url
         self._model = model
         self._voice = voice
+        self._on_first_audio = on_first_audio
         self._tokenizer = ThaiSentenceTokenizer()
 
     @property
@@ -139,6 +143,8 @@ class PaxaSynthesizeStream(tts.SynthesizeStream):
 
         sentences = self._paxa._tokenizer.stream()
         finished = False
+        first_flush_at: float | None = None
+        first_audio_seen = False
 
         async def feed() -> None:
             async for item in self._input_ch:
@@ -149,15 +155,23 @@ class PaxaSynthesizeStream(tts.SynthesizeStream):
             sentences.end_input()
 
         async def send() -> None:
+            nonlocal first_flush_at
             async for sentence in sentences:
                 await ws.send(json.dumps({"type": "text", "text": sentence.token}))
+                if first_flush_at is None:
+                    first_flush_at = time.perf_counter()
                 await ws.send(json.dumps({"type": "flush"}))
             await ws.send(json.dumps({"type": "end"}))
 
         async def receive() -> None:
-            nonlocal finished
+            nonlocal finished, first_audio_seen
             async for message in ws:
                 if isinstance(message, bytes):
+                    if not first_audio_seen and first_flush_at is not None:
+                        first_audio_seen = True
+                        cb = self._paxa._on_first_audio
+                        if cb is not None:
+                            cb(round((time.perf_counter() - first_flush_at) * 1000))
                     output_emitter.push(message)
                     continue
                 event = json.loads(message)

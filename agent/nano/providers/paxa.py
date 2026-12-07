@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from nano.config import Settings
 from nano.tts.paxa_direct import PaxaTTS
 
 
-def make_tts(settings: Settings) -> PaxaTTS:
-    return PaxaTTS(api_key=settings.paxa_api_key)
+def make_tts(settings: Settings, *, on_first_audio: Callable[[int], None] | None = None) -> PaxaTTS:
+    return PaxaTTS(api_key=settings.paxa_api_key, on_first_audio=on_first_audio)

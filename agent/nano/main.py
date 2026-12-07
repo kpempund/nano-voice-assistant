@@ -5,10 +5,14 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
+import os
+import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from livekit import agents, rtc
 from livekit.agents import (
@@ -16,6 +20,7 @@ from livekit.agents import (
     AgentServer,
     AgentSession,
     APIConnectOptions,
+    APIStatusError,
     SessionConnectOptions,
     MetricsCollectedEvent,
     TurnHandlingOptions,
@@ -23,12 +28,20 @@ from livekit.agents import (
 )
 from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
-from nano.config import load_settings
+from nano.config import Settings, load_settings
+from nano.gate import Gate, PendingAction, State
+from nano.mcp.client import McpClient, McpUnavailable
+from nano.mcp.config import DEFAULT_CONFIG_PATH, McpServerConfig, load_mcp_config
 from nano.metrics import TurnTimer
 from nano.persona import build_instructions
 from nano.providers.openai_llm import make_llm
 from nano.providers.paxa import make_tts
+from nano.session_log import SessionLog
 from nano.stt.typhoon import TyphoonSTT
+from nano.tools import ToolDeps, build_tools, make_executor
+from nano.turns import APOLOGY_TH, TurnController
+from nano.ui_events import UiEvents, room_sink
+from nano.warmup import warm_asr
 
 logger = logging.getLogger("nano")
 
@@ -89,34 +102,151 @@ def session_connect_options() -> SessionConnectOptions:
     )
 
 
+APOLOGY_MIN_GAP_S = 10.0
+EXPIRY_TICK_S = 1.0
+BANGKOK = ZoneInfo("Asia/Bangkok")
+
+
+async def build_agent_tools(
+    settings: Settings,
+    cfg: McpServerConfig,
+    *,
+    events: UiEvents,
+    log: Callable[[], SessionLog],
+) -> tuple[list[RawFunctionTool], Gate, McpClient]:
+    """Connect to workspace-mcp (down -> only the gate tools) and build the gated tool set."""
+    client = McpClient(cfg)
+    try:
+        await client.connect()
+        await events.health("google", True, "connected")
+    except McpUnavailable as exc:
+        logger.warning("workspace-mcp unavailable: %s", exc)
+        await events.health("google", False, str(exc)[:200])
+    deps = ToolDeps(client=client, cfg=cfg, gate=None, events=events, log=log)  # type: ignore[arg-type]
+    gate = Gate(make_executor(deps))
+    deps.gate = gate
+    return build_tools(deps), gate, client
+
+
+def error_code(err) -> str | None:
+    """UI error code for a session error event, or None when it is not one of ours."""
+    if err.type == "tts_error":
+        exc = getattr(err, "error", None)
+        if isinstance(exc, APIStatusError) and exc.status_code == 429:
+            return "tts_rate_limited"
+    return err.type if err.type in ("stt_error", "llm_error", "tts_error") else None
+
+
 server = AgentServer(setup_fnc=prewarm)
 
 
 @server.rtc_session()
 async def entrypoint(ctx: agents.JobContext) -> None:
     s = load_settings()
+    cfg = load_mcp_config(
+        DEFAULT_CONFIG_PATH, env={**os.environ, "WORKSPACE_MCP_URL": s.workspace_mcp_url}
+    )[0]
+    events = UiEvents(room_sink(ctx.room))
+    background: set[asyncio.Task] = set()
+
+    def spawn(coro) -> None:
+        task = asyncio.create_task(coro)
+        background.add(task)
+        task.add_done_callback(background.discard)
+
+    async def warm() -> None:
+        ok, detail = await warm_asr(s.asr_ws_url)
+        await events.health("asr", ok, detail)
+
+    spawn(warm())
+
+    current_log: list[SessionLog] = []  # shared with the tools; TurnController.new_session swaps it
+
+    def new_log() -> SessionLog:
+        log = SessionLog(
+            Path(s.sessions_dir),
+            config={"asr_latency_ms": s.asr_latency_ms, "mcp": cfg.name},
+            now=lambda: datetime.now(BANGKOK),
+        )
+        current_log[:] = [log]
+        return log
+
+    def safe_log(fn: Callable, *args, **kwargs) -> None:
+        try:
+            fn(*args, **kwargs)
+        except OSError:
+            logger.warning("session log write failed", exc_info=True)
+
+    tools, gate, mcp_client = await build_agent_tools(
+        s, cfg, events=events, log=lambda: current_log[0]
+    )
+
+    def on_gate_change(action: PendingAction) -> None:
+        safe_log(current_log[0].upsert_pending, action)
+        if action.state != State.PENDING:  # the proposal itself went out as a `confirm` event
+            spawn(events.confirm_update(action))
+
+    gate.on_change(on_gate_change)
+
+    async def tick_expiry() -> None:
+        while True:
+            await asyncio.sleep(EXPIRY_TICK_S)
+            gate.expire_due()
+
+    ticker = asyncio.create_task(tick_expiry())
+
+    turn: dict = {"llm_ttft_ms": None, "tts_first_ms": None, "agent_text": ""}
+    timer = TurnTimer()
+
+    def on_first_audio(ms: int) -> None:
+        if turn["tts_first_ms"] is None:
+            turn["tts_first_ms"] = ms
+
     session = AgentSession(
         stt=TyphoonSTT(ws_url=s.asr_ws_url, latency_ms=s.asr_latency_ms, commit_timeout=COMMIT_TIMEOUT_S),
         llm=make_llm(s),
-        tts=make_tts(s),
+        tts=make_tts(s, on_first_audio=on_first_audio),
         turn_handling=TurnHandlingOptions(turn_detection="manual"),
         conn_options=session_connect_options(),
     )
-    timer = TurnTimer()
-    turn = {"n": 0, "llm_ttft_ms": None, "tts_ttfb_ms": None}
+    controller = TurnController(
+        session, gate=gate, events=events, new_log=new_log, timer=timer,
+        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S,
+    )
 
     @session.on("metrics_collected")
     def _on_metrics(ev: MetricsCollectedEvent) -> None:
         m = ev.metrics
         if isinstance(m, metrics.LLMMetrics) and turn["llm_ttft_ms"] is None:
             turn["llm_ttft_ms"] = round(m.ttft * 1000)
-        elif isinstance(m, metrics.TTSMetrics) and turn["tts_ttfb_ms"] is None:
-            turn["tts_ttfb_ms"] = round(m.ttfb * 1000)
+
+    last_apology = [float("-inf")]
 
     @session.on("error")
     def _on_error(ev) -> None:
+        err = ev.error
         # an ASR/LLM/TTS failure fails the turn (the session stays open); make it visible
-        logger.warning("%s: %s (recoverable=%s)", ev.error.type, ev.error.error, ev.error.recoverable)
+        logger.warning("%s: %s (recoverable=%s)", err.type, err.error, err.recoverable)
+        code = error_code(err)
+        if code is None:
+            return
+        spawn(events.error(code, str(err.error)[:200]))
+        now = time.monotonic()
+        if (
+            code in ("stt_error", "llm_error")
+            and err.recoverable is False
+            and now - last_apology[0] >= APOLOGY_MIN_GAP_S
+        ):
+            last_apology[0] = now
+            session.say(APOLOGY_TH)
+
+    @session.on("conversation_item_added")
+    def _on_item(ev) -> None:
+        item = ev.item
+        if getattr(item, "role", None) != "assistant" or not item.text_content:
+            return
+        turn["agent_text"] = f"{turn['agent_text']} {item.text_content}".strip()
+        safe_log(controller.log.set_agent, turn["agent_text"], interrupted=item.interrupted)
 
     @session.on("agent_state_changed")
     def _on_state(ev) -> None:
@@ -125,39 +255,54 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         elif ev.old_state == "speaking" and timer.has("first_audio") and not timer.has("logged"):
             # logged when speech ends: TTS metrics arrive after the first audio frame
             timer.mark("logged")
-            logger.info(
-                "turn_latency %s",
-                json.dumps({"turn": turn["n"], **timer.summary(), "llm_ttft_ms": turn["llm_ttft_ms"], "tts_ttfb_ms": turn["tts_ttfb_ms"]}),
-            )
+            summary = timer.summary()
+            latency = {
+                "asr_ms": summary.get("asr_ms"),
+                "llm_ttft_ms": turn["llm_ttft_ms"],
+                "tts_first_ms": turn["tts_first_ms"],
+                "total_ms": summary.get("total_ms"),
+            }
+            logger.info("turn_latency %s", latency)
+            safe_log(controller.log.set_latency, **latency)
+            spawn(events.latency(**latency))
 
-    await session.start(agent=NanoAgent(), room=ctx.room)
+    async def shutdown() -> None:
+        ticker.cancel()
+        for task in list(background):
+            task.cancel()
+        safe_log(controller.log.close)
+        await mcp_client.aclose()
+
+    ctx.add_shutdown_callback(shutdown)
+
+    await session.start(
+        agent=NanoAgent(tools=tools, user_name=s.user_display_name, on_user_turn=gate.note_user_turn),
+        room=ctx.room,
+    )
     session.input.set_audio_enabled(False)
 
-    @ctx.room.local_participant.register_rpc_method("start_turn")
+    rpc = ctx.room.local_participant.register_rpc_method
+
+    @rpc("start_turn")
     async def start_turn(data: rtc.RpcInvocationData) -> str:
-        session.interrupt()
-        session.clear_user_turn()
-        session.input.set_audio_enabled(True)
-        return "ok"
+        return await controller.start_turn()
 
-    @ctx.room.local_participant.register_rpc_method("end_turn")
+    @rpc("end_turn")
     async def end_turn(data: rtc.RpcInvocationData) -> str:
-        session.input.set_audio_enabled(False)
-        turn["n"] += 1
-        turn["llm_ttft_ms"] = turn["tts_ttfb_ms"] = None
-        timer.mark("release")
-        transcript = await session.commit_user_turn(
-            transcript_timeout=COMMIT_TIMEOUT_S, stt_flush_duration=STT_FLUSH_S
-        )
-        timer.mark("transcript")
-        logger.info("user_transcript %s", json.dumps({"turn": turn["n"], "text": transcript, **timer.summary()}, ensure_ascii=False))
-        return transcript or ""
+        turn.update(llm_ttft_ms=None, tts_first_ms=None, agent_text="")
+        return await controller.end_turn()
 
-    @ctx.room.local_participant.register_rpc_method("cancel_turn")
+    @rpc("cancel_turn")
     async def cancel_turn(data: rtc.RpcInvocationData) -> str:
-        session.input.set_audio_enabled(False)
-        session.clear_user_turn()
-        return "ok"
+        return await controller.cancel_turn()
+
+    @rpc("confirm_decision")
+    async def confirm_decision(data: rtc.RpcInvocationData) -> str:
+        return await controller.confirm_decision(data.payload)
+
+    @rpc("new_session")
+    async def new_session(data: rtc.RpcInvocationData) -> str:
+        return await controller.new_session()
 
 
 if __name__ == "__main__":

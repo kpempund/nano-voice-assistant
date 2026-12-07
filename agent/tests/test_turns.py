@@ -1,0 +1,143 @@
+import json
+from types import SimpleNamespace
+
+from nano.gate import Gate, State
+from nano.metrics import TurnTimer
+from nano.session_log import SessionLog
+from nano.turns import RELEASE_TAIL_S, TurnController
+from nano.ui_events import UiEvents
+
+
+class FakeSession:
+    def __init__(self, calls: list, transcript: str = "สวัสดีครับ") -> None:
+        self.calls = calls
+        self.transcript = transcript
+        self.chat_ctx_resets = 0
+        self.replies: list[str] = []
+        owner = self
+
+        class _Input:
+            def set_audio_enabled(self, on: bool) -> None:
+                calls.append(("audio", on))
+
+        class _Agent:
+            async def update_chat_ctx(self, ctx) -> None:
+                owner.chat_ctx_resets += 1
+                calls.append(("reset_ctx", len(ctx.items)))
+
+        self.input = _Input()
+        self.current_agent = _Agent()
+
+    def interrupt(self):
+        self.calls.append("interrupt")
+
+    def clear_user_turn(self):
+        self.calls.append("clear_user_turn")
+
+    async def commit_user_turn(self, *, transcript_timeout, stt_flush_duration):
+        self.calls.append(("commit", transcript_timeout, stt_flush_duration))
+        return self.transcript
+
+    def generate_reply(self, *, instructions):
+        self.replies.append(instructions)
+        self.calls.append("generate_reply")
+
+
+def make(tmp_path, *, executed=None, transcript="สวัสดีครับ"):
+    calls: list = []
+    session = FakeSession(calls, transcript)
+    sent: list[dict] = []
+
+    async def sink(text):
+        sent.append(json.loads(text))
+
+    async def execute(action):
+        if executed is not None:
+            executed.append(action.id)
+        return "ok-result"
+
+    async def sleep(s):
+        calls.append(("sleep", s))
+
+    gate = Gate(execute)
+    logs: list[SessionLog] = []
+
+    def new_log():
+        log = SessionLog(tmp_path, config={})
+        logs.append(log)
+        return log
+
+    ctl = TurnController(session, gate=gate, events=UiEvents(sink), new_log=new_log,
+                         timer=TurnTimer(), sleep=sleep)
+    return ctl, session, gate, calls, logs
+
+
+def propose(gate):
+    return gate.propose(server="google", tool="send_gmail_message", args={}, summary_th="s", details={})
+
+
+async def test_end_turn_waits_for_release_tail_before_disabling_audio(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    out = await ctl.end_turn()
+    assert out == "สวัสดีครับ"
+    assert calls == [("sleep", RELEASE_TAIL_S), ("audio", False), ("commit", 2.5, 0.2)]
+    assert RELEASE_TAIL_S == 0.2
+    assert ctl.log._data["turns"][0]["user"]["final"] == "สวัสดีครับ"
+
+
+async def test_start_turn_barges_in(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    assert await ctl.start_turn() == "ok"
+    assert calls == ["interrupt", "clear_user_turn", ("audio", True)]
+
+
+async def test_cancel_turn_logs_cancelled_turn(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    assert await ctl.cancel_turn() == "ok"
+    assert calls == [("audio", False), "clear_user_turn"]
+    assert ctl.log._data["turns"][0]["user"]["cancelled"] is True
+
+
+async def test_confirm_decision_approve(tmp_path):
+    executed: list[str] = []
+    ctl, session, gate, calls, logs = make(tmp_path, executed=executed)
+    a = propose(gate)
+    out = await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"}))
+    assert out == "ok" and executed == [a.id]
+    assert a.decided_by == "ui" and a.state == State.DONE
+    assert len(session.replies) == 1 and "เรียบร้อยแล้วครับ" in session.replies[0]
+
+
+async def test_confirm_decision_cancel(tmp_path):
+    executed: list[str] = []
+    ctl, session, gate, calls, logs = make(tmp_path, executed=executed)
+    a = propose(gate)
+    out = await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "cancel"}))
+    assert out == "ok" and executed == []
+    assert a.state == State.CANCELLED and a.decided_by == "ui"
+
+
+async def test_confirm_decision_bad_payload(tmp_path):
+    ctl, *_ = make(tmp_path)
+    assert await ctl.confirm_decision("{") == "error: bad payload"
+    assert await ctl.confirm_decision('{"action_id":"x","decision":"maybe"}') == "error: bad payload"
+    assert await ctl.confirm_decision("[1]") == "error: bad payload"
+
+
+async def test_confirm_decision_failed_approve_reports_error(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    out = await ctl.confirm_decision(json.dumps({"action_id": "nope", "decision": "approve"}))
+    assert out.startswith("error:") and session.replies == []
+
+
+async def test_new_session_resets_everything(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    a = propose(gate)
+    old = ctl.log
+    assert await ctl.new_session() == "ok"
+    assert a.state == State.CANCELLED and a.decided_by == "new_session"
+    assert session.chat_ctx_resets == 1
+    assert "interrupt" in calls
+    assert old._data["ended_at"] is not None
+    assert ctl.log is not old and ctl.log.session_id != old.session_id
+    assert ctl.log.path.exists()

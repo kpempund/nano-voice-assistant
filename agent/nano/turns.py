@@ -1,0 +1,96 @@
+"""Push-to-talk turn control: the RPC handlers behind start/end/cancel turn, confirm and new session."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+
+from livekit.agents.llm import ChatContext
+
+from nano.gate import Gate
+from nano.metrics import TurnTimer
+from nano.session_log import SessionLog
+from nano.ui_events import UiEvents
+
+logger = logging.getLogger(__name__)
+
+RELEASE_TAIL_S = 0.2  # keep the mic open briefly after release so the last word is not clipped
+APOLOGY_TH = "ขออภัยครับ ระบบมีปัญหาชั่วคราว ลองพูดใหม่อีกครั้งนะครับ"
+BAD_PAYLOAD = "error: bad payload"
+
+
+class TurnController:
+    def __init__(
+        self,
+        session,
+        *,
+        gate: Gate,
+        events: UiEvents,
+        new_log: Callable[[], SessionLog],
+        timer: TurnTimer,
+        commit_timeout_s: float = 2.5,
+        stt_flush_s: float = 0.2,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._session = session
+        self._gate = gate
+        self._events = events
+        self._new_log = new_log
+        self._timer = timer
+        self._commit_timeout_s = commit_timeout_s
+        self._stt_flush_s = stt_flush_s
+        self._sleep = sleep
+        self.log: SessionLog = new_log()
+
+    async def start_turn(self) -> str:
+        self._session.interrupt()
+        self._session.clear_user_turn()
+        self._session.input.set_audio_enabled(True)
+        return "ok"
+
+    async def end_turn(self) -> str:
+        await self._sleep(RELEASE_TAIL_S)
+        self._session.input.set_audio_enabled(False)
+        self._timer.mark("release")
+        transcript = await self._session.commit_user_turn(
+            transcript_timeout=self._commit_timeout_s, stt_flush_duration=self._stt_flush_s
+        )
+        self._timer.mark("transcript")
+        transcript = transcript or ""
+        if transcript.strip():  # an empty tap is not a turn
+            self.log.start_turn(transcript)
+        return transcript
+
+    async def cancel_turn(self) -> str:
+        self._session.input.set_audio_enabled(False)
+        self._session.clear_user_turn()
+        self.log.start_turn("", cancelled=True)
+        return "ok"
+
+    async def confirm_decision(self, payload: str) -> str:
+        try:
+            data = json.loads(payload)
+            action_id, decision = str(data["action_id"]), data["decision"]
+        except (ValueError, KeyError, TypeError):
+            return BAD_PAYLOAD
+        if decision == "approve":
+            outcome = await self._gate.confirm(action_id, decided_by="ui")
+            if outcome.action is not None:  # tell the user how it went (done or failed)
+                self._session.generate_reply(
+                    instructions=f"บอกผู้ใช้สั้นๆ ว่า {outcome.message_th}"
+                )
+        elif decision == "cancel":
+            outcome = self._gate.cancel(action_id, decided_by="ui")
+        else:
+            return BAD_PAYLOAD
+        return "ok" if outcome.ok else f"error: {outcome.message_th}"
+
+    async def new_session(self) -> str:
+        self._session.interrupt()
+        self._gate.cancel_current(decided_by="new_session")
+        await self._session.current_agent.update_chat_ctx(ChatContext.empty())
+        self.log.close()
+        self.log = self._new_log()
+        return "ok"

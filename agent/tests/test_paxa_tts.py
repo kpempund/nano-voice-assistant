@@ -111,3 +111,10 @@ def test_make_tts_builds_paxa_from_settings():
 
     t = make_tts(load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "pxa_x"}))
     assert isinstance(t, PaxaTTS) and t._api_key == "pxa_x" and t._voice == "kaprao"
+
+
+async def test_on_first_audio_called_once_with_ms():
+    seen: list[int] = []
+    async with FakePaxaServer() as srv:
+        await synth(make(srv, on_first_audio=seen.append), ["ได้ครับ ขอเช็คปฏิทินให้สักครู่ครับ แล้วจะแจ้งผลให้ทราบครับ"])
+    assert len(seen) == 1 and isinstance(seen[0], int) and seen[0] >= 0

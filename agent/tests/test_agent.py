@@ -52,3 +52,31 @@ async def test_user_turn_callback_fires_only_for_non_empty_turns():
     assert calls == []
     await agent.on_user_turn_completed(ChatContext.empty(), ChatMessage(role="user", content=["สวัสดีครับ"]))
     assert calls == [1]
+
+
+async def test_tools_empty_when_google_down(tmp_path):
+    import json
+
+    from livekit.agents.llm.tool_context import get_raw_function_info
+
+    from nano.config import Settings
+    from nano.main import build_agent_tools
+    from nano.session_log import SessionLog
+    from nano.ui_events import UiEvents
+    from tests.test_mcp_client import make_cfg
+
+    sent: list[dict] = []
+
+    async def sink(text):
+        sent.append(json.loads(text))
+
+    cfg = make_cfg("http://127.0.0.1:9/mcp")
+    settings = Settings(openai_api_key="x", paxa_api_key="y", workspace_mcp_url=cfg.url)
+    log = SessionLog(tmp_path, config={})
+    tools, gate, client = await build_agent_tools(settings, cfg, events=UiEvents(sink), log=lambda: log)
+    assert sorted(get_raw_function_info(t).name for t in tools) == [
+        "cancel_pending_action", "confirm_pending_action",
+    ]
+    assert client.healthy is False
+    health = [e for e in sent if e["type"] == "health"]
+    assert health and health[-1]["component"] == "google" and health[-1]["ok"] is False
