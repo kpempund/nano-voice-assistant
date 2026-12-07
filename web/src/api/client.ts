@@ -34,6 +34,11 @@ function detailToString(detail: unknown): string | null {
   return JSON.stringify(detail)
 }
 
+function networkError(err: unknown): ApiError {
+  const name = (err as { name?: unknown } | null)?.name
+  return new ApiError(0, name === "TimeoutError" || name === "AbortError" ? "request timed out" : "network error")
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res: Response
   try {
@@ -42,9 +47,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       signal: AbortSignal.timeout(5000),
     })
   } catch (err) {
-    const name = (err as { name?: unknown } | null)?.name
-    const detail = name === "TimeoutError" || name === "AbortError" ? "request timed out" : "network error"
-    throw new ApiError(0, detail)
+    throw networkError(err)
   }
   if (!res.ok) {
     let detail: string | null = null
@@ -60,7 +63,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   try {
     return (await res.json()) as T
-  } catch {
+  } catch (err) {
+    const name = (err as { name?: unknown } | null)?.name
+    if (name === "TimeoutError" || name === "AbortError") throw networkError(err)
     throw new ApiError(res.status, "invalid response body")
   }
 }

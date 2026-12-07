@@ -22,6 +22,16 @@ test("token posts to /token", async () => {
   await expect(api.token()).resolves.toEqual(body)
   expect(f.mock.calls[0][0]).toBe(`${API_BASE_URL}/token`)
   expect(f.mock.calls[0][1]).toMatchObject({ method: "POST" })
+  expect(f.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+})
+
+test("timeout while reading the body is status 0", async () => {
+  mockFetch(async () => {
+    const res = json({})
+    vi.spyOn(res, "json").mockRejectedValue(new DOMException("timed out", "TimeoutError"))
+    return res
+  })
+  await expect(api.health()).rejects.toMatchObject({ status: 0, detail: "request timed out" })
 })
 
 test("google refresh adds ?refresh=true", async () => {

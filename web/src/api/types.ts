@@ -46,7 +46,7 @@ export interface SessionPendingAction {
   id: string
   tool: string
   state: string
-  decided_by: "voice" | "ui" | "timeout" | string
+  decided_by: string | null
 }
 
 export interface SessionTurn {
@@ -56,10 +56,10 @@ export interface SessionTurn {
   pending_actions: SessionPendingAction[]
   agent: { text: string; interrupted: boolean }
   latency_ms: {
-    asr: number | null
-    llm_ttft: number | null
-    tts_first: number | null
-    total: number | null
+    asr_ms?: number | null
+    llm_ttft_ms?: number | null
+    tts_first_ms?: number | null
+    total_ms?: number | null
   }
 }
 
