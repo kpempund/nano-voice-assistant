@@ -5,7 +5,18 @@ import { readPref } from "./lib/storage"
 
 vi.mock("@/session/NanoSessionProvider", () => ({
   NanoSessionRoot: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  useNano: () => ({ status: "connecting", agentIdentity: undefined, newSession: vi.fn() }),
+  useNano: () => ({
+    status: "connecting",
+    agentState: "connecting",
+    agentIdentity: undefined,
+    pttState: "idle",
+    ptt: { state: "idle", press: vi.fn(), release: vi.fn(), cancel: vi.fn(), subscribe: () => () => {} },
+    newSession: vi.fn(),
+  }),
+}))
+vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))
+vi.mock("@/components/agent-audio-visualizer-aura", () => ({
+  AgentAudioVisualizerAura: () => <div data-testid="aura" />,
 }))
 
 afterEach(() => vi.restoreAllMocks())

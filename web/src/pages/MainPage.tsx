@@ -1,3 +1,39 @@
+import { useMemo } from "react"
+import { Orb } from "@/components/Orb"
+import { PttButton } from "@/components/PttButton"
+import { usePttKeyboard } from "@/components/usePttKeyboard"
+import { Button } from "@/components/ui/button"
+import { useSettings } from "@/api/queries"
+import { formatCombo, parseCombo } from "@/ptt/keys"
+import { useNano } from "@/session/NanoSessionProvider"
+
 export default function MainPage() {
-  return <main className="p-6">Nano</main>
+  const nano = useNano()
+  const settings = useSettings()
+  const combo = useMemo(() => parseCombo(settings.data?.ptt_key ?? "Ctrl+Space"), [settings.data?.ptt_key])
+
+  const ready = nano.status === "connected" && nano.agentIdentity !== undefined
+  const gone = nano.status === "idle-disconnected" || nano.status === "disconnected"
+  usePttKeyboard(nano.ptt, combo, ready)
+
+  const hint = !ready ? "Waiting for Nano…" : combo ? `or hold ${formatCombo(combo)}` : ""
+
+  return (
+    <main className="mx-auto grid max-w-6xl gap-8 p-6 lg:grid-cols-2">
+      <section className="flex flex-col items-center gap-6">
+        <Orb state={nano.agentState} track={nano.agentAudioTrack} held={nano.pttState === "holding"} />
+        {gone ? (
+          <div className="flex flex-col items-center gap-3">
+            <p className="text-muted-foreground">
+              Disconnected{nano.status === "idle-disconnected" ? " after 10 min idle" : ""}
+            </p>
+            <Button onClick={nano.reconnect}>Reconnect</Button>
+          </div>
+        ) : (
+          <PttButton controller={nano.ptt} disabled={!ready} hint={hint} />
+        )}
+      </section>
+      <section data-testid="transcript-placeholder" className="min-h-48 rounded-xl border border-border" />
+    </main>
+  )
 }
