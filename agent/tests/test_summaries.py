@@ -1,6 +1,6 @@
 import pytest
 
-from nano.gate.summaries import UnsupportedAction, summarize
+from nano.gate.summaries import MissingDetails, UnsupportedAction, summarize
 
 MAIL = {"to": "boss@example.com", "subject": "เลื่อนประชุม", "body": "..."}
 
@@ -37,15 +37,15 @@ def test_event_create_without_attendees():
 
 
 def test_event_update():
-    assert summarize("manage_event", {"action": "update", "event_id": "e1"})[0] == "แก้ไขนัด e1"
+    assert summarize("manage_event", {"action": "update", "event_id": "e1"})[0] == "แก้ไขนัด e1 (ระบบจะแจ้งผู้เข้าร่วมทางอีเมล)"
     s = summarize("manage_event", {"action": "update", "summary": "ประชุมทีม", "event_id": "e1",
                                    "start_time": "A", "end_time": "B"})[0]
-    assert s == "แก้ไขนัด ประชุมทีม เป็น A ถึง B"
+    assert s == "แก้ไขนัด ประชุมทีม เป็น A ถึง B (ระบบจะแจ้งผู้เข้าร่วมทางอีเมล)"
 
 
 def test_event_delete():
-    assert summarize("manage_event", {"action": "delete", "event_id": "e1"})[0] == "ลบนัด e1"
-    assert summarize("manage_event", {"action": "delete", "summary": "x", "event_id": "e1"})[0] == "ลบนัด x"
+    assert summarize("manage_event", {"action": "delete", "event_id": "e1"})[0] == "ลบนัด e1 (ระบบจะแจ้งผู้เข้าร่วมทางอีเมล)"
+    assert summarize("manage_event", {"action": "delete", "summary": "x", "event_id": "e1"})[0] == "ลบนัด x (ระบบจะแจ้งผู้เข้าร่วมทางอีเมล)"
 
 
 @pytest.mark.parametrize("action", ["move", "rsvp"])
@@ -64,3 +64,17 @@ def test_details_is_copy():
     _, details = summarize("send_gmail_message", args)
     details["to"] = "x"
     assert args["to"] == "boss@example.com"
+
+
+@pytest.mark.parametrize("missing", [{"start_time": None}, {"end_time": None}, {"start_time": ""}])
+def test_event_create_needs_both_times(missing):
+    with pytest.raises(MissingDetails, match="ต้องการเวลาเริ่มและเวลาสิ้นสุดของนัดก่อนครับ"):
+        summarize("manage_event", {**EVENT, **missing})
+    assert issubclass(MissingDetails, UnsupportedAction)
+
+
+def test_attendees_string_is_a_list():
+    s = summarize("manage_event", {**EVENT, "attendees": "a@example.com, b@example.com"})[0]
+    assert s.endswith("และส่งคำเชิญถึง a@example.com, b@example.com")
+    s = summarize("manage_event", {**EVENT, "attendees": "a@example.com"})[0]
+    assert s.endswith("และส่งคำเชิญถึง a@example.com")

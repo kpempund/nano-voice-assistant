@@ -11,6 +11,7 @@ from livekit.agents import RunContext
 from livekit.agents.llm import RawFunctionTool, ToolError, function_tool
 
 from nano.gate import Executor, Gate, PendingAction, UnsupportedAction, summarize
+from nano.gate.summaries import MissingDetails
 from nano.mcp.client import McpClient, McpUnavailable
 from nano.mcp.config import McpServerConfig
 from nano.mcp.schemas import call_args, model_schema
@@ -106,6 +107,8 @@ def _write_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
         args = call_args(name, raw_arguments)
         try:
             summary_th, details = summarize(name, args)
+        except MissingDetails as exc:
+            raise ToolError(str(exc)) from exc
         except UnsupportedAction as exc:
             raise ToolError(UNSUPPORTED_TH) from exc
         action = deps.gate.propose(

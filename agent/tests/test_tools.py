@@ -114,6 +114,14 @@ async def test_manage_event_move_is_rejected(env):
     assert deps.gate.current is None
 
 
+async def test_manage_event_create_without_times_asks_for_them(env):
+    deps, tools, _, _ = env
+    with pytest.raises(ToolError) as exc:
+        await run(tools, "manage_event", {"action": "create", "summary": "x"})
+    assert str(exc.value) == "ต้องการเวลาเริ่มและเวลาสิ้นสุดของนัดก่อนครับ"
+    assert deps.gate.current is None
+
+
 async def test_auth_required_reports_google_unavailable(env):
     _, tools, sent, _ = env
     with pytest.raises(ToolError) as exc:

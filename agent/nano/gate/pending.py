@@ -138,6 +138,8 @@ class Gate:
             if action.state == State.CANCELLED:
                 msg = EXPIRED_TH if action.decided_by == "timeout" else NOT_FOUND_TH
                 return GateOutcome(False, msg, action)
+            if action.state == State.FAILED:
+                return GateOutcome(False, FAILED_TH, action)
             if action.state != State.PENDING:
                 return GateOutcome(False, ALREADY_TH, action)
             if decided_by == "voice" and action.user_turn == self._user_turns:
@@ -149,11 +151,17 @@ class Gate:
             self._notify(action)
         try:
             action.result = await self._executor(action)
-        except Exception as exc:
-            log.exception("gate executor failed for %s", action.tool)
-            action.error = f"{type(exc).__name__}: {exc}"
+        except BaseException as exc:
+            interrupted = not isinstance(exc, Exception)  # e.g. CancelledError
+            if interrupted:
+                action.error = "interrupted"
+            else:
+                log.exception("gate executor failed for %s", action.tool)
+                action.error = f"{type(exc).__name__}: {exc}"
             action.state = State.FAILED
             self._notify(action)
+            if interrupted:
+                raise
             return GateOutcome(False, FAILED_TH, action)
         action.state = State.DONE
         self._notify(action)

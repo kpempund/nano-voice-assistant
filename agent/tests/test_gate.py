@@ -152,7 +152,26 @@ async def test_executor_failure_marks_failed():
     assert not out.ok and out.message_th == "ทำรายการไม่สำเร็จครับ"
     assert a.state == State.FAILED and a.error
     again = await r.gate.confirm(a.id, decided_by="voice")
-    assert again.message_th == DONE and len(r.calls) == 1
+    assert not again.ok and again.message_th == "ทำรายการไม่สำเร็จครับ" and len(r.calls) == 1
+
+
+async def test_cancelled_executor_marks_failed_and_reraises():
+    seen = []
+
+    async def executor(action):
+        raise asyncio.CancelledError
+
+    gate = Gate(executor)
+    gate.on_change(lambda a: seen.append(a.state))
+    a = gate.propose(server="s", tool="send_gmail_message", args={}, summary_th="x", details={})
+    gate.note_user_turn()
+    try:
+        await gate.confirm(a.id, decided_by="voice")
+        raise AssertionError("CancelledError was swallowed")
+    except asyncio.CancelledError:
+        pass
+    assert a.state == State.FAILED and a.error == "interrupted"
+    assert seen[-1] == State.FAILED
 
 
 async def test_on_change_sequence():
