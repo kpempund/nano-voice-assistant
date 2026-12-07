@@ -52,6 +52,14 @@ export function useDisconnectGoogle() {
   })
 }
 
+export function useRefreshGoogle() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.google(true),
+    onSuccess: (status) => qc.setQueryData(queryKeys.google, status),
+  })
+}
+
 export function useMcp() {
   return useQuery({ queryKey: queryKeys.mcp, queryFn: api.mcp })
 }
