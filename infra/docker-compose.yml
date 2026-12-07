@@ -21,5 +21,21 @@ services:
               count: 1
               capabilities: [gpu]
 
+  workspace-mcp:
+    build: ../services/workspace-mcp
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      - WORKSPACE_MCP_PORT=8001
+      - WORKSPACE_MCP_HOST=0.0.0.0
+      - GOOGLE_CLIENT_SECRET_PATH=/secrets/google_client_secret.json
+      - GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8001/oauth2callback
+      - OAUTHLIB_INSECURE_TRANSPORT=1
+      - USER_GOOGLE_EMAIL=${USER_GOOGLE_EMAIL}
+    volumes:
+      - ../secrets/google_client_secret.json:/secrets/google_client_secret.json:ro
+      - google-creds:/root/.google_workspace_mcp
+
 volumes:
   asr-models:
+  google-creds:

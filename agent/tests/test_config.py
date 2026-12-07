@@ -38,3 +38,16 @@ def test_missing_paxa_key_raises():
 
 def test_tokenme_key_is_read_when_present():
     assert load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p", "TOKENME_API_KEY": "t"}).tokenme_api_key == "t"
+
+
+def test_v1_defaults():
+    s = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p"})
+    assert s.workspace_mcp_url == "http://127.0.0.1:8001/mcp"
+    assert s.sessions_dir.replace("\\", "/").endswith("data/sessions")
+    assert s.user_display_name == ""
+
+
+def test_v1_overrides():
+    s = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p",
+                       "WORKSPACE_MCP_URL": "http://127.0.0.1:9/mcp", "SESSIONS_DIR": "/tmp/s", "USER_DISPLAY_NAME": "ต้น"})
+    assert (s.workspace_mcp_url, s.sessions_dir, s.user_display_name) == ("http://127.0.0.1:9/mcp", "/tmp/s", "ต้น")
