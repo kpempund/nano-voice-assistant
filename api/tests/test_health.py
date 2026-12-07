@@ -109,3 +109,15 @@ def test_health_route_shape(settings):
     assert set(body.keys()) == {"components"}
     assert set(body["components"].keys()) == {"livekit", "agent", "asr", "google"}
     assert body["components"]["google"] == {"ok": False, "detail": "not signed in"}
+
+
+def test_health_google_hang_reports_unreachable(settings, hanging_server):
+    from dataclasses import replace
+
+    app = create_app(replace(settings, workspace_mcp_url=f"http://127.0.0.1:{hanging_server}/mcp"))
+    t0 = time.monotonic()
+    body = TestClient(app).get("/health").json()
+    assert time.monotonic() - t0 < 2.8
+    google = body["components"]["google"]
+    assert google["ok"] is False
+    assert google["detail"].startswith("workspace-mcp unreachable")

@@ -89,3 +89,14 @@ servers:
             }
         ]
     }
+
+
+async def test_server_status_hanging_is_not_ok_fast(hanging_server):
+    import time
+
+    t0 = time.monotonic()
+    res = await server_status(
+        {"name": "x", "url": f"http://127.0.0.1:{hanging_server}/mcp", "allowed": ["a"]}
+    )
+    assert time.monotonic() - t0 < 2.5
+    assert res["ok"] is False

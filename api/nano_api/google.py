@@ -52,20 +52,26 @@ class GoogleConnection:
         self._cached_status: GoogleStatus | None = None
         self._cached_at: float | None = None
 
-    def _current_email(self) -> str | None:
+    def _credential_files(self) -> list[Path]:
+        """Per-user credential files only (`<email>.json`); excludes e.g. oauth_states.json."""
         if not self._creds_dir.exists():
-            return None
-        files = [
+            return []
+        return [
             p
             for p in self._creds_dir.glob("*.json")
             if p.is_file() and "@" in p.stem
         ]
+
+    def _current_email(self) -> str | None:
+        files = self._credential_files()
         if not files:
             return None
         newest = max(files, key=lambda p: p.stat().st_mtime)
         return newest.stem
 
-    async def status(self, *, refresh: bool = False) -> GoogleStatus:
+    async def status(
+        self, *, refresh: bool = False, timeout_s: float = 2.0
+    ) -> GoogleStatus:
         now = self._clock()
         if (
             not refresh
@@ -81,7 +87,7 @@ class GoogleConnection:
                 self._mcp_url,
                 PROBE_TOOL,
                 {"user_google_email": email or ""},
-                timeout_s=2.0,
+                timeout_s=timeout_s,
             )
         except ProbeError as exc:
             status = GoogleStatus(
@@ -91,19 +97,19 @@ class GoogleConnection:
                 detail=f"workspace-mcp unreachable: {exc}",
             )
         else:
-            if AUTH_MARKER in text:
-                status = GoogleStatus(
-                    connected=False,
-                    email=email,
-                    consent_url=_extract_consent_url(text),
-                    detail="authorization required",
-                )
-            elif email is None:
+            if email is None:
                 status = GoogleStatus(
                     connected=False,
                     email=None,
                     consent_url=_extract_consent_url(text),
                     detail="not signed in",
+                )
+            elif AUTH_MARKER in text:
+                status = GoogleStatus(
+                    connected=False,
+                    email=email,
+                    consent_url=_extract_consent_url(text),
+                    detail="authorization required",
                 )
             elif is_error:
                 status = GoogleStatus(
@@ -125,10 +131,8 @@ class GoogleConnection:
         return status
 
     def disconnect(self) -> GoogleStatus:
-        if self._creds_dir.exists():
-            for path in self._creds_dir.glob("*.json"):
-                if path.is_file():
-                    path.unlink(missing_ok=True)
+        for path in self._credential_files():
+            path.unlink(missing_ok=True)
         self._cached_status = None
         self._cached_at = None
         return GoogleStatus(

@@ -23,7 +23,7 @@ async def get_health(request: Request) -> dict[str, Any]:
         google: GoogleConnection = request.app.state.google_connection
 
         async def _check_google() -> tuple[bool, str]:
-            st = await google.status()
+            st = await google.status(timeout_s=1.8)
             return st.connected, st.detail
 
         checks = {

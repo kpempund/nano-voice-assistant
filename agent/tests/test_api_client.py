@@ -51,3 +51,10 @@ async def test_display_name_falls_back_when_api_down():
     name = await fetch_display_name(f"http://127.0.0.1:{port}", "Fallback", timeout_s=1.0)
     assert time.monotonic() - t0 < 1.5
     assert name == "Fallback"
+
+
+async def test_display_name_falls_back_when_api_hangs(hanging_server):
+    t0 = time.monotonic()
+    name = await fetch_display_name(f"http://127.0.0.1:{hanging_server}", "Fallback")
+    assert time.monotonic() - t0 < 1.5
+    assert name == "Fallback"

@@ -48,6 +48,20 @@ def test_status_needs_auth(settings, serve_app, monkeypatch):
     assert body["connected"] is False
     assert body["consent_url"] is not None
     assert body["consent_url"].startswith("https://accounts.google.com/")
+    assert body["detail"] == "not signed in"
+
+
+def test_status_needs_auth_with_credential_file(settings, serve_app, monkeypatch):
+    monkeypatch.setattr(fake_mcp, "AUTHORIZED", False)
+    creds = Path(settings.google_creds_dir)
+    creds.mkdir(parents=True)
+    (creds / "user@example.com.json").write_text("{}", encoding="utf-8")
+    client = _make_client(settings, serve_app(fake_mcp.build_app))
+    body = client.get("/connections/google").json()
+    assert body["connected"] is False
+    assert body["email"] == "user@example.com"
+    assert body["detail"] == "authorization required"
+    assert body["consent_url"].startswith("https://accounts.google.com/")
 
 
 async def test_status_cached_30s(tmp_path, serve_app, monkeypatch):
@@ -100,6 +114,8 @@ def test_disconnect_deletes_credentials(settings, serve_app, monkeypatch):
     creds.mkdir(parents=True)
     cred_file = creds / "user@example.com.json"
     cred_file.write_text("{}", encoding="utf-8")
+    (creds / "oauth_states.json").write_text("{}", encoding="utf-8")
+    (creds / "other.json").write_text("{}", encoding="utf-8")
 
     url = serve_app(fake_mcp.build_app)
     client = _make_client(settings, url)
@@ -112,6 +128,8 @@ def test_disconnect_deletes_credentials(settings, serve_app, monkeypatch):
     assert body["email"] is None
     assert "note" in body and body["note"]
     assert not cred_file.exists()
+    assert (creds / "oauth_states.json").exists()
+    assert (creds / "other.json").exists()
 
 
 def test_disconnect_is_idempotent(settings, serve_app):
@@ -157,3 +175,12 @@ async def test_tool_error_without_auth_marker_is_not_connected(tmp_path, monkeyp
     assert st.connected is False
     assert st.email == "user@example.com"
     assert st.detail == "Some tool validation error"
+
+
+async def test_status_hanging_mcp_is_unreachable_fast(tmp_path, hanging_server):
+    conn = GoogleConnection(mcp_url=f"http://127.0.0.1:{hanging_server}/mcp", creds_dir=tmp_path)
+    t0 = time.monotonic()
+    st = await conn.status()
+    assert time.monotonic() - t0 < 2.5
+    assert st.connected is False
+    assert st.detail.startswith("workspace-mcp unreachable")
