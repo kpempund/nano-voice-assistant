@@ -13,7 +13,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 ## 2. Goals and non-goals
 
 **Goals (v1)**
-- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply. **Measured so far: median 2.5 s** (§5.5; measured with chat completions, effort `none`, over HTTPS, before the switch to Responses `low` over WebSocket, not yet re-run), with the LLM and ASR now the largest parts.
+- Push-to-talk Thai conversation, with ≤ 1.5 s typical latency from PTT release to the first audio of the reply. **Measured so far: median 2.6 s** (§5.5; full v1 agent, Responses `low` over WebSocket, tools enabled), with the LLM and ASR now the largest parts.
 - Calendar: list events, find free time, create/move/delete events. Gmail: search, read/summarize, draft, reply/send.
 - No write action ever runs without explicit confirmation **enforced in code**.
 - Adding a new integration is a config entry (an MCP server), not new agent code.
@@ -163,17 +163,17 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 
 ### 5.5 Latency budget (PTT release → first audio, target typical ≤ 1.5 s)
 
-| Stage | Budget | Measured (S5, `gpt-6-luna`, warm) |
+| Stage | Budget | Measured (S5 v1 agent, `gpt-6-luna` Responses `low`, warm) |
 |---|---|---|
-| ASR finalize after release (flush) | 0.3 – 0.5 s | 0.04 – 1.1 s |
-| LLM time to first token | 0.4 – 0.6 s | 0.8 – 2.0 s |
-| First Thai clause → first TTS audio | 0.3 – 0.4 s | ~0.1 s on the wire (S2b); about 0.5 s inside the agent |
+| ASR finalize after release (flush) | 0.3 – 0.5 s | 0.09 – 1.0 s |
+| LLM time to first token | 0.4 – 0.6 s | 0.5 – 1.4 s (0.8 – 2.3 s in the ASR-recovery turn) |
+| First Thai clause → first TTS audio | 0.3 – 0.4 s | 0.13 – 0.17 s (agent-side `tts_first_ms`) |
 | Transport / playout | ~0.1 s | within the rest |
-| **Total** | **≤ 1.5 s** | **median 2.5 s (1.6 – 4.4 s)** with `gpt-6-luna` and direct Paxa |
+| **Total** | **≤ 1.5 s** | **median 2.6 s (1.6 – 3.9 s)** with `gpt-6-luna` (Responses `low`) and direct Paxa |
 
-The LLM's time to first token (0.8–2.0 s inside the agent, 0.64 s isolated) and the ASR finalize (up to ~1 s) are now the largest parts. The target is close but not met.
+The LLM time to first token (0.5–1.4 s inside the agent) and the ASR finalize (up to ~1 s) are the largest parts. The target is close but not met.
 
-*These numbers were measured with chat completions, effort `none`, over HTTPS. The agent now uses the Responses API with `low` over WebSocket, which has not yet run through the full agent (S5 not re-run).*
+*Measured 2026-12-07 with the full v1 agent: Responses API, `low`, WebSocket, 6 phrases (the first-audio time on tool turns is the filler phrase). Previously 2.5 s with chat completions and effort `none`.*
 
 The agent records each stage per turn using LiveKit metrics plus its own timestamps. The values go to the UI dev overlay and the session JSON.
 
@@ -363,7 +363,7 @@ Details are in `docs/spikes/`.
 | S3 | DeepSeek via TokenMe: 9/10 tools, TTFT 2.4 s → **fail**. S3b: `gpt-6-luna` 9/10 at 643 ms → **pass** | D7 revised to `gpt-6-luna` (done, you decided) |
 | S3c | `gpt-6-luna` effort none, low and medium × a spoken filler: `none` and `low` equal (you chose `low` on Responses); the filler gets the first word out at ~0.5 s with no loss in tool choice; cost ≈ $0.15–0.20 per 1,000 tool turns | Filler instruction adopted (§5.1, §5.3) |
 | S4 | **Pass:** finalize 8–84 ms; `latency_ms=1040` gives 0 % CER on synthetic phrases | D6 uses 1040 ms. Human-voice recordings would confirm the CER |
-| S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency: median 2.5 s with `gpt-6-luna` + direct Paxa (8.5 s originally) | Four agent bugs fixed (§5.1, §5.2). Target 1.5 s not yet met |
+| S5 | Mechanics **pass** (full transcripts; barge-in audio stops in 40–60 ms). Latency: median 2.6 s with the v1 agent (`gpt-6-luna` Responses `low` + direct Paxa + tools; 8.5 s originally) | Four agent bugs fixed (§5.1, §5.2). Target 1.5 s not yet met |
 
 ## 14. Testing
 

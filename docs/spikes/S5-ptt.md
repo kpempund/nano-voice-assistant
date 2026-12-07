@@ -77,3 +77,36 @@ The agent's TTS switched from Paxa-via-TokenMe to `PaxaTTS` (`WS /v1/tts/live`, 
 - **The LLM's time to first token is the largest part now** (0.8–2.0 s inside the agent, against 0.64 s in the isolated S3b run; the persona prompt and varying load add to it), then ASR finalize.
 - **Free-tier rate limit hit:** one turn failed mid-reply with `{"type":"error","code":"rate_limited","retry_after":15}` (10 requests/min). The plugin raised `APIStatusError(429)` after partial audio, as designed. v1 needs a spoken apology and a paid plan or fewer clauses per reply.
 - `tts_ttfb_ms` in the `turn_latency` log is `null` for this streaming plugin (the TTS metric isn't emitted before speech ends); it should be read from the plugin's own timestamps in v1.
+
+## Addendum: v1 agent end-to-end run (Responses `low` over WebSocket, tools, scenarios) (2026-12-07)
+
+The full v1 agent (`gpt-6-luna` on the Responses API, `reasoning_effort="low"`, WebSocket; direct Paxa TTS; Typhoon ASR; `workspace-mcp` 2.8.0 run locally on `127.0.0.1:8001` with real Google credentials) driven by the extended `agent/spikes/s5_ptt.py`. The harness now prints each `nano.events` message as a one-line summary (types, counts, codes; never card contents) and runs: empty tap, 6 phrases, a tool turn, barge-in, and an ASR outage. It spaces turns by 8 s, and waits 60 s before the tool turn, the barge-in and the post-outage turn, so the Paxa free-tier limit of 10 requests/min does not distort the results.
+
+### Per-turn release → first audio (harness-side; agent-side stage times from the `latency` event)
+
+| turn | release → first audio | asr_ms | llm_ttft_ms | tts_first_ms | tool call (events) |
+|---|---|---|---|---|---|
+| p1 | 3.91 s | 1040 | 1191 | 162 | `get_events`, card, 0 items |
+| p2 | 2.43 s | 411 | 1133 | 149 | `query_freebusy` |
+| p3 | 2.15 s | 348 | 977 | 134 | none |
+| p4 | 2.79 s | 847 | 794 | 164 | `search_gmail_messages`, card, 0 items |
+| p5 | 2.70 s | 109 | 1168 | 135 | `search_contacts` |
+| p6 | 1.63 s | 90 | 491 | 140 | none (`tts_rate_limited` once, see below) |
+
+- **Median release → first audio: 2.6 s** (n=6, 1.6 – 3.9 s), against 2.5 s in the previous addendum (chat completions, `none`, no tools). Responses `low` with the full persona and 10 tools did not make the first-audio time better or worse in a way this sample can resolve. The first-audio time on turns with a tool call is the filler phrase, so it stays in the same range.
+- Two runs before this one (kept in the notes) gave medians of 2.9 s and 2.8 s; they were affected by the ASR cold start (below).
+- Barge-in: audio stopped 59 ms after `start_turn`.
+- The agent-side `tts_first_ms` (about 0.12 – 0.17 s) is now read from the plugin's own timestamps. The old `null` is fixed.
+
+### Scenarios
+
+- **Tool turn** (`p1` on a fresh session via `new_session`): first audio at 3.95 s after release (the filler), events `tool_call get_events running` at +2.7 s, `card events, 0 items` at +3.2 s, `tool_call get_events done`, then the spoken answer, last audio at 9.9 s. **No error events**, so no Paxa `concurrency_limited` between the filler and the answer. (Without `new_session` the model answered from the earlier p1 turn without calling the tool, which is correct behaviour but not the scenario.)
+- **Empty tap:** `end_turn` returned `''` in **2.69 s (first tap) and 2.68 s (second tap)**, against the target of under 0.5 s. No reply, no error. **Not met.** The agent log shows `typhoon commit {audio_ms: 164, ...}` followed by a final: the tap still carries about 164 ms of audio (the 0.2 s release wait plus tail frames), so the ASR is asked to finalize it, and the first tap also has to open the stream. It did not get faster on the second tap, so the cost is the commit wait, not a cold connection. Recorded as a concern for follow-up; agent code was not changed in this task.
+- **ASR stopped:** after `docker compose stop asr`, one turn gave `end_turn ''`, an `error` event `code=stt_error`, a spoken apology, and a `latency` event. The session stayed alive (no close, no reconnect). After `start asr` and a 20 s wait, three throwaway warm-up turns each failed with `stt_error` (empty transcript, 2.5 s connect timeout); after a further 60 s the next turn worked normally (transcript returned, `query_freebusy`, answered, release → first audio 4.2 s). So the session survives an ASR outage and the next turn answers, but **the restarted container needs roughly 1.5 – 2 min before turns succeed**.
+
+### Findings and error codes
+
+- **ASR cold start (two earlier runs):** with `asr` freshly started, the agent's warm-up (`health asr ok=True` after about 8 s) did not prevent the first three real turns from failing with `stt_error` ("timed out connecting to Typhoon ASR", 2.5 s) and the spoken apology; from the fourth turn (about 80 s in) turns worked. The warm-up connection succeeds, but a later real connection still blocks while the model loads. Needs a longer wait or a readiness check that opens a real utterance.
+- **Paxa:** `tts_rate_limited` (HTTP 429, `retry_after` 19 s) once, on the sixth phrase of the run, about 100 s into a sequence of 8-s-spaced turns with multi-clause replies, even with the spacing. It cut the reply short after partial audio, as designed. No `concurrency_limited` seen in any run.
+- No `llm_error`, no MCP errors. Card events carried 0 items for tomorrow's calendar and for the mail search.
+- `search_contacts` was called for p5 ("send mail to พี่บอส"); no `confirm` event appeared in that turn because the model asked a follow-up first.

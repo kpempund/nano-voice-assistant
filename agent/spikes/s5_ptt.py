@@ -1,19 +1,21 @@
 """Spike S5 — end-to-end push-to-talk against the running Nano agent.
 
-Needs: `asr` + `livekit` compose services and `uv run python -m nano.main dev`.
+Needs: `asr` + `livekit` compose services, workspace-mcp, and `uv run python -m nano.main dev`.
 
     uv run python -m spikes.s5_ptt
 
-Manual scenario not automated here: "ASR stopped". Run `docker compose stop asr`, hold PTT
-for a few seconds (twice), then `docker compose start asr` and check that the next turn works
-without reconnecting (an ASR outage must fail the turn, not close the AgentSession; see
-`nano.main.MAX_UNRECOVERABLE_ERRORS`).
+Runs: empty tap, 6 phrases, tool turn (p1 with events), barge-in, ASR outage (stops and restarts the
+`asr` compose service; the session must survive and the next turn must answer). Each `nano.events`
+message is printed as a one-line summary (types, counts, codes; never card contents).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import statistics
+import subprocess
 import time
 
 import numpy as np
@@ -24,6 +26,8 @@ from spikes.common import FIXTURES, read_wav
 from spikes.phrases import PHRASES
 
 RMS_THRESHOLD = 500
+TURN_GAP_S = float(os.environ.get("S5_TURN_GAP_S", "8"))  # Paxa free tier: 10 requests/min
+RATE_WINDOW_S = float(os.environ.get("S5_RATE_WINDOW_S", "60"))
 FRAME_MS = 10
 
 
@@ -114,6 +118,38 @@ async def main() -> None:
 
     room.register_text_stream_handler("lk.transcription", _on_transcription)
 
+    t0 = time.perf_counter()
+    events: list[tuple[float, str]] = []
+
+    def summarize(ev: dict) -> str:
+        t = ev.get("type")
+        if t == "tool_call":
+            return f"tool_call {ev.get('name')} {ev.get('status')}"
+        if t == "card":
+            return f"card {ev.get('card')}, {len(ev.get('items') or [])} items"
+        if t == "error":
+            return f"error code={ev.get('code')}"
+        if t == "health":
+            return f"health {ev.get('component')} ok={ev.get('ok')}"
+        if t == "latency":
+            return "latency " + " ".join(f"{k}={ev.get(k)}" for k in ("asr_ms", "llm_ttft_ms", "tts_first_ms", "total_ms"))
+        if t in ("confirm", "confirm_update"):
+            return str(t)
+        return f"{t}"
+
+    def _on_events(reader: rtc.TextStreamReader, identity: str):
+        async def read():
+            try:
+                ev = json.loads(await reader.read_all())
+            except Exception:
+                return
+            line = summarize(ev)
+            events.append((time.perf_counter(), line))
+            print(f"  [event +{time.perf_counter() - t0:6.1f}s] {line}")
+        asyncio.ensure_future(read())
+
+    room.register_text_stream_handler("nano.events", _on_events)
+
     await room.connect(s.livekit_url, token)
     for p in room.remote_participants.values():
         if p.kind == rtc.ParticipantKind.PARTICIPANT_KIND_AGENT and not agent_identity.done():
@@ -136,10 +172,16 @@ async def main() -> None:
     await rpc("start_turn")
     t_tap = time.perf_counter()
     heard = await rpc("end_turn")
-    print(f"empty tap: end_turn returned {heard!r} in {(time.perf_counter() - t_tap) * 1000:.0f} ms (want < 500)")
+    print(f"empty tap #1 (cold ASR stream): end_turn returned {heard!r} in {(time.perf_counter() - t_tap) * 1000:.0f} ms (want < 500)")
+    await asyncio.sleep(2.0)
+    await rpc("start_turn")
+    t_tap = time.perf_counter()
+    heard = await rpc("end_turn")
+    print(f"empty tap #2: end_turn returned {heard!r} in {(time.perf_counter() - t_tap) * 1000:.0f} ms (want < 500)")
 
     rows = []
-    for pid, text in PHRASES[:5]:
+    for pid, text in PHRASES:
+        await asyncio.sleep(TURN_GAP_S)
         transcripts.clear()
         await rpc("start_turn")
         await publish_wav(source, FIXTURES / f"{pid}.wav")
@@ -151,7 +193,25 @@ async def main() -> None:
         total = (first - t_release) * 1000 if first else None
         rows.append((pid, heard, total, " / ".join(transcripts)[-160:]))
 
+    # tool turn: p1 (tomorrow's meetings). Expect filler audio, tool_call, card, then the answer.
+    await asyncio.sleep(RATE_WINDOW_S)  # let the Paxa rate window clear so the tool turn is not rate-limited
+    await rpc("new_session")  # fresh history, or the model answers from the earlier p1 turn without a tool call
+    events.clear()
+    transcripts.clear()
+    await rpc("start_turn")
+    await publish_wav(source, FIXTURES / "p1.wav")
+    t_release = time.perf_counter()
+    audio.arm(t_release)
+    await rpc("end_turn")
+    first = await audio.wait_first_loud(timeout=30)
+    await audio.wait_silence(quiet_s=3.0, timeout=60)
+    print(f"tool turn: first audio {((first - t_release) * 1000) if first else float('nan'):.0f} ms; "
+          f"last audio {((audio.loud_at - t_release) * 1000) if audio.loud_at else float('nan'):.0f} ms after release")
+    print(f"tool turn events (rel. to release, s): " + "; ".join(f"{t - t_release:+.1f} {l}" for t, l in events))
+    print(f"tool turn error events: {[l for _, l in events if l.startswith('error')] or 'none'}")
+
     # barge-in: speak p1, interrupt 0.5 s into the reply
+    await asyncio.sleep(RATE_WINDOW_S)
     await rpc("start_turn")
     await publish_wav(source, FIXTURES / "p1.wav")
     audio.arm(time.perf_counter())
@@ -173,6 +233,56 @@ async def main() -> None:
     if totals:
         print(f"\nmedian release→first audio {statistics.median(totals):.0f} ms (n={len(totals)})")
     print(f"barge-in: audio stopped {barge_ms:.0f} ms after start_turn" if barge_ms is not None else "barge-in: not measured")
+    # ASR outage: stop asr, one turn (must fail the turn only), restart, warm, one more turn.
+    def compose(*args: str) -> None:
+        subprocess.run(["docker", "compose", "--env-file", ".env", "-f", "infra/docker-compose.yml", *args],
+                       cwd=os.environ.get("S5_REPO", "D:/Workspace/nano-voice-assistant"), check=True,
+                       env={**os.environ, "USER_GOOGLE_EMAIL": os.environ.get("USER_GOOGLE_EMAIL", "unused@example.com")})
+
+    await asyncio.sleep(3)
+    events.clear()
+    compose("stop", "asr")
+    outage = "ok"
+    try:
+        await rpc("start_turn")
+        await publish_wav(source, FIXTURES / "p2.wav")
+        audio.arm(time.perf_counter())
+        outage_heard = await rpc("end_turn")
+        first = await audio.wait_first_loud(timeout=8)
+        print(f"ASR down: end_turn returned {outage_heard!r}, audio={'yes' if first else 'none'}, "
+              f"events={[l for _, l in events]}")
+    except Exception as e:  # noqa: BLE001
+        print(f"ASR down: turn raised {type(e).__name__}: {str(e)[:100]}")
+        outage = "turn raised"
+    compose("start", "asr")
+    warm_s = os.environ.get("S5_ASR_WARM_S", "20")
+    await asyncio.sleep(float(warm_s))
+    # warm the restarted ASR: throwaway turns until one returns a transcript (the first connect after a
+    # container start blocks while the model loads); count the attempts.
+    for attempt in range(1, 4):
+        await rpc("start_turn")
+        await publish_wav(source, FIXTURES / "p2.wav")
+        warm_heard = await rpc("end_turn")
+        await audio.wait_silence(quiet_s=2.0, timeout=30)
+        print(f"ASR warm attempt {attempt}: transcript {'yes' if warm_heard else 'empty'}")
+        if warm_heard:
+            break
+    await asyncio.sleep(RATE_WINDOW_S)
+    events.clear()
+    transcripts.clear()
+    try:
+        await rpc("start_turn")
+        await publish_wav(source, FIXTURES / "p2.wav")
+        t_release = time.perf_counter()
+        audio.arm(t_release)
+        heard = await rpc("end_turn")
+        first = await audio.wait_first_loud(timeout=30)
+        await audio.wait_silence(quiet_s=1.5, timeout=60)
+        print(f"ASR restored: end_turn {heard!r}; release->first audio "
+              f"{((first - t_release) * 1000) if first else float('nan'):.0f} ms; session alive, answered={bool(first)}; "
+              f"events={[l for _, l in events]}")
+    except Exception as e:  # noqa: BLE001
+        print(f"ASR restored: turn raised {type(e).__name__}: {str(e)[:100]}")
     await room.disconnect()
 
 
