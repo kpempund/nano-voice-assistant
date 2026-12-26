@@ -24,7 +24,9 @@ class FakeTyphoonServer:
         final_transcript: str = "",
         interim_every: int = 5,
         busy: bool = False,
+        port: int = 0,
     ) -> None:
+        self._port = port
         self.final_transcript = final_transcript
         self.interim_every = interim_every
         self.busy = busy
@@ -35,7 +37,7 @@ class FakeTyphoonServer:
         self._server: Server | None = None
 
     async def __aenter__(self) -> FakeTyphoonServer:
-        self._server = await serve(self._handler, "127.0.0.1", 0, subprotocols=["realtime"])
+        self._server = await serve(self._handler, "127.0.0.1", self._port, subprotocols=["realtime"])
         port = self._server.sockets[0].getsockname()[1]
         self.url = f"ws://127.0.0.1:{port}/v1/realtime"
         return self

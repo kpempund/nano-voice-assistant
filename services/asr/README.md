@@ -25,9 +25,10 @@ From the repo root (Docker Desktop with the WSL2 backend and NVIDIA GPU support)
 docker compose -f infra/docker-compose.yml up -d --build asr
 ```
 
-The model is downloaded into the named volume `asr-models` (`/models`) on the first
-connection, not at build time, so the first transcription takes longer. Later
-container restarts reuse the volume.
+`serve.py` loads the model before the port opens, so `/health` answers only once the server
+can transcribe. The first start also downloads the model into the named volume `asr-models`
+(`/models`); later starts reuse it. The container restarts with Docker
+(`restart: unless-stopped`).
 
 ## Health check and GPU
 
@@ -52,10 +53,7 @@ connection gets error `server_busy`.
   recurs, just re-run `up -d --build asr`.
 - **Base image pull is large** (~6 GB compressed layers; the built image is ~8.6 GB of
   content, ~24.5 GB reported disk usage in Docker Desktop). Budget time for the first build.
-- **Model load blocks the server's event loop.** On the first WebSocket connection the
-  server downloads/loads the model synchronously, so no frames (including WebSocket
-  pings) are answered meanwhile. Clients must tolerate this: connect with
-  `ping_interval=None` (python `websockets`) and a long open/first-message timeout.
-  A client that gives up mid-load makes the server log a harmless
-  `WebSocketDisconnected` traceback.
+- **The upstream server loads the model lazily**, inside the first WebSocket connection, and
+  blocks its event loop meanwhile. `serve.py` preloads to avoid that; if preloading fails it
+  logs `asr preload failed` and falls back to the upstream behaviour.
 - Docker Desktop must be running; the daemon is not started automatically.

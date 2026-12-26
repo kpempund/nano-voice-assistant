@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir "fastapi>=0.115.0" "uvicorn[standard]>=0.30.0" "s
     "omegaconf>=2.3.0" "huggingface_hub>=0.23.0" "pythainlp>=5.1.0" numpy tqdm
 WORKDIR /opt/typhoon
 ENV NEMO_ROOT=/opt/NeMo MODELS_DIR=/models TRITON_CACHE_DIR=/models/.triton HF_HOME=/models/.hf
+COPY serve.py /opt/typhoon/serve.py
 EXPOSE 8000
-HEALTHCHECK --interval=15s --timeout=3s --start-period=60s CMD curl -fs http://localhost:8000/health || exit 1
-CMD ["uvicorn", "server.realtime_asr_server:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=15s --timeout=3s --start-period=180s CMD curl -fs http://localhost:8000/health || exit 1
+CMD ["python", "serve.py"]
