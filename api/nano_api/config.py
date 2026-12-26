@@ -23,6 +23,7 @@ class ApiSettings:
     sessions_dir: str = str(REPO_ROOT / "data" / "sessions")
     db_path: str = str(REPO_ROOT / "data" / "nano.db")
     google_creds_dir: str = str(Path.home() / ".google_workspace_mcp" / "credentials")
+    host_stats_url: str = ""  # services/host-stats; empty: read this machine's own /proc
     web_origin: str = "http://localhost:5173"
 
 

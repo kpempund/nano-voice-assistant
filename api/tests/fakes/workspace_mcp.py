@@ -6,6 +6,7 @@ from mcp.server.mcpserver import MCPServer
 
 mcp = MCPServer("fake-workspace")
 AUTHORIZED = False
+EVENTS_TEXT = "Events: none"
 CALLS: list[tuple[str, dict]] = []
 
 
@@ -22,9 +23,14 @@ def list_calendars(user_google_email: str = "") -> str:
 
 
 @mcp.tool()
-def get_events(user_google_email: str | None = None) -> str:
+def get_events(
+    user_google_email: str | None = None,
+    time_min: str | None = None,
+    time_max: str | None = None,
+    max_results: int = 25,
+) -> str:
     CALLS.append(("get_events", {"user_google_email": user_google_email}))
-    return "Events: none"
+    return EVENTS_TEXT
 
 
 @mcp.tool()

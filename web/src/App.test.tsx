@@ -19,19 +19,16 @@ vi.mock("@/session/NanoSessionProvider", () => ({
   }),
 }))
 vi.mock("@/api/queries", () => ({
-  useHealth: () => ({ data: undefined, dataUpdatedAt: 0, error: null }),
   useSettings: () => ({ data: undefined }),
 }))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))
-vi.mock("@/components/agent-audio-visualizer-aura", () => ({
-  AgentAudioVisualizerAura: () => <div data-testid="aura" />,
-}))
+vi.mock("@/components/panels/SidePanels", () => ({ SidePanels: () => null }))
 
 afterEach(() => vi.restoreAllMocks())
 
 test("header shows the product name and nav links", () => {
   render(<App />)
-  expect(screen.getByText("Nano (นาโน)")).toBeInTheDocument()
+  expect(screen.getByRole("link", { name: "Nano" })).toHaveTextContent("NANO")
   for (const name of ["Settings", "Connections", "History"])
     expect(screen.getByRole("link", { name })).toBeInTheDocument()
 })

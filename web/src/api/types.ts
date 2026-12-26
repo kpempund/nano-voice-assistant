@@ -7,6 +7,26 @@ export interface HealthResponse {
   components: Record<string, ComponentHealth>
 }
 
+/** Load of the machine Nano runs on; null where it cannot be read. */
+export interface SystemResponse {
+  cpu_pct: number | null
+  ram: { used_gb: number; total_gb: number } | null
+  gpu: { pct: number; vram_used_gb: number; vram_total_gb: number } | null
+  uptime_s: number
+}
+
+export interface UpcomingEvent {
+  id: string
+  title: string
+  start: string
+  end: string
+}
+
+export interface UpcomingResponse {
+  status: "ok" | "signed_out" | "unavailable"
+  items: UpcomingEvent[]
+}
+
 export interface TokenResponse {
   url: string
   token: string

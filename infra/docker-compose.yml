@@ -73,11 +73,19 @@ services:
       - SESSIONS_DIR=/data/sessions
       - NANO_DB_PATH=/data/nano.db
       - GOOGLE_CREDS_DIR=/google-creds/credentials
+      - HOST_STATS_URL=http://host.docker.internal:8090/
       - WEB_ORIGIN=${WEB_ORIGIN:-http://localhost:5173}
     volumes:
       - ../data:/data
       - ../agent/config:/config:ro
       - google-creds:/google-creds
+    deploy: # nvidia-smi for the System panel
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: unless-stopped
 
   web:

@@ -2,7 +2,8 @@ import { useEffect, useState, type PointerEvent } from "react"
 import { useTrackVolume } from "@livekit/components-react"
 import type { PttController } from "@/ptt/controller"
 import { useNano } from "@/session/NanoSessionProvider"
-import { cn } from "@/lib/utils"
+
+const BARS = 13
 
 export function PttButton({
   controller,
@@ -36,29 +37,31 @@ export function PttButton({
     controller.press()
   }
 
-  const glow = held ? 12 + Math.min(1, volume ?? 0) * 40 : 0
+  const level = held ? Math.min(1, (volume ?? 0) * 2) : 0
+  // Middle bars are tallest; the sine makes neighbours move apart as the level changes.
+  const bar = (i: number) =>
+    0.12 + 0.88 * level * (0.35 + 0.65 * Math.abs(Math.sin(level * 9 + i * 1.9))) * (1 - Math.abs(i - 6) / 9)
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      <button
-        type="button"
-        disabled={disabled}
-        aria-pressed={held}
-        onPointerDown={onDown}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onLostPointerCapture={release}
-        onContextMenu={(e) => e.preventDefault()}
-        style={held ? { boxShadow: `0 0 ${glow}px ${glow / 3}px var(--accent-brand)` } : undefined}
-        className={cn(
-          "touch-none select-none rounded-full border border-accent-brand/50 px-10 py-4 text-lg font-medium transition-colors",
-          held ? "bg-accent-brand text-background" : "bg-card text-foreground hover:bg-accent-brand/10",
-          "disabled:cursor-not-allowed disabled:opacity-50",
-        )}
-      >
-        Hold to talk
-      </button>
-      <p className="text-sm text-muted-foreground">{hint}</p>
-    </div>
+    <button
+      type="button"
+      className="talk"
+      disabled={disabled}
+      aria-pressed={held}
+      aria-label="Hold to talk"
+      onPointerDown={onDown}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <span>{held ? "Release to send" : "Hold to talk"}</span>
+      <span className="wave" aria-hidden>
+        {Array.from({ length: BARS }, (_, i) => (
+          <i key={i} style={{ transform: `scaleY(${bar(i).toFixed(3)})` }} />
+        ))}
+      </span>
+      {hint ? <small>{hint}</small> : null}
+    </button>
   )
 }

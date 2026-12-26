@@ -7,7 +7,9 @@ import type {
   SessionSummary,
   SessionsResponse,
   Settings,
+  SystemResponse,
   TokenResponse,
+  UpcomingResponse,
 } from "./types"
 
 export class ApiError extends Error {
@@ -86,5 +88,7 @@ export const api = {
   google: (refresh = false) =>
     request<GoogleStatus>(`/connections/google${refresh ? "?refresh=true" : ""}`),
   disconnectGoogle: () => request<GoogleStatus>("/connections/google", { method: "DELETE" }),
+  system: () => request<SystemResponse>("/system"),
+  upcoming: () => request<UpcomingResponse>("/calendar/upcoming"),
   mcp: () => request<McpResponse>("/connections/mcp"),
 }

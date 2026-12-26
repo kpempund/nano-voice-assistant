@@ -18,14 +18,16 @@ export default function App() {
       <TooltipProvider>
         <BrowserRouter>
           <NanoSessionRoot>
-            <Header />
-            <Routes>
-              <Route path="/" element={<MainPage />} />
-              <Route path="/connections" element={<ConnectionsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/history" element={<HistoryPage />} />
-              <Route path="/history/:sessionId" element={<SessionDetailPage />} />
-            </Routes>
+            <div className="hud">
+              <Header />
+              <Routes>
+                <Route path="/" element={<MainPage />} />
+                <Route path="/connections" element={<ConnectionsPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/history" element={<HistoryPage />} />
+                <Route path="/history/:sessionId" element={<SessionDetailPage />} />
+              </Routes>
+            </div>
           </NanoSessionRoot>
         </BrowserRouter>
         <Toaster />

@@ -62,7 +62,7 @@ class GoogleConnection:
             if p.is_file() and "@" in p.stem
         ]
 
-    def _current_email(self) -> str | None:
+    def current_email(self) -> str | None:
         files = self._credential_files()
         if not files:
             return None
@@ -81,7 +81,7 @@ class GoogleConnection:
         ):
             return self._cached_status
 
-        email = self._current_email()
+        email = self.current_email()
         try:
             text, is_error = await call_tool_text(
                 self._mcp_url,

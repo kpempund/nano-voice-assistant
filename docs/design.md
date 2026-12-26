@@ -261,33 +261,32 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 
 **Stack:** Vite, React, TypeScript, Tailwind, shadcn/ui, LiveKit Agents UI (shadcn registry), `@livekit/components-react`.
 
-**Theme:** dark only, futuristic. The base is near-black `#0a0b0f` and the accent is **electric cyan**. State tints are listening = cyan, thinking = violet, speaking = teal. The font is Thai-capable (IBM Plex Sans Thai / Noto Sans Thai) with relaxed line height. The UI language is English.
+**Theme:** dark only. The base is near-black `#02060d` with one accent, teal `#45d6cf`. State is shown by how the orb moves, not by its colour; amber `#ffb454` appears for "waiting for your approval" and for a system meter above 85%. The font is Chakra Petch (Latin and Thai), falling back to IBM Plex Sans Thai. The UI language is English.
 
-**Main screen (voice-first + side panel)**
+**Main screen** (2026-12-27 redesign, chosen by the user from mockups)
 ```
-┌─ Nano (นาโน)   ● LiveKit ● Agent ● ASR ● Google      [New session] ⚙ ⚡ 🕘 ┐
-│                                 │ Transcript                             │
-│          ◌ ◌ ● ◌ ◌              │ You: พรุ่งนี้มีประชุมไหม  (live partial)  │
-│       (aura orb, state)         │ 🔧 calendar.list_events ✓               │
-│                                 │ Nano: มี 2 นัดครับ ...                    │
-│      [ ◉ Hold to talk ]         │ ┌ Events ─────────────┐                 │
-│     or hold Ctrl+Space          │ │ 10:00 Standup        │                 │
-│                                 │ │ 14:00 Design review  │                 │
-│                                 │ └──────────────────────┘                 │
-│                                 │ ┌ Confirm ─────────────┐                 │
-│                                 │ │ Send email to ...     │                 │
-│                                 │ │ [Cancel]  [Approve]   │                 │
-│                                 │ └──────────────────────┘                 │
-│                                 │ dev: asr 410 · llm 520 · tts 330 = 1.26s│
-└─────────────────────────────────┴──────────────────────────────────────────┘
+┌─ N·A·N·O                                        [New session] ⚡ 🕘 ⚙ ┐
+│ ┌ Conversation ──┐                               ┌ Send this email? ─┐ │
+│ │ You            │                               │ (only when asked) │ │
+│ │ พรุ่งนี้มีประชุมไหม │            ◌ ◌ ● ◌ ◌            └───────────────────┘ │
+│ │ ✓ Checked your │          (network orb)        ┌ System ─────────⌄┐ │
+│ │   calendar     │                               ┌ Next up ────────⌄┐ │
+│ │ Nano           │            Speaking           ┌ Connections ────⌄┐ │
+│ │ มี 2 นัดครับ ...   │   [ Hold to talk ···· Ctrl+Space ]                   │
+│ └────────────────┘                                                     │
+└────────────────────────── floor grid ──────────────────────────────────┘
 ```
 
-- **PTT:** hold the button or hold **Ctrl+Space** (window focused, not in a text field). Releasing either key ends the turn, and **Esc** while holding cancels. Pressing while Nano speaks barges in. The button glows and shows the mic level while held. The key is configurable in Settings. A global hotkey arrives with the desktop app.
-- **Orb:** aura or glow visualizer. Idle breathes, listening ripples with the mic level, thinking pulses, and speaking reacts to agent audio.
-- **Transcript panel:** live user partials then final text, agent text, tool chips, result cards (events, emails), confirm cards, and an optional latency overlay.
-- **Session:** auto-connects on open, disconnects after 10 min idle or when the tab closes. **New session** resets the context.
-- **Status:** health pills (LiveKit, Agent, ASR, Google). A red pill links to Connections. Transient errors show as toasts. A failed turn also gets a short spoken Thai apology.
-- **Narrow windows:** the side panel collapses under the orb.
+- **PTT:** hold the button or hold **Ctrl+Space** (window focused, not in a text field). Releasing either key ends the turn, and **Esc** while holding cancels. Pressing while Nano speaks barges in. The button fills and shows the mic level while held. The key is configurable in Settings. A global hotkey arrives with the desktop app.
+- **Orb** (`web/src/orb/`): 2,100 linked nodes in plain WebGL. Listening shrinks it and pulls waves in with the mic level, thinking spins and twists it, speaking pushes waves out with Nano's voice, waiting for approval turns the core amber. Without hardware WebGL it is a still glow.
+- **Conversation:** live user partials then final text, agent text, tool steps in plain words, event and email lists, past approvals, and an optional latency row. Only the messages scroll; **Latest** appears when scrolled up.
+- **Approval:** the action waiting for a decision sits at the top of the right column. Once decided or expired it moves into the conversation.
+- **Side panels** fold to a one-line summary and remember it (`localStorage`).
+  - *System:* CPU, RAM, GPU, VRAM and uptime from `GET /system`, polled every 2.5 s. CPU and RAM are the whole Windows machine's, from `services/host-stats` (a small process on Windows, port 8090); without it the panel leaves them out. Speed is the last turn's release-to-first-audio time.
+  - *Next up:* the next 3 events within 7 days from `GET /calendar/upcoming`, polled every minute and after Nano edits the calendar.
+  - *Connections:* LiveKit, Agent, Speech recognition, Google. Healthy is a slowly breathing green dot with no words. Loading, no signal and offline say so, and the last two link to Connections.
+- **Session:** auto-connects on open, disconnects after 10 min idle or when the tab closes. **New session** resets the context. Transient errors show as toasts. A failed turn also gets a short spoken Thai apology.
+- **Narrow windows (≤ 980 px):** one column: orb, side panels, conversation.
 
 **Other screens**
 - **Connections:** Google connect/disconnect and account email, plus each MCP server's status, tool count, and last error.

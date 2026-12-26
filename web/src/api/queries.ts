@@ -9,6 +9,8 @@ export const queryKeys = {
   session: (id: string) => ["sessions", id] as const,
   google: ["google"] as const,
   mcp: ["mcp"] as const,
+  system: ["system"] as const,
+  upcoming: ["upcoming"] as const,
 }
 
 export function useHealth() {
@@ -16,6 +18,19 @@ export function useHealth() {
     queryKey: queryKeys.health,
     queryFn: api.health,
     refetchInterval: 15000,
+    refetchOnWindowFocus: true,
+  })
+}
+
+export function useSystem() {
+  return useQuery({ queryKey: queryKeys.system, queryFn: api.system, refetchInterval: 2500 })
+}
+
+export function useUpcoming() {
+  return useQuery({
+    queryKey: queryKeys.upcoming,
+    queryFn: api.upcoming,
+    refetchInterval: 60000,
     refetchOnWindowFocus: true,
   })
 }

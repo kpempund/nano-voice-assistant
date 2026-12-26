@@ -47,7 +47,7 @@ test("test_countdown_expires_disables_buttons", () => {
   vi.useFakeTimers()
   const now = Date.now()
   render(<ConfirmCard record={rec({ expiresAt: now + 2000 })} active onDecision={vi.fn()} />)
-  expect(screen.getByText("2s")).toBeInTheDocument()
+  expect(screen.getByText("2 s")).toBeInTheDocument()
   expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument()
   act(() => {
     vi.advanceTimersByTime(2000)

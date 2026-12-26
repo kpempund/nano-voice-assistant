@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import type { ConfirmRecord } from "@/agent/timeline"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { toastNoResponse } from "@/lib/errors"
 import { display } from "./text"
 
@@ -16,11 +13,23 @@ const BADGES: Record<string, string> = {
   CANCELLED: "Cancelled",
 }
 
+function question(tool: string, details: Record<string, unknown>): string {
+  if (tool === "send_gmail_message") return "Send this email?"
+  if (tool === "draft_gmail_message") return "Save this draft?"
+  if (tool === "manage_event") {
+    const action = display(details?.action)
+    if (action === "create") return "Add this event?"
+    if (action === "delete") return "Delete this event?"
+    return "Change this event?"
+  }
+  return "Go ahead?"
+}
+
 function Row({ label, value, clamp }: { label: string; value: string; clamp?: boolean }) {
   return (
-    <div className="flex gap-2">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={clamp ? "min-w-0 line-clamp-4 break-words" : "min-w-0 break-words"}>{value}</dd>
+    <div className="contents">
+      <dt>{label}</dt>
+      <dd className={clamp ? "line-clamp-4" : undefined}>{value}</dd>
     </div>
   )
 }
@@ -29,21 +38,20 @@ function Details({ tool, details }: { tool: string; details: Record<string, unkn
   const d = details && typeof details === "object" ? details : {}
   if (tool === "send_gmail_message" || tool === "draft_gmail_message") {
     return (
-      <>
-      <dl className="flex flex-col gap-1 text-sm">
+      <dl>
         <Row label="To" value={display(d.to)} />
         {display(d.cc) && <Row label="Cc" value={display(d.cc)} />}
         <Row label="Subject" value={display(d.subject)} />
+        <dt>Message</dt>
+        <dd>
+          <pre className="scr">{display(d.body)}</pre>
+        </dd>
       </dl>
-      <pre className="mt-1 max-h-[12lh] overflow-y-auto whitespace-pre-wrap break-words font-[inherit] text-sm">
-        {display(d.body)}
-      </pre>
-      </>
     )
   }
   if (tool === "manage_event") {
     return (
-      <dl className="flex flex-col gap-1 text-sm">
+      <dl>
         <Row label="Action" value={display(d.action)} />
         <Row label="Title" value={display(d.summary) || display(d.title) || display(d.event_id)} />
         <Row label="Start" value={display(d.start_time)} />
@@ -57,7 +65,7 @@ function Details({ tool, details }: { tool: string; details: Record<string, unkn
     )
   }
   return (
-    <dl className="flex flex-col gap-1 text-sm">
+    <dl>
       {Object.entries(d).map(([k, val]) => (
         <Row key={k} label={k} value={display(val)} />
       ))}
@@ -111,37 +119,34 @@ export function ConfirmCard({
   }
 
   const badge = expired ? "Expired" : pending ? (active ? null : "Superseded") : BADGES[record.state]
+  const { action } = record
 
   return (
-    <Card size="sm" className="border-warn/40">
-      <CardHeader>
-        <CardTitle className="flex items-center justify-between gap-2">
-          <span className="min-w-0 break-words">
-            Confirm
-            {record.action ? <> · <span>{record.action.summary}</span></> : null}
-          </span>
-          {pending && !expired && <span className="shrink-0 tabular-nums text-xs text-muted-foreground">{remaining}s</span>}
-        </CardTitle>
-      </CardHeader>
-      {record.action && (
-        <CardContent>
-          <Details tool={record.action.tool} details={record.action.details} />
-        </CardContent>
-      )}
-      <CardFooter className="justify-end gap-2">
-        {showButtons ? (
-          <>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => decide("cancel")}>
-              Cancel
-            </Button>
-            <Button size="sm" disabled={busy} onClick={() => decide("approve")}>
-              Approve
-            </Button>
-          </>
-        ) : (
-          badge && <Badge variant="secondary">{badge}</Badge>
-        )}
-      </CardFooter>
-    </Card>
+    <div
+      className={`ask ${active ? "panel" : "past"}`}
+      role={active ? "region" : undefined}
+      aria-label={active ? "Approval" : undefined}
+    >
+      <header>
+        <span>{action && showButtons ? question(action.tool, action.details) : "Confirm"}</span>
+        {showButtons ? <span className="num shrink-0">{remaining} s</span> : badge && <span className="shrink-0">{badge}</span>}
+      </header>
+      {action ? (
+        <>
+          <p className="what">{action.summary}</p>
+          <Details tool={action.tool} details={action.details} />
+        </>
+      ) : null}
+      {showButtons ? (
+        <footer>
+          <button type="button" disabled={busy} onClick={() => decide("cancel")}>
+            Cancel
+          </button>
+          <button type="button" disabled={busy} onClick={() => decide("approve")}>
+            Approve
+          </button>
+        </footer>
+      ) : null}
+    </div>
   )
 }

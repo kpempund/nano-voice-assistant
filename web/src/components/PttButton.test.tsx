@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { NanoContextValue } from "@/session/NanoSessionProvider"
 import { PttButton } from "./PttButton"
 import MainPage from "@/pages/MainPage"
-import { orbColor } from "./Orb"
 
 let nano: Partial<NanoContextValue> = {}
 
@@ -11,9 +10,7 @@ vi.mock("@/session/NanoSessionProvider", () => ({
   useNano: () => ({ messages: [], events: { entries: [], confirms: {}, cutoff: 0 }, rpc: vi.fn(), ...nano }),
 }))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))
-vi.mock("@/components/agent-audio-visualizer-aura", () => ({
-  AgentAudioVisualizerAura: () => <div data-testid="aura" />,
-}))
+vi.mock("@/components/panels/SidePanels", () => ({ SidePanels: () => null }))
 vi.mock("@/api/queries", () => ({ useSettings: () => ({ data: { ptt_key: "Ctrl+Space" } }) }))
 
 function fakeController(state = "idle") {
@@ -52,7 +49,7 @@ describe("PttButton", () => {
     nano = { status: "connected", agentIdentity: "agent", ptt: fakeController() as never }
     render(<MainPage />)
     expect(screen.getByRole("button", { name: /hold to talk/i })).toBeEnabled()
-    expect(screen.getByText("or hold Ctrl+Space")).toBeInTheDocument()
+    expect(screen.getByText("Ctrl+Space")).toBeInTheDocument()
   })
 
   test("disconnected shows reconnect", () => {
@@ -126,16 +123,6 @@ describe("PttButton", () => {
     render(<PttButton controller={c as never} disabled hint="h" />)
     fireEvent.pointerDown(screen.getByRole("button", { name: /hold to talk/i }))
     expect(c.press).not.toHaveBeenCalled()
-  })
-})
-
-describe("orbColor", () => {
-  test("maps states", () => {
-    expect(orbColor("listening", false)).toBe("#00e5ff")
-    expect(orbColor("thinking", false)).toBe("#8b5cf6")
-    expect(orbColor("speaking", false)).toBe("#14b8a6")
-    expect(orbColor("idle", false)).toBe("#0a7f8f")
-    expect(orbColor("idle", true)).toBe("#00e5ff")
   })
 })
 

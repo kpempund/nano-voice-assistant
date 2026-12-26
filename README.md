@@ -47,6 +47,7 @@ The compose `web` service serves the built UI at http://localhost:5173 (open tha
 
 ### LiveKit notes
 
+- The System panel's CPU and RAM come from a small Windows process; see `services/host-stats/README.md` to start it.
 - `agent` shares `livekit`'s network namespace. If `livekit` is recreated, restart `agent` too (`docker compose restart agent`).
 - `livekit` runs with `--dev`, so `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` must stay `devkey` / `secret`.
 

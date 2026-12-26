@@ -1,47 +1,44 @@
-import { Clock, Plug, Settings } from "lucide-react"
-import { Link } from "react-router"
-import { HealthPills } from "@/components/HealthPills"
-import { Button } from "@/components/ui/button"
-import { useNano } from "@/session/NanoSessionProvider"
-import { errorMessage } from "@/lib/errors"
+import { NavLink, Link } from "react-router"
 import { toast } from "sonner"
+import { Icon } from "@/components/Icon"
+import { errorMessage } from "@/lib/errors"
+import { useNano } from "@/session/NanoSessionProvider"
+
+const LINKS = [
+  ["/connections", "Connections", "connections"],
+  ["/history", "History", "history"],
+  ["/settings", "Settings", "settings"],
+] as const
 
 export default function Header() {
   const { status, agentIdentity, newSession } = useNano()
   return (
-    <header className="flex items-center gap-3 border-b border-border px-4 py-3">
-      <Link to="/" className="text-lg font-semibold">
-        Nano (นาโน)
+    <header className="topbar">
+      <Link to="/" className="brand" aria-label="Nano">
+        N<i />A<i />N<i />O
       </Link>
-      <HealthPills />
-      <Button
-        size="sm"
-        disabled={status !== "connected" || !agentIdentity}
-        onClick={() =>
-          newSession().catch((err: unknown) =>
-            toast.error("Could not start a new session", {
-              description: errorMessage(err),
-            }),
-          )
-        }
-      >
-        New session
-      </Button>
-      <Button asChild variant="ghost" size="icon">
-        <Link to="/settings" aria-label="Settings">
-          <Settings />
-        </Link>
-      </Button>
-      <Button asChild variant="ghost" size="icon">
-        <Link to="/connections" aria-label="Connections">
-          <Plug />
-        </Link>
-      </Button>
-      <Button asChild variant="ghost" size="icon">
-        <Link to="/history" aria-label="History">
-          <Clock />
-        </Link>
-      </Button>
+      <div className="icons">
+        <button
+          type="button"
+          className="new"
+          disabled={status !== "connected" || !agentIdentity}
+          onClick={() =>
+            newSession().catch((err: unknown) =>
+              toast.error("Could not start a new session", {
+                description: errorMessage(err),
+              }),
+            )
+          }
+        >
+          <Icon name="plus" />
+          <span>New session</span>
+        </button>
+        {LINKS.map(([to, label, icon]) => (
+          <NavLink key={to} to={to} aria-label={label} title={label}>
+            <Icon name={icon} />
+          </NavLink>
+        ))}
+      </div>
     </header>
   )
 }

@@ -11,10 +11,12 @@ from nano_api.config import ApiSettings, load_api_settings
 from nano_api.google import GoogleConnection
 from nano_api.routes import connections as connections_routes
 from nano_api.routes import health as health_routes
+from nano_api.routes import panels as panels_routes
 from nano_api.routes import sessions as sessions_routes
 from nano_api.routes import settings as settings_routes
 from nano_api.routes import token as token_routes
 from nano_api.settings_store import SettingsStore
+from nano_api.system import SystemMonitor
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
@@ -27,6 +29,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         mcp_url=resolved.workspace_mcp_url,
         creds_dir=Path(resolved.google_creds_dir),
     )
+    app.state.system_monitor = SystemMonitor(host_stats_url=resolved.host_stats_url)
 
     app.add_middleware(
         CORSMiddleware,
@@ -45,6 +48,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(sessions_routes.router)
     app.include_router(connections_routes.router)
     app.include_router(health_routes.router)
+    app.include_router(panels_routes.router)
 
     return app
 

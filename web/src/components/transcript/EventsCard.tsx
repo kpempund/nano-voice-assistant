@@ -1,5 +1,4 @@
 import type { CardItem } from "@/agent/events"
-import { Card, CardContent } from "@/components/ui/card"
 import { text } from "./text"
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
@@ -34,25 +33,21 @@ function needsDay(items: CardItem[]): boolean {
     const t = DATE_ONLY.test(start) ? NaN : Date.parse(start)
     if (!Number.isNaN(t)) days.add(dayKey(t))
   }
-  return days.size > 1 || (days.size === 1 && !days.has(dayKey(Date.now())))
+  return days.size> 1 || (days.size === 1 && !days.has(dayKey(Date.now())))
 }
 
 export function EventsCard({ items }: { items: CardItem[] }) {
   const withDay = needsDay(items)
   return (
-    <Card size="sm">
-      <CardContent>
-        <ul className="flex flex-col gap-1.5 text-sm">
-          {items.map((it, i) => (
-            <li key={`${text(it.id)}-${i}`} className="flex gap-3">
-              <span className="shrink-0 tabular-nums text-muted-foreground line-clamp-2 break-words">
-                {when(text(it.start), text(it.end), withDay)}
-              </span>
-              <span className="min-w-0 line-clamp-2 break-words">{text(it.title) || "(no title)"}</span>
-            </li>
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
+    <ul className="ev">
+      {items.map((it, i) => (
+        <li key={`${text(it.id)}-${i}`}>
+          <time className="line-clamp-2 break-words">
+            {when(text(it.start), text(it.end), withDay)}
+          </time>
+          <span className="title line-clamp-2 break-words">{text(it.title) || "(no title)"}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
