@@ -35,6 +35,8 @@ function Choice(props: {
 export function ModelCard({ settings }: { settings: Settings }) {
   const update = useUpdateSettings()
   const provider = PROVIDERS[settings.llm_provider]
+  const model = settings[provider.modelKey]
+  const efforts = provider.models.find((m) => m.value === model)?.efforts ?? []
 
   return (
     <Card>
@@ -52,11 +54,18 @@ export function ModelCard({ settings }: { settings: Settings }) {
         <Choice
           id="llm-model"
           label="Model"
-          value={settings[provider.modelKey]}
+          value={model}
           options={provider.models}
           onChange={(value) => update.mutate({ [provider.modelKey]: value })}
         />
-        <p className="text-xs text-muted-foreground">{provider.hint} Press New session to apply a change.</p>
+        <Choice
+          id="llm-effort"
+          label="Effort"
+          value={settings.efforts[model]}
+          options={efforts}
+          onChange={(value) => update.mutate({ efforts: { [model]: value } })}
+        />
+        <p className="text-xs text-muted-foreground">Higher effort thinks longer before speaking and is remembered for each model. {provider.hint} Press New session to apply a change.</p>
         {update.error ? <ApiErrorNotice error={update.error} /> : null}
       </CardContent>
     </Card>

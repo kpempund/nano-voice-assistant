@@ -183,7 +183,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             config={
                 "asr_latency_ms": s.asr_latency_ms,
                 "mcp": cfg.name,
-                "llm": f"{active_llm.provider}/{active_llm.model}",
+                "llm": f"{active_llm.provider}/{active_llm.model}/{user.effort}",
             },
             now=lambda: datetime.now(BANGKOK),
         )

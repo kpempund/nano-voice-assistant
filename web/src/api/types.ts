@@ -41,6 +41,8 @@ export interface Settings {
   llm_provider: "openai" | "claude_code"
   openai_model: string
   claude_model: string
+  /** Reasoning effort per model. */
+  efforts: Record<string, string>
 }
 
 export interface SessionSummary {

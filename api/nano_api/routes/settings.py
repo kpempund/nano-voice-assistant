@@ -21,10 +21,11 @@ class SettingsPatch(BaseModel):
     llm_provider: str | None = None
     openai_model: str | None = None
     claude_model: str | None = None
+    efforts: dict[str, str] | None = None
 
-    @field_validator(*CHOICES)
+    @field_validator(*CHOICES, "efforts")
     @classmethod
-    def known_choice(cls, value: str | None, info: ValidationInfo) -> str | None:
+    def known_choice(cls, value: Any, info: ValidationInfo) -> Any:
         if value is not None:
             validate_setting(info.field_name, value)
         return value

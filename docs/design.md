@@ -153,6 +153,47 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - **Switching:** `SwitchableLLM` re-reads the settings on connect and on New session. Error codes `llm_auth` and `llm_limit` tell the user to fix the sign-in or switch provider.
 - Measured through these classes (5 warm turns per model, median): time to first output Luna 0.62 s, GPT-6.2 Sol 0.86 s, GPT-6.1 Terra 1.11 s, Haiku 5.5 0.94 s, Sonnet 5.6 0.89 s, Opus 5.6 1.27 s; answer after tools 1.23, 2.25, 3.11, 2.45, 3.17, 4.64 s. The live behaviour tests pass 9/9 on Luna and the three Claude models.
 
+#### 5.3.2 Reasoning effort per model (S6, 2026-12-27)
+
+Settings keeps one effort per model (default `low`); New session applies it. OpenAI's output cap grows with effort, because reasoning counts as output and 500 tokens would run out before any speech.
+
+Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; medians of 4-5 chat turns and 5-6 tool turns; canned instant tool results). Hearing it takes about 0.4 s more (release tail, ASR, TTS), and a real Google call adds its own time before the answer. Columns are separate medians, so they need not add up.
+
+| Model | Effort | Chat: first speech | Tool turn: first speech | Tool turn: answer | Gap | Slowest answer |
+|---|---|---|---|---|---|---|
+| gpt-6-luna | none | 0.5 | 0.6 | 1.1 | 0.4 | 2.2 |
+| gpt-6-luna | low | 0.4 | 0.6 | 0.9 | 0.3 | 1.1 |
+| gpt-6-luna | medium | 0.6 | 0.9 | 1.6 | 0.7 | 3.3 |
+| gpt-6-luna | high | 0.6 | 1.1 | 2.0 | 0.8 | 3.6 |
+| gpt-6-luna | xhigh | 0.6 | 1.2 | 2.0 | 0.8 | 4.4 |
+| gpt-6-luna | max | 0.7 | 1.7 | 2.7 | 1.0 | 6.9 |
+| gpt-6.2-sol | low | 0.6 | 1.2 | 1.9 | 0.6 | 2.3 |
+| gpt-6.2-sol | medium | 0.7 | 1.3 | 2.2 | 0.9 | 4.6 |
+| gpt-6.2-sol | high | 0.8 | 1.4 | 2.8 | 1.3 | 7.8 |
+| gpt-6.2-sol | xhigh | 0.8 | 1.7 | 6.3 | 4.2 | 9.1 |
+| gpt-6.2-sol | max | 1.5 | 3.5 | 14.4 | 10.8 | 29.5 |
+| gpt-6.1-terra | none | 0.9 | 1.5 | 2.5 | 0.9 | 3.9 |
+| gpt-6.1-terra | low | 0.9 | 1.6 | 2.8 | 1.2 | 3.6 |
+| gpt-6.1-terra | medium | 1.3 | 1.7 | 3.5 | 2.0 | 4.8 |
+| gpt-6.1-terra | high | 1.0 | 2.0 | 5.5 | 3.4 | 10.1 |
+| gpt-6.1-terra | xhigh | 0.9 | 2.3 | 6.5 | 4.2 | 17.0 |
+| gpt-6.1-terra | max | 1.8 | 3.9 | 17.0 | 13.1 | 36.2 |
+| claude-haiku-5-5 | low | 0.9 | 1.6 | 2.6 | 1.2 | 3.6 |
+| claude-haiku-5-5 | medium | 0.9 | 1.5 | 3.0 | 1.4 | 3.6 |
+| claude-haiku-5-5 | high | 0.9 | 1.5 | 3.0 | 1.6 | 4.0 |
+| claude-haiku-5-5 | xhigh | 1.0 | 1.9 | 6.5 | 4.5 | 8.1 |
+| claude-haiku-5-5 | max | 1.7 | 4.3 | 16.6 | 12.5 | 23.5 |
+| claude-sonnet-5-6 | low | 1.1 | 1.6 | 3.3 | 1.8 | 4.5 |
+| claude-sonnet-5-6 | medium | 1.1 | 1.6 | 3.7 | 2.1 | 4.9 |
+| claude-sonnet-5-6 | high | 1.2 | 2.0 | 4.1 | 2.5 | 6.0 |
+| claude-sonnet-5-6 | xhigh | 1.2 | 2.1 | 5.4 | 3.6 | 6.9 |
+| claude-sonnet-5-6 | max | 2.2 | 3.8 | 12.0 | 9.5 | 22.8 |
+| claude-opus-5-6 | low | 1.1 | 1.8 | 3.6 | 1.7 | 4.0 |
+| claude-opus-5-6 | medium | 1.1 | 1.8 | 3.7 | 1.9 | 4.2 |
+| claude-opus-5-6 | high | 1.2 | 2.0 | 4.4 | 1.6 | 4.9 |
+| claude-opus-5-6 | xhigh | 1.3 | 2.2 | 5.0 | 1.9 | 6.4 |
+| claude-opus-5-6 | max | 1.4 | 4.1 | 11.3 | 5.2 | 13.9 |
+
 ### 5.4 TTS — Paxa TTS Flash v2, direct WebSocket
 
 (Revised 2026-12-07: the TokenMe route took 2.3 s to first audio, S2; the direct API takes ~100 ms, S2b.)

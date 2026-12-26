@@ -81,3 +81,24 @@ def test_stored_model_no_longer_offered_reads_as_default(client, settings):
     with closing(sqlite3.connect(settings.db_path)) as conn, conn:
         conn.execute("INSERT INTO settings VALUES('claude_model', '\"claude-old\"')")
     assert client.get("/settings").json() == DEFAULTS
+
+
+def test_effort_is_remembered_per_model(client):
+    client.put("/settings", json={"efforts": {"claude-haiku-5-5": "high"}})
+    resp = client.put("/settings", json={"efforts": {"gpt-6-luna": "none"}})
+    assert resp.json()["efforts"] == {
+        **DEFAULTS["efforts"], "claude-haiku-5-5": "high", "gpt-6-luna": "none"
+    }
+
+
+def test_rejects_unsupported_effort(client):
+    for bad in [
+        {"claude-haiku-5-5": "none"},
+        {"gpt-6-luna": "minimal"},
+        {"unknown-model": "low"},
+        {"gpt-6-luna": 3},
+        "high",
+        None,
+    ]:
+        assert client.put("/settings", json={"efforts": bad}).status_code == 422, bad
+    assert client.get("/settings").json() == DEFAULTS

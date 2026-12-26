@@ -66,8 +66,11 @@ async def test_display_name_falls_back_when_api_hangs(hanging_server):
 
 async def test_llm_choice_from_api(serve_app):
     base_url = serve_app(_make_settings_app(
-        {"llm_provider": "claude_code", "claude_model": "claude-opus-5-6", "openai_model": 5}
+        {"llm_provider": "claude_code", "claude_model": "claude-opus-5-6", "openai_model": 5,
+         "efforts": {"claude-opus-5-6": "high"}}
     )).removesuffix("/mcp")
     user = await fetch_user_settings(base_url, FALLBACK)
     assert (user.llm_provider, user.claude_model) == ("claude_code", "claude-opus-5-6")
+    assert (user.model, user.effort) == ("claude-opus-5-6", "high")
+    assert replace(user, claude_model="claude-haiku-5-5").effort == "low"
     assert user.openai_model == FALLBACK.openai_model  # a bad value is ignored

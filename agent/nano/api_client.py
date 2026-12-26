@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import aiohttp
 
@@ -18,6 +18,15 @@ class UserSettings:
     llm_provider: str = "openai"
     openai_model: str = "gpt-6-luna"
     claude_model: str = "claude-haiku-5-5"
+    efforts: dict[str, str] = field(default_factory=dict)  # model -> reasoning effort
+
+    @property
+    def model(self) -> str:
+        return self.claude_model if self.llm_provider == "claude_code" else self.openai_model
+
+    @property
+    def effort(self) -> str:
+        return self.efforts.get(self.model, "low")
 
 
 async def fetch_user_settings(
@@ -47,4 +56,6 @@ async def fetch_user_settings(
         for name in ("display_name", "llm_provider", "openai_model", "claude_model")
         if isinstance(data.get(name), str) and data[name]
     }
+    if isinstance(data.get("efforts"), dict):
+        known["efforts"] = data["efforts"]
     return replace(fallback, **known)

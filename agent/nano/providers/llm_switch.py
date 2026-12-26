@@ -16,8 +16,10 @@ from nano.providers.openai_llm import make_llm
 
 def build_llm(settings: Settings, user: UserSettings, *, instructions: str, tools: list) -> llm.LLM:
     if user.llm_provider == "claude_code":
-        return ClaudeCodeLLM(model=user.claude_model, instructions=instructions, tools=tools)
-    return make_llm(settings, model=user.openai_model)
+        return ClaudeCodeLLM(
+            model=user.model, effort=user.effort, instructions=instructions, tools=tools
+        )
+    return make_llm(settings, model=user.model, effort=user.effort)
 
 
 class SwitchableLLM(llm.LLM):

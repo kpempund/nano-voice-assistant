@@ -31,7 +31,6 @@ from mcp.server.lowlevel import Server
 
 logger = logging.getLogger(__name__)
 
-EFFORT = "low"  # same choice as the OpenAI stage; the spoken reply should start quickly
 SERVER_NAME = "nano"
 TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
 MESSAGE_TIMEOUT_S = 30.0  # longest silence accepted from the CLI while it is generating
@@ -123,10 +122,12 @@ class _Process:
 
 class ClaudeCodeLLM(llm.LLM):
     def __init__(
-        self, *, model: str, instructions: str, tools: Sequence[RawFunctionTool] = ()
+        self, *, model: str, instructions: str, tools: Sequence[RawFunctionTool] = (),
+        effort: str = "low",
     ) -> None:
         super().__init__()
         self._model = model
+        self._effort = effort
         self._instructions = instructions
         self._schemas = [get_raw_function_info(t).raw_schema for t in tools]
         self._lock = asyncio.Lock()
@@ -175,7 +176,7 @@ class ClaudeCodeLLM(llm.LLM):
         names = [f"{TOOL_PREFIX}{s['name']}" for s in self._schemas]
         return ClaudeAgentOptions(
             model=self._model,
-            effort=EFFORT,
+            effort=self._effort,
             system_prompt=self._instructions,
             tools=[],  # no built-in tools: no shell, no files, no web
             allowed_tools=names,

@@ -8,7 +8,7 @@ import { parseCombo } from "@/ptt/keys"
 
 type Q = { data?: unknown; error: unknown }
 let settings: Q
-const LLM = { llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5" }
+const LLM = { llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
 const update = vi.fn()
 let updateError: unknown = null
 const setActive = vi.fn()
@@ -139,15 +139,18 @@ test("the model list follows the provider", () => {
   const { unmount } = render(<SettingsPage />)
   expect(screen.getByRole("combobox", { name: "Provider" })).toHaveTextContent("OpenAI")
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("GPT-6 Luna")
+  expect(screen.getByRole("combobox", { name: "Effort" })).toHaveTextContent("None")
   unmount()
   settings = { data: { ...(settings.data as object), llm_provider: "claude_code" }, error: null }
   render(<SettingsPage />)
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Haiku 5.5")
+  expect(screen.getByRole("combobox", { name: "Effort" })).toHaveTextContent("High")
 })
 
 test.each([
   ["Provider", "OpenAI (API key)", { llm_provider: "openai" }],
   ["Model", "Opus 5.6 (slowest)", { claude_model: "claude-opus-5-6" }],
+  ["Effort", "Medium", { efforts: { "claude-haiku-5-5": "medium" } }],
 ])("choosing a %s saves it", async (field, option, patch) => {
   // jsdom lacks what the Radix select uses to open
   Element.prototype.hasPointerCapture ??= () => false

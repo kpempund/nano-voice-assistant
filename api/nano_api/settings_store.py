@@ -8,6 +8,17 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+# Keep both in step with web/src/components/settings/llmOptions.ts
+_LEVELS = ("low", "medium", "high", "xhigh", "max")
+EFFORTS: dict[str, tuple[str, ...]] = {
+    "gpt-6-luna": ("none", *_LEVELS),
+    "gpt-6.2-sol": _LEVELS,
+    "gpt-6.1-terra": ("none", *_LEVELS),
+    "claude-haiku-5-5": _LEVELS,
+    "claude-sonnet-5-6": _LEVELS,
+    "claude-opus-5-6": _LEVELS,
+}
+
 DEFAULTS: dict[str, Any] = {
     "ptt_key": "Ctrl+Space",
     "latency_overlay": False,
@@ -15,9 +26,9 @@ DEFAULTS: dict[str, Any] = {
     "llm_provider": "openai",
     "openai_model": "gpt-6-luna",
     "claude_model": "claude-haiku-5-5",
+    "efforts": dict.fromkeys(EFFORTS, "low"),  # reasoning effort, remembered per model
 }
 
-# Keep in step with web/src/components/settings/llmOptions.ts
 CHOICES: dict[str, tuple[str, ...]] = {
     "llm_provider": ("openai", "claude_code"),
     "openai_model": ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"),
@@ -39,6 +50,12 @@ def validate_setting(key: str, value: Any) -> None:
     elif key in CHOICES:
         if value not in CHOICES[key]:
             raise ValueError(f"{key} must be one of {', '.join(CHOICES[key])}")
+    elif key == "efforts":
+        if not isinstance(value, dict):
+            raise ValueError("efforts must map model names to effort levels")
+        for model, effort in value.items():
+            if effort not in EFFORTS.get(model, ()):
+                raise ValueError(f"unsupported effort {effort!r} for model {model!r}")
     else:
         raise ValueError(f"unknown setting key: {key!r}")
 
@@ -66,12 +83,17 @@ class SettingsStore:
             value = json.loads(raw)
             if key in CHOICES and value not in CHOICES[key]:
                 continue  # a model that was offered once and later removed
+            if key == "efforts":
+                known = {m: e for m, e in value.items() if e in EFFORTS.get(m, ())}
+                value = {**DEFAULTS["efforts"], **known}
             result[key] = value
         return result
 
     def update(self, changes: dict[str, Any]) -> dict[str, Any]:
         for key, value in changes.items():
             validate_setting(key, value)
+        if "efforts" in changes:  # a change names only the models it touches
+            changes = {**changes, "efforts": {**self.get_all()["efforts"], **changes["efforts"]}}
         if changes:
             with closing(sqlite3.connect(self.db_path)) as conn, conn:
                 conn.executemany(
