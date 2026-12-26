@@ -1,4 +1,5 @@
 import {
+  RoomAudioRenderer,
   SessionProvider,
   useAgent,
   useSession,
@@ -156,9 +157,12 @@ function NanoSessionInner({
     setPttState(ptt.state)
     return ptt.subscribe((s) => {
       setPttState(s)
-      if (s === "holding") idle.current?.touch()
+      if (s !== "holding") return
+      idle.current?.touch()
+      // Browsers block audio until a user gesture; the hold is one, so unblock the reply here.
+      if (!room.canPlaybackAudio) room.startAudio().catch((err) => console.warn("could not start audio", err))
     })
-  }, [ptt])
+  }, [ptt, room])
 
   // Connect on mount, end on unmount and pagehide.
   useEffect(() => {
@@ -272,6 +276,7 @@ function NanoSessionInner({
 
   return (
     <SessionProvider session={session}>
+      <RoomAudioRenderer room={room} />
       <NanoContext.Provider value={value}>{children}</NanoContext.Provider>
     </SessionProvider>
   )

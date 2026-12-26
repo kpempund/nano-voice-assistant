@@ -33,6 +33,7 @@ class FakeTyphoonServer:
         self.connections = 0
         self.session_updates: list[dict[str, Any]] = []
         self.audio_bytes: list[int] = []
+        self.appends: list[int] = []
         self.url = ""
         self._server: Server | None = None
 
@@ -50,6 +51,7 @@ class FakeTyphoonServer:
     async def _handler(self, ws: ServerConnection) -> None:
         self.connections += 1
         self.audio_bytes.append(0)
+        self.appends.append(0)
         idx = len(self.audio_bytes) - 1
         appends = 0
         deltas = 0
@@ -78,6 +80,7 @@ class FakeTyphoonServer:
                         continue
                     self.audio_bytes[idx] += len(base64.b64decode(event["audio"]))
                     appends += 1
+                    self.appends[idx] = appends
                     if self.final_transcript and appends % self.interim_every == 0:
                         deltas += 1
                         partial = self.final_transcript[: min(len(self.final_transcript), deltas * 3)]

@@ -34,6 +34,9 @@ from websockets.asyncio.client import ClientConnection, connect
 logger = logging.getLogger("nano.stt.typhoon")
 _LANGUAGE = LanguageCode("th")
 _SUBPROTOCOL = "realtime"
+# The server re-featurizes the whole utterance on every append, so small appends cost it far more
+# CPU than the audio is worth and it falls behind real time when the machine is busy.
+_BATCH_MS = 200
 _APPEND = "input_audio_buffer.append"
 _COMMIT = "input_audio_buffer.commit"
 _DELTA = "conversation.item.input_audio_transcription.delta"
@@ -173,6 +176,8 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
         ws: ClientConnection | None = None
         reader: asyncio.Task[None] | None = None
         sent_samples = 0
+        pending: list[rtc.AudioFrame] = []
+        pending_samples = 0
         opened_at = 0.0
         completed: asyncio.Future[str] = asyncio.get_running_loop().create_future()
 
@@ -206,9 +211,9 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                     raise exc
 
         async def send_frames(conn: ClientConnection, chunks: list[rtc.AudioFrame]) -> None:
-            for chunk in chunks:
+            if chunks:
                 try:
-                    await conn.send(_append_event(chunk))
+                    await conn.send(_append_event(rtc.combine_audio_frames(chunks)))
                 except websockets.ConnectionClosed as e:
                     raise_if_reader_failed()
                     raise APIConnectionError(f"Typhoon ASR connection lost: {e}") from e
@@ -229,6 +234,7 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                     if ws is None:
                         opened_at = time.perf_counter()
                         sent_samples = 0
+                        pending, pending_samples = [], 0
                         ws = await self._typhoon._open(self._conn_options)
                         self._event_ch.send_nowait(
                             stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
@@ -236,8 +242,13 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                         reader = asyncio.create_task(read_events(ws), name="typhoon-stt-reader")
                     raise_if_reader_failed()
                     chunks = self._to_server_rate(item)
-                    sent_samples += sum(c.samples_per_channel for c in chunks)
-                    await send_frames(ws, chunks)
+                    added = sum(c.samples_per_channel for c in chunks)
+                    sent_samples += added
+                    pending += chunks
+                    pending_samples += added
+                    if pending_samples * 1000 >= _BATCH_MS * self._typhoon._sample_rate:
+                        await send_frames(ws, pending)
+                        pending, pending_samples = [], 0
                     continue
 
                 # flush sentinel
@@ -248,7 +259,8 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                     # for the whole transcript_timeout; it ignores an empty transcript afterwards.
                     self._event_ch.send_nowait(_empty_final())
                     continue
-                await send_frames(ws, tail)
+                await send_frames(ws, pending + tail)
+                pending, pending_samples = [], 0
                 try:
                     await ws.send(json.dumps({"type": _COMMIT}))
                 except websockets.ConnectionClosed as e:

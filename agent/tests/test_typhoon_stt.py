@@ -53,7 +53,7 @@ async def run_utterances(
 
 
 async def test_stream_emits_interim_then_final():
-    async with FakeTyphoonServer(final_transcript="พรุ่งนี้มีประชุมไหม") as srv:
+    async with FakeTyphoonServer(final_transcript="พรุ่งนี้มีประชุมไหม", interim_every=2) as srv:
         evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.5])
         types = [e.type for e in evs]
         assert types[0] == T.START_OF_SPEECH and T.INTERIM_TRANSCRIPT in types
@@ -73,6 +73,16 @@ async def test_empty_commit_emits_empty_final():
         evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.2])
         assert [e.type for e in evs][-2:] == [T.FINAL_TRANSCRIPT, T.END_OF_SPEECH]
         assert evs[-2].alternatives[0].text == ""
+
+
+async def test_audio_is_batched_and_the_short_tail_is_not_lost():
+    # The server re-featurizes the whole utterance on every append, so 10 ms appends fall behind
+    # real time on a loaded machine.
+    async with FakeTyphoonServer(final_transcript="ok") as srv:
+        await run_utterances(TyphoonSTT(ws_url=srv.url), [1.05, 0.05])
+        assert srv.appends[0] <= 7
+        assert abs(srv.audio_bytes[0] - 1.05 * 32000) <= 320
+        assert abs(srv.audio_bytes[1] - 0.05 * 32000) <= 320  # shorter than one batch
 
 
 async def test_each_utterance_uses_new_connection():

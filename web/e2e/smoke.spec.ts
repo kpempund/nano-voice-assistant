@@ -46,11 +46,39 @@ async function voiceTurn(page: Page) {
   await expect(page.getByTestId("msg-agent").last()).not.toBeEmpty({ timeout: 30_000 })
 }
 
+/** Loudest sample heard on any audible <audio> element within `ms`. */
+const outputPeak = (page: Page, ms: number) =>
+  page.evaluate(async (ms) => {
+    const ac = new AudioContext()
+    await ac.resume()
+    const taps = new Map<MediaStream, AnalyserNode>()
+    const end = Date.now() + ms
+    let peak = 0
+    while (Date.now() < end && peak < 0.02) {
+      for (const el of Array.from(document.querySelectorAll("audio"))) {
+        const stream = el.srcObject as MediaStream | null
+        if (!stream || el.paused || el.muted || el.volume === 0) continue
+        if (!taps.has(stream)) {
+          const node = ac.createAnalyser()
+          ac.createMediaStreamSource(stream).connect(node)
+          taps.set(stream, node)
+        }
+        const buf = new Float32Array(2048)
+        taps.get(stream)!.getFloatTimeDomainData(buf)
+        for (const v of buf) peak = Math.max(peak, Math.abs(v))
+      }
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    return peak
+  }, ms)
+
 test("voice turn round trip", async ({ page, request }) => {
   await request.put(`${API}/settings`, { data: { latency_overlay: true } })
   await page.goto("/")
   await waitReady(page)
+  const peak = outputPeak(page, 30_000)
   await voiceTurn(page)
+  expect(await peak, "the reply must be audible in the page").toBeGreaterThan(0.02)
   await expect(page.getByTestId("latency-row").last()).toBeVisible({ timeout: 20_000 })
 })
 
