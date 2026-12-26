@@ -5,12 +5,14 @@ import { SystemPanel } from "./SystemPanel"
 
 let system: Record<string, unknown> = {}
 let events = initialEvents
-vi.mock("@/api/queries", () => ({ useSystem: () => system }))
+const settings = { llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5" }
+vi.mock("@/api/queries", () => ({ useSystem: () => system, useSettings: () => ({ data: settings }) }))
 vi.mock("@/session/NanoSessionProvider", () => ({ useNano: () => ({ events }) }))
 
 afterEach(() => {
   cleanup()
   events = initialEvents
+  settings.llm_provider = "openai"
 })
 
 const data = {
@@ -53,4 +55,11 @@ test("a dead api shows no stale numbers", () => {
   render(<SystemPanel />)
   expect(screen.getByText("No readings from the Nano API")).toBeInTheDocument()
   expect(screen.queryByText("31%")).toBeNull()
+})
+
+test("names the model chosen in Settings", () => {
+  system = { data, dataUpdatedAt: 1, error: null }
+  settings.llm_provider = "claude_code"
+  render(<SystemPanel />)
+  expect(screen.getByText("claude-haiku-5-5")).toBeInTheDocument()
 })

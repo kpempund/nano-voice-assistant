@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
-import { useSystem } from "@/api/queries"
+import { useSettings, useSystem } from "@/api/queries"
+import { PROVIDERS } from "@/components/settings/llmOptions"
 import { formatUptime } from "@/lib/format"
 import { useNano } from "@/session/NanoSessionProvider"
 import { Panel } from "./Panel"
@@ -8,7 +9,6 @@ const SAMPLES = 40
 const HOT_PCT = 85
 /** Speech is recognised on this machine and answered in the cloud (agent/nano/providers). */
 const MODE = "Hybrid"
-const MODEL = "gpt-6-luna"
 
 interface Reading {
   label: string
@@ -30,6 +30,8 @@ function Spark({ samples }: { samples: number[] }) {
 export function SystemPanel() {
   const { data, dataUpdatedAt, error } = useSystem()
   const { events } = useNano()
+  const settings = useSettings().data
+  const model = settings ? settings[PROVIDERS[settings.llm_provider].modelKey] : "–"
   const [cpu, setCpu] = useState<number[]>([])
   const cpuNow = data?.cpu_pct
   useEffect(() => {
@@ -56,7 +58,7 @@ export function SystemPanel() {
   const firstWord = lastTurn?.kind === "latency" ? lastTurn.latency.total_ms : null
   const facts: [string, string][] = [
     ["Mode", MODE],
-    ["Model", MODEL],
+    ["Model", model],
     ["Speed", firstWord === null ? "–" : `${(firstWord / 1000).toFixed(1)} s to first word`],
     ["Uptime", data && !error ? formatUptime(data.uptime_s) : "–"],
   ]
