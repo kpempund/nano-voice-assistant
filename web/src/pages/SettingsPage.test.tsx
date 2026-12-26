@@ -8,6 +8,7 @@ import { parseCombo } from "@/ptt/keys"
 
 type Q = { data?: unknown; error: unknown }
 let settings: Q
+const LLM = { llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5" }
 const update = vi.fn()
 let updateError: unknown = null
 const setActive = vi.fn()
@@ -27,7 +28,7 @@ vi.mock("@livekit/components-react", () => ({
 }))
 
 beforeEach(() => {
-  settings = { data: { ptt_key: "Space", latency_overlay: false, display_name: "Kim" }, error: null }
+  settings = { data: { ptt_key: "Space", latency_overlay: false, display_name: "Kim", ...LLM }, error: null }
 })
 afterEach(() => {
   cleanup()
@@ -132,4 +133,30 @@ test("a failed update shows an error", () => {
   updateError = new ApiError(500, "save failed")
   render(<SettingsPage />)
   expect(screen.getAllByText(/save failed/).length).toBeGreaterThan(0)
+})
+
+test("the model list follows the provider", () => {
+  const { unmount } = render(<SettingsPage />)
+  expect(screen.getByRole("combobox", { name: "Provider" })).toHaveTextContent("OpenAI")
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("GPT-6 Luna")
+  unmount()
+  settings = { data: { ...(settings.data as object), llm_provider: "claude_code" }, error: null }
+  render(<SettingsPage />)
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Haiku 5.5")
+})
+
+test.each([
+  ["Provider", "OpenAI (API key)", { llm_provider: "openai" }],
+  ["Model", "Opus 5.6 (slowest)", { claude_model: "claude-opus-5-6" }],
+])("choosing a %s saves it", async (field, option, patch) => {
+  // jsdom lacks what the Radix select uses to open
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.scrollIntoView ??= () => {}
+  settings = { data: { ...(settings.data as object), llm_provider: "claude_code" }, error: null }
+  render(<SettingsPage />)
+  screen.getByRole("combobox", { name: field }).focus()
+  const user = userEvent.setup()
+  await user.keyboard("{Enter}")
+  await user.click(screen.getByRole("option", { name: option }))
+  expect(update).toHaveBeenCalledWith(patch)
 })

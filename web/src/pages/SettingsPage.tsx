@@ -2,6 +2,7 @@ import { useSettings, useUpdateSettings } from "@/api/queries"
 import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { DevicesCard } from "@/components/settings/DevicesCard"
 import { DisplayNameField } from "@/components/settings/DisplayNameField"
+import { ModelCard } from "@/components/settings/ModelCard"
 import { PttKeyField } from "@/components/settings/PttKeyField"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
@@ -22,6 +23,7 @@ export default function SettingsPage() {
       <h1 className="text-xl font-semibold">Settings</h1>
       <DevicesCard />
       {error ? <ApiErrorNotice error={error} /> : null}
+      {data ? <ModelCard settings={data} /> : null}
       {data ? (
         <Card>
           <CardHeader>

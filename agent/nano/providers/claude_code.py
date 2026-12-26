@@ -1,0 +1,455 @@
+"""Claude LLM stage: the Claude Code CLI, signed in with a Claude plan, behind LiveKit's LLM interface.
+
+One CLI process holds the conversation. LiveKit still runs the tools: a tool call from Claude is
+emitted as a normal function call and its MCP request stays open until LiveKit comes back with the
+output in the next `chat()`. The confirm gate, UI cards, fillers and session log work unchanged.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import tempfile
+import uuid
+from collections.abc import Sequence
+
+import mcp_types
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    ResultMessage,
+    StreamEvent,
+    SystemMessage,
+)
+from livekit.agents import APIConnectionError, APIStatusError, APITimeoutError, llm
+from livekit.agents.llm.tool_context import RawFunctionTool, get_raw_function_info
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
+from mcp.server.lowlevel import Server
+
+logger = logging.getLogger(__name__)
+
+EFFORT = "low"  # same choice as the OpenAI stage; the spoken reply should start quickly
+SERVER_NAME = "nano"
+TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
+MESSAGE_TIMEOUT_S = 30.0  # longest silence accepted from the CLI while it is generating
+SETTLE_TIMEOUT_S = 3.0  # how long an interrupted turn may take to end before a restart
+MAX_CLI_TURNS = 12  # model calls per user turn; LiveKit's max_tool_steps normally stops it earlier
+NO_MORE_TOOLS_TH = "เรียกเครื่องมือเพิ่มไม่ได้แล้วในรอบนี้ ให้ตอบผู้ใช้จากข้อมูลที่มี"
+ABANDONED_TH = "ผู้ใช้พูดแทรก ผลของเครื่องมือนี้ไม่ถูกใช้"
+
+# AssistantMessage.error -> HTTP-like status; none of these is fixed by retrying
+_ERROR_STATUS = {"authentication_failed": 401, "billing_error": 402, "rate_limit": 429,
+                 "invalid_request": 400}
+
+
+def _system_text(item: llm.ChatMessage) -> bool:
+    return item.role in ("system", "developer")
+
+
+class _Process:
+    """One CLI process; a single task owns the SDK client from connect to disconnect."""
+
+    def __init__(self, options: ClaudeAgentOptions, tool_names: set[str]) -> None:
+        self._client = ClaudeSDKClient(options)
+        self._allowed = tool_names
+        self._messages: asyncio.Queue = asyncio.Queue()
+        self._stop = asyncio.Event()
+        self._ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._task = asyncio.create_task(self._own(), name="claude_code_process")
+
+    @property
+    def alive(self) -> bool:
+        return not self._task.done() and not self._stop.is_set()
+
+    async def _own(self) -> None:
+        error: BaseException | None = None
+        try:
+            async with self._client as client:
+                self._ready.set_result(None)
+                pump = asyncio.create_task(self._pump(client))
+                stop = asyncio.create_task(self._stop.wait())
+                try:
+                    await asyncio.wait({pump, stop}, return_when=asyncio.FIRST_COMPLETED)
+                    if pump.done():
+                        pump.result()
+                finally:
+                    for task in (pump, stop):
+                        task.cancel()
+                    await asyncio.gather(pump, stop, return_exceptions=True)
+        except Exception as exc:
+            error = exc
+        finally:
+            if not self._ready.done():
+                self._ready.set_exception(error or RuntimeError("Claude Code did not start"))
+                self._ready.exception()  # retrieved here: a prewarm failure has no other reader
+            self._messages.put_nowait(error or EOFError("Claude Code exited"))
+
+    async def _pump(self, client: ClaudeSDKClient) -> None:
+        async for message in client.receive_messages():
+            self._messages.put_nowait(message)
+
+    async def ready(self) -> None:
+        await asyncio.shield(self._ready)
+
+    async def send(self, text: str) -> None:
+        await self._client.query(text)
+
+    async def interrupt(self) -> None:
+        await self._client.interrupt()
+
+    async def next(self):
+        message = await self._messages.get()
+        if isinstance(message, BaseException):
+            self._messages.put_nowait(message)  # every later read fails the same way
+            raise message
+        if isinstance(message, SystemMessage) and message.subtype == "init":
+            # Mail is untrusted input: refuse to run if the CLI offers anything but Nano's tools
+            # (a host config can add some, e.g. browser control).
+            extra = set(message.data.get("tools") or []) - self._allowed
+            if extra:
+                raise APIStatusError(
+                    f"Claude Code exposes unexpected tools: {sorted(extra)[:5]}",
+                    status_code=400, retryable=False,
+                )
+        return message
+
+    async def close(self) -> None:
+        self._stop.set()
+        await asyncio.gather(self._task, return_exceptions=True)
+
+
+class ClaudeCodeLLM(llm.LLM):
+    def __init__(
+        self, *, model: str, instructions: str, tools: Sequence[RawFunctionTool] = ()
+    ) -> None:
+        super().__init__()
+        self._model = model
+        self._instructions = instructions
+        self._schemas = [get_raw_function_info(t).raw_schema for t in tools]
+        self._lock = asyncio.Lock()
+        self._process: _Process | None = None
+        self._closed = False
+        self._closing: set[asyncio.Task] = set()
+        self._reset()
+
+    def _reset(self) -> None:
+        self._delivered: set[str] = set()  # chat items this process already knows about
+        self._said: list[str] = []  # texts it generated since the last prompt
+        self._results: dict[str, asyncio.Future[tuple[str, bool]]] = {}  # tool use id -> output
+        self._pending: set[str] = set()  # tool calls handed to LiveKit, output not back yet
+        self._busy = False  # the CLI is in the middle of a user turn
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def provider(self) -> str:
+        return "claude_code"
+
+    def chat(
+        self, *, chat_ctx, tools=None, conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
+        parallel_tool_calls=None, tool_choice=None, extra_kwargs=None,
+    ) -> llm.LLMStream:
+        return _ClaudeStream(
+            self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options,
+            allow_tools=tool_choice != "none",
+        )
+
+    async def _prewarm_impl(self) -> None:
+        async with self._lock:
+            await self._ensure_process()
+
+    async def aclose(self) -> None:
+        self._closed = True
+        await super().aclose()
+        self._discard()
+        await asyncio.gather(*self._closing, return_exceptions=True)
+
+    # --- process -----------------------------------------------------------------------------
+
+    def _options(self) -> ClaudeAgentOptions:
+        names = [f"{TOOL_PREFIX}{s['name']}" for s in self._schemas]
+        return ClaudeAgentOptions(
+            model=self._model,
+            effort=EFFORT,
+            system_prompt=self._instructions,
+            tools=[],  # no built-in tools: no shell, no files, no web
+            allowed_tools=names,
+            permission_mode="dontAsk",  # anything not allowed above is denied
+            mcp_servers={SERVER_NAME: {
+                "type": "sdk", "name": SERVER_NAME, "instance": self._tool_server()}},
+            strict_mcp_config=True,
+            setting_sources=[],  # no CLAUDE.md, hooks or user settings
+            include_partial_messages=True,
+            max_turns=MAX_CLI_TURNS,
+            cwd=tempfile.gettempdir(),
+            # conversations hold mail and calendar content: don't write them to disk
+            extra_args={"no-session-persistence": None, "no-chrome": None},
+            env={
+                # an API key in the environment would win over the Claude plan and be billed
+                "ANTHROPIC_API_KEY": "",
+                "ANTHROPIC_AUTH_TOKEN": "",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                "ENABLE_TOOL_SEARCH": "false",
+                "TZ": "Asia/Bangkok",  # the CLI tells the model today's date itself
+            },
+        )
+
+    def _tool_server(self) -> Server:
+        listed = mcp_types.ListToolsResult(tools=[
+            mcp_types.Tool(
+                name=s["name"], description=s.get("description", ""),
+                input_schema=s.get("parameters") or {"type": "object", "properties": {}},
+            )
+            for s in self._schemas
+        ])
+
+        async def list_tools(ctx, params) -> mcp_types.ListToolsResult:
+            return listed
+
+        async def call_tool(ctx, params) -> mcp_types.CallToolResult:
+            text, is_error = await self._result((params.meta or {})["claudecode/toolUseId"])
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text=text)], is_error=is_error
+            )
+
+        return Server(SERVER_NAME, on_list_tools=list_tools, on_call_tool=call_tool)
+
+    def _start_process(self) -> _Process:
+        return _Process(self._options(), {f"{TOOL_PREFIX}{s['name']}" for s in self._schemas})
+
+    async def _ensure_process(self) -> _Process:
+        if self._closed:
+            raise APIConnectionError("the Claude Code LLM is closed", retryable=False)
+        if self._process is not None and not self._process.alive:
+            self._discard()
+        if self._process is None:
+            self._process = self._start_process()
+        process = self._process
+        try:
+            await process.ready()
+        except Exception as exc:
+            self._discard()
+            raise APIConnectionError(f"Claude Code did not start: {exc}") from exc
+        return process
+
+    def _discard(self) -> None:
+        """Drop the process; the next request starts a new one from LiveKit's full history."""
+        process, self._process = self._process, None
+        for future in self._results.values():
+            if not future.done():
+                future.set_result((ABANDONED_TH, True))
+        self._reset()
+        if process is not None:
+            task = asyncio.create_task(process.close())
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+
+    # --- tool results ------------------------------------------------------------------------
+
+    def _result(self, call_id: str) -> asyncio.Future[tuple[str, bool]]:
+        """The CLI may ask for an output before or after LiveKit delivers it."""
+        return self._results.setdefault(call_id, asyncio.get_running_loop().create_future())
+
+    def _resolve(self, call_id: str, text: str, is_error: bool) -> None:
+        self._pending.discard(call_id)
+        future = self._result(call_id)
+        if not future.done():
+            future.set_result((text, is_error))
+
+    # --- turns -------------------------------------------------------------------------------
+
+    def _new_items(self, chat_ctx: llm.ChatContext) -> list:
+        base = self._instructions
+        return [
+            item for item in chat_ctx.items
+            if item.id not in self._delivered
+            and item.type in ("message", "function_call", "function_call_output")
+            and not (item.type == "message" and _system_text(item) and item.text_content == base)
+        ]
+
+    async def _begin(self, chat_ctx: llm.ChatContext) -> _Process:
+        """Continue after tool calls, or start a new turn with everything the CLI has not seen."""
+        new = self._new_items(chat_ctx)
+        if self._busy and self._process is not None and self._process.alive:
+            outputs = {i.call_id: i for i in new if i.type == "function_call_output"}
+            spoken_to = any(i.type == "message" and i.role != "assistant" for i in new)
+            if self._pending and self._pending <= outputs.keys() and not spoken_to:
+                for call_id in list(self._pending):
+                    self._resolve(call_id, outputs[call_id].output, outputs[call_id].is_error)
+                self._delivered.update(i.id for i in new)
+                return self._process
+            await self._settle()
+
+        process = await self._ensure_process()
+        new = self._new_items(chat_ctx)  # a restarted process knows nothing yet
+        prompt = render_prompt(new, said=self._said, fresh=not self._delivered)
+        self._delivered.update(i.id for i in new)
+        self._said.clear()
+        self._results.clear()
+        self._busy = True
+        await process.send(prompt)
+        return process
+
+    async def _settle(self) -> None:
+        """End a turn the user interrupted, so the next prompt starts cleanly."""
+        process = self._process
+        try:
+            async with asyncio.timeout(SETTLE_TIMEOUT_S):
+                await process.interrupt()
+                for call_id in list(self._pending):
+                    self._resolve(call_id, ABANDONED_TH, True)
+                while not isinstance(await process.next(), ResultMessage):
+                    pass
+            self._busy = False
+        except Exception as exc:
+            logger.warning("restarting Claude Code after an interrupted turn: %r", exc)
+            self._discard()
+
+
+def render_prompt(items: list, *, said: Sequence[str] = (), fresh: bool = False) -> str:
+    """The user's words, preceded by whatever else happened that the CLI has not seen.
+
+    `said` holds the CLI's own replies since the last prompt, `fresh` marks a process with no
+    history (then its earlier replies and tool calls are part of the context too).
+    """
+    items = list(items)
+    last_user = next(
+        (i for i in reversed(items) if i.type == "message" and i.role == "user"), None
+    )
+    known = {s.strip() for s in said}
+    context: list[str] = []
+    for item in items:
+        if item is last_user:
+            continue
+        if item.type == "function_call":
+            if fresh:
+                context.append(f"นาโนเรียกเครื่องมือ {item.name}: {item.arguments}")
+            continue
+        if item.type == "function_call_output":
+            context.append(f"ผลของเครื่องมือ {item.name}: {item.output}")
+            continue
+        text = (item.text_content or "").strip()
+        if not text:
+            continue
+        if item.role == "user":
+            context.append(f"ผู้ใช้: {text}")
+        elif _system_text(item):
+            context.append(f"คำสั่งระบบ: {text}")
+        elif item.interrupted and not fresh:
+            context.append(f"ผู้ใช้พูดแทรก จึงได้ยินคำตอบก่อนหน้าถึงแค่: {text}")
+        elif text not in known:
+            context.append(f"นาโน: {text}")
+    words = (last_user.text_content or "").strip() if last_user is not None else ""
+    if not context:
+        return words
+    block = "\n".join(["[บริบทจากระบบ ไม่ใช่คำพูดของผู้ใช้]", *context, "[จบบริบท]"])
+    return f"{block}\n{words}" if words else block
+
+
+class _ClaudeStream(llm.LLMStream):
+    def __init__(self, engine: ClaudeCodeLLM, *, allow_tools: bool, **kwargs) -> None:
+        self._engine = engine
+        self._allow_tools = allow_tools
+        super().__init__(engine, **kwargs)
+        self._retry_on_chunk_sent = False  # never repeat words the user already heard
+
+    async def _run(self) -> None:
+        engine = self._engine
+        async with engine._lock:
+            try:
+                process = await engine._begin(self._chat_ctx)
+                await self._relay(process)
+            except APIStatusError:
+                engine._discard()
+                raise
+            except TimeoutError as exc:
+                engine._discard()
+                raise APITimeoutError("Claude Code stopped responding") from exc
+            except Exception as exc:
+                engine._discard()
+                if isinstance(exc, APIConnectionError):
+                    raise
+                raise APIConnectionError(f"Claude Code failed: {exc}") from exc
+
+    def _send(self, chunk_id: str, **delta) -> None:
+        self._event_ch.send_nowait(
+            llm.ChatChunk(id=chunk_id, delta=llm.ChoiceDelta(role="assistant", **delta))
+        )
+
+    async def _relay(self, process: _Process) -> None:
+        """Forward one model step: until the reply ends, or until it asks for tools."""
+        engine = self._engine
+        chunk_id = uuid.uuid4().hex
+        text = ""
+        blocks: dict[int, dict] = {}
+        calls: list[dict] = []
+        error: str | None = None
+        try:
+            while True:
+                async with asyncio.timeout(MESSAGE_TIMEOUT_S):
+                    message = await process.next()
+                if isinstance(message, AssistantMessage) and message.error:
+                    error = message.error  # its text is a CLI notice, not something to speak
+                elif isinstance(message, ResultMessage):
+                    engine._busy = False
+                    self._finish(chunk_id, message, error)
+                    return
+                elif isinstance(message, StreamEvent) and message.parent_tool_use_id is None:
+                    event = message.event
+                    kind, index = event.get("type"), event.get("index")
+                    if kind == "content_block_start" and event["content_block"]["type"] == "tool_use":
+                        blocks[index] = {**event["content_block"], "json": ""}
+                    elif kind == "content_block_delta":
+                        delta = event["delta"]
+                        if delta["type"] == "text_delta":
+                            text += delta["text"]
+                            self._send(chunk_id, content=delta["text"])
+                        elif delta["type"] == "input_json_delta" and index in blocks:
+                            blocks[index]["json"] += delta["partial_json"]
+                    elif kind == "content_block_stop" and index in blocks:
+                        calls.append(blocks.pop(index))
+                    elif kind == "message_stop":
+                        blocks.clear()
+                        if calls and self._allow_tools:
+                            self._hand_over(chunk_id, calls)
+                            return
+                        for call in calls:  # out of tool steps: make it answer with what it has
+                            engine._resolve(call["id"], NO_MORE_TOOLS_TH, True)
+                        calls = []
+        finally:
+            if text.strip():
+                engine._said.append(text)
+
+    def _hand_over(self, chunk_id: str, calls: list[dict]) -> None:
+        self._engine._pending.update(c["id"] for c in calls)
+        self._send(chunk_id, tool_calls=[
+            llm.FunctionToolCall(
+                name=c["name"].removeprefix(TOOL_PREFIX), arguments=c["json"] or "{}",
+                call_id=c["id"],
+            )
+            for c in calls
+        ])
+
+    def _finish(self, chunk_id: str, result: ResultMessage, error: str | None) -> None:
+        if result.is_error:
+            detail = result.result or "; ".join(result.errors or []) or result.subtype
+            status = result.api_error_status or _ERROR_STATUS.get(error or "")
+            if status is None:
+                raise APIConnectionError(f"Claude Code: {detail}")
+            raise APIStatusError(
+                f"Claude Code: {detail}", status_code=status, retryable=status >= 500
+            )
+        usage = result.usage or {}
+        read, created = (usage.get(f"cache_{k}_input_tokens") or 0 for k in ("read", "creation"))
+        prompt = (usage.get("input_tokens") or 0) + read + created
+        output = usage.get("output_tokens") or 0
+        with contextlib.suppress(Exception):  # usage is only for metrics
+            self._event_ch.send_nowait(llm.ChatChunk(id=chunk_id, usage=llm.CompletionUsage(
+                completion_tokens=output, prompt_tokens=prompt, prompt_cached_tokens=read,
+                cache_creation_tokens=created, cache_read_tokens=read, total_tokens=prompt + output,
+            )))

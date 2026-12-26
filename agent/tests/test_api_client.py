@@ -1,8 +1,12 @@
 import json
 import socket
 import time
+from dataclasses import replace
 
-from nano.api_client import fetch_display_name
+from nano.api_client import UserSettings, fetch_user_settings
+
+
+FALLBACK = UserSettings(display_name="Fallback", claude_model="kept")
 
 
 def _unused_port() -> int:
@@ -35,26 +39,35 @@ def _make_settings_app(payload: dict):
 
 async def test_display_name_from_api(serve_app):
     base_url = serve_app(_make_settings_app({"display_name": "ต้น", "ptt_key": "Ctrl+Space"})).removesuffix("/mcp")
-    name = await fetch_display_name(base_url, "Fallback")
-    assert name == "ต้น"
+    user = await fetch_user_settings(base_url, FALLBACK)
+    assert user == replace(FALLBACK, display_name="ต้น")
 
 
 async def test_empty_name_uses_fallback(serve_app):
     base_url = serve_app(_make_settings_app({"display_name": "", "ptt_key": "Ctrl+Space"})).removesuffix("/mcp")
-    name = await fetch_display_name(base_url, "Fallback")
-    assert name == "Fallback"
+    user = await fetch_user_settings(base_url, FALLBACK)
+    assert user == FALLBACK
 
 
 async def test_display_name_falls_back_when_api_down():
     port = _unused_port()
     t0 = time.monotonic()
-    name = await fetch_display_name(f"http://127.0.0.1:{port}", "Fallback", timeout_s=1.0)
+    user = await fetch_user_settings(f"http://127.0.0.1:{port}", FALLBACK, timeout_s=1.0)
     assert time.monotonic() - t0 < 1.5
-    assert name == "Fallback"
+    assert user == FALLBACK
 
 
 async def test_display_name_falls_back_when_api_hangs(hanging_server):
     t0 = time.monotonic()
-    name = await fetch_display_name(f"http://127.0.0.1:{hanging_server}", "Fallback")
+    user = await fetch_user_settings(f"http://127.0.0.1:{hanging_server}", FALLBACK)
     assert time.monotonic() - t0 < 1.5
-    assert name == "Fallback"
+    assert user == FALLBACK
+
+
+async def test_llm_choice_from_api(serve_app):
+    base_url = serve_app(_make_settings_app(
+        {"llm_provider": "claude_code", "claude_model": "claude-opus-5-6", "openai_model": 5}
+    )).removesuffix("/mcp")
+    user = await fetch_user_settings(base_url, FALLBACK)
+    assert (user.llm_provider, user.claude_model) == ("claude_code", "claude-opus-5-6")
+    assert user.openai_model == FALLBACK.openai_model  # a bad value is ignored

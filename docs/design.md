@@ -37,7 +37,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
 | D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (upstream WS server pinned in `services/asr`) plus a thin custom LiveKit STT plugin, at `latency_ms=1040` (S4). |
-| D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). |
+| D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). **Selectable since 2026-12-27:** Settings picks OpenAI or Claude Code, and the model (§5.3.1); `gpt-6-luna` stays the default. |
 | D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
@@ -143,6 +143,15 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - Writes need confirmation. Read back a short summary and wait.
 - Before any tool call, say one short phrase that you are checking (nothing more), then call the tool.
 - Static profile: user name, timezone `Asia/Bangkok`, primary calendar, and today's date, injected per session.
+
+#### 5.3.1 Claude Code as the LLM (2026-12-27)
+
+- `ClaudeCodeLLM` (`agent/nano/providers/claude_code.py`) drives the official Claude Code CLI through `claude-agent-sdk`, signed in with the user's own Claude plan (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`). `ANTHROPIC_API_KEY` is blanked for it so a key is never billed by accident.
+- **LiveKit still runs the tools.** A tool call from Claude is emitted as a normal function call while its MCP request stays open; the next `chat()` brings the output back. The gate, cards, fillers and session log are unchanged.
+- **Interruptions:** the CLI turn is interrupted; what the user heard and any finished tool output go in front of their next words. If the process dies, a new one gets the whole conversation.
+- **Locked down:** no built-in tools, user settings, CLAUDE.md, browser or saved sessions. It refuses to run if the CLI lists a tool that is not Nano's (a host config was seen adding browser control).
+- **Switching:** `SwitchableLLM` re-reads the settings on connect and on New session. Error codes `llm_auth` and `llm_limit` tell the user to fix the sign-in or switch provider.
+- Measured through these classes (5 warm turns per model, median): time to first output Luna 0.62 s, GPT-6.2 Sol 0.86 s, GPT-6.1 Terra 1.11 s, Haiku 5.5 0.94 s, Sonnet 5.6 0.89 s, Opus 5.6 1.27 s; answer after tools 1.23, 2.25, 3.11, 2.45, 3.17, 4.64 s. The live behaviour tests pass 9/9 on Luna and the three Claude models.
 
 ### 5.4 TTS — Paxa TTS Flash v2, direct WebSocket
 

@@ -10,7 +10,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -28,14 +28,14 @@ from livekit.agents import (
 )
 from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
-from nano.api_client import fetch_display_name
+from nano.api_client import UserSettings, fetch_user_settings
 from nano.config import Settings, load_settings
 from nano.gate import Gate, PendingAction, State
 from nano.mcp.client import McpClient, McpUnavailable
 from nano.mcp.config import DEFAULT_CONFIG_PATH, McpServerConfig, load_mcp_config
 from nano.metrics import TurnTimer
 from nano.persona import build_instructions
-from nano.providers.openai_llm import make_llm
+from nano.providers.llm_switch import SwitchableLLM, build_llm
 from nano.providers.paxa import make_tts
 from nano.session_log import SessionLog
 from nano.stt.typhoon import TyphoonSTT
@@ -49,6 +49,7 @@ logger = logging.getLogger("nano")
 # S4 measures the real finalize latency; commit_timeout = p95 finalize x 2, min 2.0 s
 COMMIT_TIMEOUT_S = 2.5  # S5: live finalize up to ~0.86 s + flush delivery ~0.35 s
 STT_FLUSH_S = 0.2
+BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
 class NanoAgent(Agent):
@@ -60,7 +61,9 @@ class NanoAgent(Agent):
         on_user_turn: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
-            instructions=build_instructions(date.today(), user_name=user_name), tools=tools or []
+            # the container clock is UTC: "today" must be Bangkok's
+            instructions=build_instructions(datetime.now(BANGKOK).date(), user_name=user_name),
+            tools=tools or [],
         )
         self._on_user_turn = on_user_turn
 
@@ -105,7 +108,6 @@ def session_connect_options() -> SessionConnectOptions:
 
 APOLOGY_MIN_GAP_S = 10.0
 EXPIRY_TICK_S = 1.0
-BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
 async def build_agent_tools(
@@ -135,6 +137,13 @@ def error_code(err) -> str | None:
         exc = getattr(err, "error", None)
         if isinstance(exc, APIStatusError) and exc.status_code == 429:
             return "tts_rate_limited"
+    if err.type == "llm_error":
+        exc = getattr(err, "error", None)
+        status = exc.status_code if isinstance(exc, APIStatusError) else None
+        if status in (401, 403):
+            return "llm_auth"
+        if status in (402, 429):
+            return "llm_limit"
     return err.type if err.type in ("stt_error", "llm_error", "tts_error") else None
 
 
@@ -164,12 +173,18 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
     spawn(warm())
 
+    user = await fetch_user_settings(s.api_url, UserSettings(display_name=s.user_display_name))
+
     current_log: list[SessionLog] = []  # shared with the tools; TurnController.new_session swaps it
 
     def new_log() -> SessionLog:
         log = SessionLog(
             Path(s.sessions_dir),
-            config={"asr_latency_ms": s.asr_latency_ms, "mcp": cfg.name},
+            config={
+                "asr_latency_ms": s.asr_latency_ms,
+                "mcp": cfg.name,
+                "llm": f"{active_llm.provider}/{active_llm.model}",
+            },
             now=lambda: datetime.now(BANGKOK),
         )
         current_log[:] = [log]
@@ -206,16 +221,26 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         if turn["tts_first_ms"] is None:
             turn["tts_first_ms"] = ms
 
+    agent = NanoAgent(tools=tools, user_name=user.display_name, on_user_turn=gate.note_user_turn)
+    active_llm = SwitchableLLM(
+        lambda u: build_llm(s, u, instructions=agent.instructions, tools=tools), user
+    )
+
+    async def apply_llm_choice() -> None:
+        nonlocal user
+        user = await fetch_user_settings(s.api_url, user)
+        active_llm.switch(user)
+
     session = AgentSession(
         stt=TyphoonSTT(ws_url=s.asr_ws_url, latency_ms=s.asr_latency_ms, commit_timeout=COMMIT_TIMEOUT_S),
-        llm=make_llm(s),
+        llm=active_llm,
         tts=make_tts(s, on_first_audio=on_first_audio),
         turn_handling=TurnHandlingOptions(turn_detection="manual"),
         conn_options=session_connect_options(),
     )
     controller = TurnController(
         session, gate=gate, events=events, new_log=new_log, timer=timer,
-        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S,
+        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=apply_llm_choice,
     )
 
     @session.on("metrics_collected")
@@ -237,7 +262,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         spawn(events.error(code, str(err.error)[:200]))
         now = time.monotonic()
         if (
-            code in ("stt_error", "llm_error")
+            code in ("stt_error", "llm_error", "llm_auth", "llm_limit")
             and err.recoverable is False
             and now - last_apology[0] >= APOLOGY_MIN_GAP_S
         ):
@@ -276,12 +301,12 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             task.cancel()
         safe_log(controller.log.close)
         await mcp_client.aclose()
+        await active_llm.aclose()
 
     ctx.add_shutdown_callback(shutdown)
 
-    user_name = await fetch_display_name(s.api_url, s.user_display_name)
     await session.start(
-        agent=NanoAgent(tools=tools, user_name=user_name, on_user_turn=gate.note_user_turn),
+        agent=agent,
         room=ctx.room,
     )
     session.input.set_audio_enabled(False)

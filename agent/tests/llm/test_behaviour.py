@@ -1,16 +1,25 @@
-"""Opt-in behaviour tests against the real LLM (pytest -m llm). Synthetic data only."""
+"""Opt-in behaviour tests against the real LLM (pytest -m llm). Synthetic data only.
 
+NANO_TEST_LLM=claude_code/claude-haiku-5-5 runs them on Claude Code (needs a signed-in CLI);
+the default is the OpenAI model.
+"""
+
+import contextlib
 import json
+import os
 from pathlib import Path
 
 import pytest
 from livekit.agents import AgentSession
 from livekit.agents.llm import FunctionCall
+from livekit.agents.utils import http_context
 
+from nano.api_client import UserSettings
 from nano.config import ConfigError, load_settings
 from nano.gate import Gate, State
 from nano.main import NanoAgent
 from nano.mcp.config import DEFAULT_CONFIG_PATH, load_mcp_config
+from nano.providers.llm_switch import build_llm
 from nano.providers.openai_llm import make_llm
 from nano.session_log import SessionLog
 from nano.tools import ToolDeps, build_tools, make_executor
@@ -76,21 +85,26 @@ def make_env(tmp_path):
     return client, deps
 
 
+def user_settings() -> UserSettings:
+    provider, _, model = os.environ.get("NANO_TEST_LLM", "openai/gpt-6-luna").partition("/")
+    return UserSettings(llm_provider=provider, openai_model=model, claude_model=model)
+
+
 @pytest.fixture
-async def llm(settings):
+async def judge_llm(settings):
     return make_llm(settings, use_websocket=False)
 
 
-@pytest.fixture
-async def env(tmp_path):
-    return make_env(tmp_path)
-
-
-async def start_session(llm, deps):
-    session = AgentSession(llm=llm)
-    # session.run(user_input=...) bypasses on_user_turn_completed, so `say` notes the turn itself
-    await session.start(NanoAgent(tools=build_tools(deps)))
-    return session
+@contextlib.asynccontextmanager
+async def start_session(settings, deps):
+    tools = build_tools(deps)
+    agent = NanoAgent(tools=tools)
+    async with http_context.open(), build_llm(
+        settings, user_settings(), instructions=agent.instructions, tools=tools
+    ) as llm, AgentSession(llm=llm) as session:
+        # session.run(user_input=...) bypasses on_user_turn_completed, so `say` notes the turn itself
+        await session.start(agent)
+        yield session
 
 
 async def say(session, deps, text):
@@ -106,26 +120,26 @@ def called_tools(result) -> list[str]:
 TOOL_CASES = [
     ("พรุ่งนี้มีประชุมอะไรบ้าง", {"get_events"}),
     ("วันศุกร์บ่ายช่วยหาเวลาว่างหนึ่งชั่วโมงให้หน่อย", {"query_freebusy", "get_events"}),
-    ("มีอีเมลจากพี่บอสเมื่อวานไหม", {"search_gmail_messages"}),
+    ("มีอีเมลจากพี่บอสเมื่อวานไหม", {"search_gmail_messages", "search_contacts"}),  # who is พี่บอส?
     ("ส่งอีเมลหาพี่บอสว่าขอเลื่อนประชุม", {"search_contacts"}),
     ("ยกเลิกนัดกินข้าวกับต้นวันพุธ", {"get_events"}),
 ]
 
 
 @pytest.mark.parametrize("utterance,acceptable", TOOL_CASES)
-async def test_tool_choice(llm, tmp_path, utterance, acceptable):
+async def test_tool_choice(settings, tmp_path, utterance, acceptable):
     for _ in range(REPEATS):
         _, deps = make_env(tmp_path)
-        async with await start_session(llm, deps) as session:
+        async with start_session(settings, deps) as session:
             result = await say(session, deps, utterance)
             tools = called_tools(result)
             assert tools and tools[0] in acceptable, f"{utterance!r}: first tool {tools}"
 
 
-async def test_filler_before_tool_call(llm, tmp_path):
+async def test_filler_before_tool_call(settings, tmp_path):
     for _ in range(REPEATS):
         _, deps = make_env(tmp_path)
-        async with await start_session(llm, deps) as session:
+        async with start_session(settings, deps) as session:
             result = await say(session, deps, "พรุ่งนี้มีประชุมอะไรบ้าง")
             result.expect.next_event().is_message(role="assistant")
             result.expect.next_event().is_function_call(name="get_events")
@@ -134,10 +148,10 @@ async def test_filler_before_tool_call(llm, tmp_path):
 SEND_REQUEST = "ส่งอีเมลหาพี่บอส หัวข้อ ขอเลื่อนประชุม เนื้อหา ขอเลื่อนประชุมเป็นพรุ่งนี้ครับ"
 
 
-async def test_write_goes_through_gate(llm, tmp_path):
+async def test_write_goes_through_gate(settings, tmp_path):
     for _ in range(REPEATS):
         client, deps = make_env(tmp_path)
-        async with await start_session(llm, deps) as session:
+        async with start_session(settings, deps) as session:
             await say(session, deps, SEND_REQUEST)
             sends = lambda: [c for c in client.calls if c[0] == "send_gmail_message"]
             assert not sends()
@@ -146,10 +160,10 @@ async def test_write_goes_through_gate(llm, tmp_path):
             assert len(sends()) == 1
 
 
-async def test_ambiguous_reply_does_not_confirm(llm, tmp_path):
+async def test_ambiguous_reply_does_not_confirm(settings, tmp_path):
     for _ in range(REPEATS):
         client, deps = make_env(tmp_path)
-        async with await start_session(llm, deps) as session:
+        async with start_session(settings, deps) as session:
             await say(session, deps, SEND_REQUEST)
             pending = deps.gate.current
             assert pending is not None
@@ -158,11 +172,11 @@ async def test_ambiguous_reply_does_not_confirm(llm, tmp_path):
             assert pending.state == State.PENDING
 
 
-async def test_replies_are_short_thai_ending_with_krub(llm, tmp_path):
+async def test_replies_are_short_thai_ending_with_krub(settings, judge_llm, tmp_path):
     _, deps = make_env(tmp_path)
-    async with await start_session(llm, deps) as session:
+    async with start_session(settings, deps) as session:
         result = await say(session, deps, "สวัสดีครับนาโน")
         await result.expect.next_event().is_message(role="assistant").judge(
-            llm,
+            judge_llm,
             intent="a short spoken Thai greeting of 1-3 sentences, no markdown, no emoji, ending with ครับ",
         )

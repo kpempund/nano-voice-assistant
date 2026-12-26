@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,14 +18,15 @@ class ConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class Settings:
-    openai_api_key: str
-    paxa_api_key: str
-    tokenme_api_key: str = ""  # optional: only the S2/S3 baseline spikes and the TokenMe fallback use it
+    # repr=False: keys must not end up in logs or tracebacks
+    openai_api_key: str = field(repr=False)
+    paxa_api_key: str = field(repr=False)
+    tokenme_api_key: str = field(default="", repr=False)  # optional: only the S2/S3 baseline spikes and the TokenMe fallback use it
     tokenme_base_url: str = "https://api.tokenme.limited/api/v1"
     user_agent: str = "nano-voice-assistant/0.1.0"
     livekit_url: str = "ws://localhost:7880"
     livekit_api_key: str = "devkey"
-    livekit_api_secret: str = "secret"
+    livekit_api_secret: str = field(default="secret", repr=False)
     asr_ws_url: str = "ws://localhost:8000/v1/realtime"
     asr_latency_ms: int = 1040
     workspace_mcp_url: str = "http://127.0.0.1:8001/mcp"

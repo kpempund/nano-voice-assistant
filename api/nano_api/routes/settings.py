@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from nano_api.settings_store import SettingsStore
+from nano_api.settings_store import CHOICES, SettingsStore, validate_setting
 
 router = APIRouter()
 
@@ -18,6 +18,16 @@ class SettingsPatch(BaseModel):
     ptt_key: str | None = Field(default=None, min_length=1, max_length=32)
     latency_overlay: bool | None = None
     display_name: str | None = Field(default=None, max_length=40)
+    llm_provider: str | None = None
+    openai_model: str | None = None
+    claude_model: str | None = None
+
+    @field_validator(*CHOICES)
+    @classmethod
+    def known_choice(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is not None:
+            validate_setting(info.field_name, value)
+        return value
 
     @model_validator(mode="after")
     def reject_explicit_nulls(self) -> SettingsPatch:

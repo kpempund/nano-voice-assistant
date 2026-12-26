@@ -32,6 +32,7 @@ class TurnController:
         events: UiEvents,
         new_log: Callable[[], SessionLog],
         timer: TurnTimer,
+        on_new_session: Callable[[], Awaitable[None]] | None = None,
         commit_timeout_s: float = 2.5,
         stt_flush_s: float = 0.2,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -42,6 +43,7 @@ class TurnController:
         self._events = events
         self._new_log = new_log
         self._timer = timer
+        self._on_new_session = on_new_session
         self._commit_timeout_s = commit_timeout_s
         self._stt_flush_s = stt_flush_s
         self._sleep = sleep
@@ -103,6 +105,8 @@ class TurnController:
         self._session.interrupt()
         self._gate.cancel_current(decided_by="new_session")
         await self._session.current_agent.update_chat_ctx(ChatContext.empty())
+        if self._on_new_session is not None:
+            await self._on_new_session()
         self.log.close()
         self.log = self._new_log()
         return "ok"

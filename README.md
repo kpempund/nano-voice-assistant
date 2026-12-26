@@ -1,6 +1,6 @@
 # Nano (นาโน)
 
-Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon Streaming ASR, OpenAI Responses, Paxa TTS, and `workspace-mcp`.
+Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon Streaming ASR, OpenAI Responses or Claude Code, Paxa TTS, and `workspace-mcp`.
 
 ## Run with docker compose
 
@@ -18,6 +18,12 @@ Copy `.env.example` to `.env` and fill in at least:
 - `PAXA_API_KEY` — Paxa TTS key used by the agent
 - `USER_GOOGLE_EMAIL` — Google account email for `workspace-mcp`
 - `GOOGLE_CLIENT_SECRET_PATH` — path to your Google OAuth client secret JSON (`secrets/google_client_secret.json`)
+
+### AI model: OpenAI or Claude Code
+
+Settings → **AI model** picks the provider and model; press **New session** to apply it. OpenAI (the default) uses `OPENAI_API_KEY`.
+
+Claude Code runs the official Claude Code CLI inside the `agent` container on your own Claude plan. Sign in once: run `claude setup-token` on your machine, put the result in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, then recreate the agent (`docker compose --env-file .env -f infra/docker-compose.yml up -d agent`). It is for personal use and shares your plan's limits. The CLI gets Nano's tools only: no shell, files, web or browser.
 
 The `api` container does not receive `.env` (`OPENAI_API_KEY` / `PAXA_API_KEY` stay isolated to `agent`).
 

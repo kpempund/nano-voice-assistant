@@ -12,6 +12,16 @@ DEFAULTS: dict[str, Any] = {
     "ptt_key": "Ctrl+Space",
     "latency_overlay": False,
     "display_name": "",
+    "llm_provider": "openai",
+    "openai_model": "gpt-6-luna",
+    "claude_model": "claude-haiku-5-5",
+}
+
+# Keep in step with web/src/components/settings/llmOptions.ts
+CHOICES: dict[str, tuple[str, ...]] = {
+    "llm_provider": ("openai", "claude_code"),
+    "openai_model": ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"),
+    "claude_model": ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"),
 }
 
 
@@ -26,6 +36,9 @@ def validate_setting(key: str, value: Any) -> None:
     elif key == "display_name":
         if not isinstance(value, str) or len(value) > 40:
             raise ValueError("display_name must be a string up to 40 characters")
+    elif key in CHOICES:
+        if value not in CHOICES[key]:
+            raise ValueError(f"{key} must be one of {', '.join(CHOICES[key])}")
     else:
         raise ValueError(f"unknown setting key: {key!r}")
 
@@ -48,8 +61,12 @@ class SettingsStore:
         with closing(sqlite3.connect(self.db_path)) as conn:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
         for key, raw in rows:
-            if key in DEFAULTS:
-                result[key] = json.loads(raw)
+            if key not in DEFAULTS:
+                continue
+            value = json.loads(raw)
+            if key in CHOICES and value not in CHOICES[key]:
+                continue  # a model that was offered once and later removed
+            result[key] = value
         return result
 
     def update(self, changes: dict[str, Any]) -> dict[str, Any]:

@@ -38,6 +38,9 @@ export interface Settings {
   ptt_key: string
   latency_overlay: boolean
   display_name: string
+  llm_provider: "openai" | "claude_code"
+  openai_model: string
+  claude_model: string
 }
 
 export interface SessionSummary {

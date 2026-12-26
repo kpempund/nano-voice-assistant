@@ -1,3 +1,6 @@
+import sqlite3
+from contextlib import closing
+
 from fastapi.testclient import TestClient
 
 from nano_api.app import create_app
@@ -54,3 +57,27 @@ def test_thai_round_trip(client):
     assert resp.status_code == 200
     assert resp.json()["display_name"] == thai_name
     assert client.get("/settings").json()["display_name"] == thai_name
+
+
+def test_llm_choice_persists(client, settings):
+    choice = {"llm_provider": "claude_code", "claude_model": "claude-sonnet-5-6"}
+    resp = client.put("/settings", json=choice)
+    assert resp.status_code == 200
+    assert TestClient(create_app(settings)).get("/settings").json() == {**DEFAULTS, **choice}
+
+
+def test_rejects_unknown_llm_choice(client):
+    for bad in [
+        {"llm_provider": "gemini"},
+        {"openai_model": "claude-haiku-5-5"},
+        {"claude_model": "gpt-6-luna"},
+        {"claude_model": None},
+    ]:
+        assert client.put("/settings", json=bad).status_code == 422, bad
+    assert client.get("/settings").json() == DEFAULTS
+
+
+def test_stored_model_no_longer_offered_reads_as_default(client, settings):
+    with closing(sqlite3.connect(settings.db_path)) as conn, conn:
+        conn.execute("INSERT INTO settings VALUES('claude_model', '\"claude-old\"')")
+    assert client.get("/settings").json() == DEFAULTS

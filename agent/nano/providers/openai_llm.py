@@ -16,9 +16,11 @@ REASONING_EFFORT = "low"
 MAX_OUTPUT_TOKENS = 500  # spoken replies are short; this also bounds reasoning tokens
 
 
-def make_llm(settings: Settings, *, use_websocket: bool = True) -> lk_openai.responses.LLM:
+def make_llm(
+    settings: Settings, *, model: str = LLM_MODEL, use_websocket: bool = True
+) -> lk_openai.responses.LLM:
     return lk_openai.responses.LLM(
-        model=LLM_MODEL,
+        model=model,
         api_key=settings.openai_api_key,
         reasoning=Reasoning(effort=REASONING_EFFORT),
         max_output_tokens=MAX_OUTPUT_TOKENS,
