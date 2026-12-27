@@ -42,7 +42,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
 | D11 | Google | **`workspace-mcp`** (taylorwilsdon/google_workspace_mcp, pinned, local single-user server over streamable HTTP) for Gmail, Calendar and Contacts. **Revised 2026-12-07** (you chose it, Option B): Google's own Gmail MCP hides all received mail for a personal account (S1), while `workspace-mcp` shows it (S1b). |
-| D12 | Write safety | One **pending-action gate** in code. Google's MCP elicitation feeds the same gate. Confirmation is by voice (LLM tool) or UI buttons, with a 60 s expiry. |
+| D12 | Write safety | One **pending-action gate** in code. Google's MCP elicitation feeds the same gate. Confirmation is by voice (LLM tool) or UI buttons, with a 60 s expiry. A question from a running PC task comes by itself, so a voice yes counts only if you began to speak after it was read out. |
 | D13 | Recipients | Resolved by lookup only (People + recent Gmail correspondents). Never dictated. |
 | D14 | Google OAuth | **Revised:** `workspace-mcp` owns the Google sign-in and the token refresh (credential file under `~/.google_workspace_mcp/`). The **Connections** page shows status and opens the consent URL; `api/` no longer stores tokens. |
 | D15 | Tool scaling | A flat agent (~10 tools) for now. Past ~12 tools, a router hands off to per-domain agents. |

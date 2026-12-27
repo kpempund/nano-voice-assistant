@@ -96,6 +96,7 @@ class Focus:
     editable: bool
     password: bool
     rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+    name: str = ""
 
 
 def _is_editable(control: uia.Control) -> bool:
@@ -275,7 +276,7 @@ class Desktop:
                 return None
             r = control.BoundingRectangle
             return Focus(process_name(control.ProcessId), _is_editable(control), bool(control.IsPassword),
-                         (r.left, r.top, r.right, r.bottom))
+                         (r.left, r.top, r.right, r.bottom), control.Name or "")
         except (comtypes.COMError, OSError):
             return None
 

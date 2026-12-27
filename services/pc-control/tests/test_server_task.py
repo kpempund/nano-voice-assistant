@@ -6,6 +6,8 @@ import httpx2 as httpx
 import pytest
 from mcp.types import ElicitResult
 
+from pc_control.result import refused
+
 
 class You:
     """Answers the questions the program asks."""
@@ -144,3 +146,25 @@ async def test_the_log_never_contains_text_or_pictures(open_session, caplog):
     async with open_session() as s:
         await call(s, "task_write", **PRESS, n=4, text="ความลับ", enter=False)
     assert "ความลับ" not in caplog.text and "eA==" not in caplog.text
+
+
+async def test_a_task_that_waits_for_its_app_does_not_hold_up_other_commands(open_session, fake_task):
+    press, behind = fake_task.press, [True]
+    fake_task.press = lambda *a: refused("app_behind", app="Docker Desktop", wait=True) if behind[0] else press(*a)
+    async with open_session() as s, open_session() as other:
+        waiting = asyncio.create_task(call(s, "task_press", **PRESS, n=1))
+        await asyncio.sleep(0.5)
+        started = time.monotonic()
+        assert (await call(other, "open_app", app="line"))["ok"]
+        assert time.monotonic() - started < 1 and not waiting.done()
+        behind[0] = False
+        assert (await waiting)["ok"]
+
+
+async def test_giving_up_while_it_waits_stops_the_task(open_session, fake_task):
+    fake_task.press = lambda *a: refused("app_behind", wait=True)
+    async with open_session() as s:
+        press = asyncio.create_task(call(s, "task_press", **PRESS, n=1))
+        await asyncio.sleep(0.5)
+        press.cancel()
+        assert await asyncio.to_thread(fake_task.stop.wait, 3)

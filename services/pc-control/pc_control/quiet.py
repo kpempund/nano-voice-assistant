@@ -30,7 +30,8 @@ class Quiet:
     @contextmanager
     def hold(self, hwnd: int, settle_s: float = 0.3) -> Iterator[None]:
         """Your window stays in front while something is done to this one, or comes back right after."""
-        before, began = self._desktop.front_window(), time.monotonic()
+        before = self._desktop.front_window()
+        self._clicked()  # forget clicks from before
         style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
         ours = not style & WS_EX_NOACTIVATE
         if ours:
@@ -44,7 +45,7 @@ class Quiet:
             if ours:
                 style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
                 user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style & ~WS_EX_NOACTIVATE)
-            if self.idle_s() >= time.monotonic() - began:  # else you clicked or typed: the front is your choice
+            if not self._clicked():  # else the front is your choice
                 self._give_back(before, hwnd)
 
     @contextmanager

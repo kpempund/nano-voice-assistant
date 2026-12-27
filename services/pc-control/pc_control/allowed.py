@@ -24,14 +24,15 @@ FROM_THE_START = {
 _NEVER_PROGRAMS = {
     "cmd.exe", "powershell.exe", "powershell_ise.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
     "openconsole.exe", "mintty.exe", "bash.exe", "git-bash.exe", "git-cmd.exe", "wsl.exe", "wslg.exe", "ubuntu.exe",
-    "alacritty.exe", "wezterm-gui.exe", "tabby.exe", "hyper.exe", "putty.exe", "mysql.exe", "psql.exe",
+    "alacritty.exe", "wezterm-gui.exe", "tabby.exe", "hyper.exe", "warp.exe", "rio.exe", "kitty.exe", "conemu.exe",
+    "conemu64.exe", "cmder.exe", "mobaxterm.exe", "xshell.exe", "securecrt.exe", "nu.exe", "putty.exe", "mysql.exe", "psql.exe",
     "python.exe", "node.exe", "regedit.exe", "mmc.exe", "taskmgr.exe", "keepass.exe", "keepassxc.exe",
     "1password.exe", "bitwarden.exe", "lastpass.exe", "dashlane.exe", "enpass.exe", "nordpass.exe",
 }
 _NEVER_NAMES = re.compile(
-    r"\b(terminal|powershell|command (prompt|line)|git (bash|cmd)|wsl|ubuntu|debian|kali|putty|run|registry editor|"
+    r"\b(terminal|powershell|command (prompt|line)|git (bash|cmd)|wsl|ubuntu|debian|kali|putty|conemu\w*|cmder|mobaxterm|xshell|registry editor|"
     r"task manager|keepass\w*|1password|bitwarden|lastpass|dashlane|enpass|nordpass|proton pass|roboform|"
-    r"password manager|\w*authenticator)\b", re.I)
+    r"password manager|\w*authenticator)\b|^(run|warp)$", re.I)
 
 log = logging.getLogger("pc_control")
 

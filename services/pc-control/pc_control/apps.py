@@ -67,14 +67,17 @@ def load_apps(path: Path) -> dict[str, App]:
     return apps
 
 
+def by_spelling(apps: dict[str, App], heard: str) -> App | None:
+    return next((app for app in apps.values() if key(heard) in app.spellings), None)
+
+
 def find_app(apps: dict[str, App], heard: str) -> App | None:
     """The app that was meant, or None when unsure: never guess between two."""
     wanted = key(heard)
     if not wanted:
         return None
-    for app in apps.values():
-        if wanted in app.spellings:
-            return app
+    if exact := by_spelling(apps, heard):
+        return exact
     close = [
         app for app in apps.values()
         if any(SequenceMatcher(None, wanted, s).ratio() >= CLOSE_ENOUGH for s in app.spellings)

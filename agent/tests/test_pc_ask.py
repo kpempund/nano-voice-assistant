@@ -29,7 +29,11 @@ class Rig:
             self.now += seconds
             await asyncio.sleep(0)
 
-        self.asker = Asker(self.gate, UiEvents(sink, clock=lambda: self.now), speak=self.spoken.append,
+        def speak(text, still, heard):
+            self.spoken.append(text)
+            self.still, self.heard = still, heard
+
+        self.asker = Asker(self.gate, UiEvents(sink, clock=lambda: self.now), speak=speak,
                            clock=lambda: self.now, sleep=sleep)
         executors |= {"pc_task": self.asker.execute, "google": email}
 
@@ -98,9 +102,38 @@ async def test_an_old_yes_does_not_answer_a_new_question(rig):
     task = rig.ask()
     action = await rig.shown()
     assert not (await rig.gate.confirm(action.id, decided_by="voice")).ok
+    rig.heard()
+    rig.gate.note_turn_began()
     rig.gate.note_user_turn()
     assert (await rig.gate.confirm(action.id, decided_by="voice")).ok
     assert await task == YES
+
+
+@pytest.mark.parametrize("heard_while_speaking", [True, False])
+async def test_a_yes_that_began_before_the_question_was_heard_does_not_answer_it(rig, heard_while_speaking):
+    rig.gate.note_turn_began()  # "yes, send the email"
+    task = rig.ask()
+    action = await rig.shown()
+    if heard_while_speaking:
+        rig.heard()
+    rig.gate.note_user_turn()
+    assert not (await rig.gate.confirm(action.id, decided_by="voice")).ok and action.state == State.PENDING
+    assert (await rig.gate.confirm(action.id, decided_by="ui")).ok  # the card names what it is for
+    assert await task == YES
+
+
+async def test_a_question_is_spoken_only_while_it_is_the_open_one(rig):
+    task = rig.ask()
+    first = await rig.shown()
+    still = rig.still
+    assert still()
+    rig.gate.cancel(first.id, decided_by="ui")
+    await task
+    task = rig.ask()
+    await rig.shown()
+    assert not still() and rig.still()
+    rig.asker.cancel()
+    await task
 
 
 async def test_cancel_closes_the_question(rig):

@@ -145,7 +145,7 @@ async def test_tasks_are_offered_with_a_claude_sign_in(tmp_path, monkeypatch):
     log = SessionLog(tmp_path, config={})
     tools, gate, _, tasks = await build_agent_tools(
         Settings(openai_api_key="x", paxa_api_key="y"), make_cfg("http://127.0.0.1:9/mcp"), events=UiEvents(sink),
-        log=lambda: log, pc=link, say=lambda t: None, speak=lambda t, still: spoken.append((t, still())))
+        log=lambda: log, pc=link, say=lambda t: None, speak=lambda t, still, heard: spoken.append((t, still())))
     assert "pc_task" in [get_raw_function_info(t).name for t in tools] and tasks is not None and not tasks.running
     question = asyncio.create_task(link.on_ask(ElicitRequest("pc", "กด x", None)))
     while not gate.current:

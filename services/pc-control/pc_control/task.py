@@ -11,6 +11,7 @@ import secrets
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace as changed
 from typing import Literal
 
 from pc_control import picture, risk
@@ -91,7 +92,8 @@ class Task:
             return opened
         self._id, self._last_call = secrets.token_hex(4), self._clock()
         self._app: App = known
-        self._hwnd = 0
+        self._hwnd = self._listed_hwnd = 0  # the window now, and the one the list was read from
+        self._behind_since: float | None = None
         self._others: set[int] = set()  # its windows that were open before and are not part of this
         self._seen = 0
         self._items: list[Item] = []
@@ -158,6 +160,7 @@ class Task:
         return self._reading(code, **data)
 
     def _read(self) -> None:
+        self._listed_hwnd = self._hwnd
         self._items = self._screen.items(self._hwnd)
         linked = any(i.kind == "link" and i.value for i in self._items)
         self._home = self._screen.home(self._hwnd) if linked else ""
@@ -204,9 +207,9 @@ class Task:
             return refused("stopped")
         if problem := self._window_problem():
             return problem
-        if not self._wait(self._reachable, BEHIND_WAIT_S):
-            return refused("stopped" if self.stop.is_set() else "app_behind", app=self._app.name)
-        if seen is not None and seen != self._seen:
+        if behind := self._behind():
+            return behind
+        if seen is not None and (seen != self._seen or self._hwnd != self._listed_hwnd):
             return self._look("stale")
         return None
 
@@ -223,6 +226,19 @@ class Task:
             if self._desktop.is_admin(self._hwnd):
                 return refused("admin_window", app=self._app.name)
         return None
+
+    def _behind(self) -> Result | None:
+        """With "wait" the caller asks again a little later: waiting here would keep every other command waiting."""
+        if self._reachable():
+            self._behind_since = None
+            return None
+        now = self._clock()
+        if self._behind_since is None:
+            self._behind_since = now
+        if now - self._behind_since < BEHIND_WAIT_S:
+            return refused("app_behind", app=self._app.name, wait=True)
+        self._behind_since = None
+        return refused("app_behind", app=self._app.name)
 
     def _reachable(self) -> bool:
         windows = self._desktop.windows_of(self._app)
@@ -284,12 +300,20 @@ class Task:
         def act() -> bool:
             if item.kind != "field":
                 return self._screen.press(item)
-            self._screen.click(self._hwnd, *_middle(item))
+            self._click(item)
             return True
 
         name = " ".join(item.name.split())
         shown = f'"{name}"' if item.kind not in ("item", "link", "field") and len(name) <= LOGGED_NAME else "(name not logged)"
         return self._act(f"press {item.kind} {shown}", _middle(item), f"กด {name}".strip(), act)
+
+    def _now(self, item: Item) -> Item:
+        """Where it is now: the app may have moved it since the list was read."""
+        rect = self._screen.rect(item)
+        return changed(item, rect=rect) if rect else item
+
+    def _click(self, item: Item) -> None:
+        self._screen.click(self._hwnd, *_middle(self._now(item)))
 
     def check_point(self, task: str, seen: int, x: float, y: float, name: str) -> Result:
         return self._check_point(task, seen, x, y, name)[0]
@@ -382,18 +406,18 @@ class Task:
         if not text and not enter:
             return refused("empty"), False
         where = self._place()
-        if n is None:
-            if not self._pointed:
-                return refused("not_a_field"), False
+        field = self._field(n)
+        if n is None and not self._pointed:
+            return refused("not_a_field"), False
+        if field is None and n is None:
             if not enter:
                 return Result(True), True
             if where.chat:
                 return refused("never"), False
             left, top = self._target or (0, 0)
             return self._ask(Item("field", "", rect=(left, top, left, top)), enter=True, replace=False), True
-        if not 1 <= n <= len(self._items):
+        if field is None:
             return refused("bad_number"), False
-        field = self._items[n - 1]
         if field.kind != "field":
             return refused("not_a_field"), False
         if field.password:
@@ -413,6 +437,16 @@ class Task:
             return self._ask(field, replace=replace, enter=verdict == "ask"), True
         return Result(True), True
 
+    def _field(self, n: int | None) -> Item | None:
+        """The one with that number. Without a number: the listed one it pointed at, or that has the text cursor."""
+        if n is not None:
+            return self._items[n - 1] if 1 <= n <= len(self._items) else None
+        under = self._listed_at(self._target) if self._target else None
+        if under and under.kind == "field":
+            return under
+        focus = self._desktop.focus() if self._desktop.front_window() == self._hwnd else None
+        return next((i for i in self._items if focus and i.kind == "field" and i.rect == focus.rect), None)
+
     def _holds_other_text(self, field: Item) -> bool:
         return _plain(field.value) not in ("", _plain(field.name), self._written.get(field.name, ""))
 
@@ -422,17 +456,19 @@ class Task:
         if not go:
             return verdict
         began, text = self._clock(), clean_text(text)
-        field = self._items[n - 1] if n is not None else None
+        field = self._field(n)
         self._glide(_middle(field) if field else self._target, "กำลังพิมพ์")
         if self.stop.is_set():
             return refused("stopped")
-        problem = None
-        if not (field and text and not enter and self._write_quietly(field, text)):
+        problem = self._write_quietly(field, text) if field and text and not enter else "failed"
+        if problem == "failed":
             problem = self._write_in_front(field, text, enter)
         if field and text and not problem:
             self._written[field.name] = _plain(text)
         if problem in ("stopped", "user_busy"):
             result = refused(problem)
+        elif problem == "stale":
+            result = self._look("stale")
         else:
             result = self._look_when_still()
             if problem and result.ok:
@@ -440,12 +476,26 @@ class Task:
         log.info("write %d characters -> %s in %d ms", len(text), result.code, (self._clock() - began) * 1000)
         return result
 
-    def _write_quietly(self, field: Item, text: str) -> bool:
+    def _write_quietly(self, field: Item, text: str) -> str | None:
+        """What went wrong, or None."""
         if not self._app.quiet or self._quiet.covered(self._hwnd):
-            return False
+            return "failed"
+        if self._changed_since(field):
+            return "stale"
         with self._quiet.hold(self._hwnd):
-            self._screen.click(self._hwnd, *_middle(field))
-            return self._screen.set_value(field, text)
+            self._click(field)
+            if self._changed_since(field):
+                return "stale"
+            return None if self._screen.set_value(field, text) else "failed"
+
+    def _changed_since(self, field: Item) -> bool:
+        """You wrote in it after the list was read. What was checked, and what you said yes to, was the old text."""
+        now = self._screen.value(field)
+        if now is None or field.password:
+            return False
+        empty = "", _plain(field.name)
+        now, before = _plain(now), _plain(field.value)
+        return now != before and not (now in empty and before in empty)
 
     def _write_in_front(self, field: Item | None, text: str, enter: bool) -> str | None:
         """What went wrong, or None. Waits for a moment when you are not typing yourself."""
@@ -457,16 +507,22 @@ class Task:
             blind = field is None
             window = self._desktop.front_window(), self._desktop.front_process()
             if field and not (self._screen.focus(field) and self._wait(lambda: self._focus_is_in(field), POLL_S * 2)):
-                self._screen.click(self._hwnd, *_middle(field))
+                self._click(field)
             self._wait(lambda: self._typer.field_problem(window, blind=blind) != "no_text_field", FIELD_WAIT_S)
             if problem := self._typer.field_problem(window, blind=blind):
                 return problem
             if field and not self._focus_is_in(field):
                 return "no_text_field"  # typing now would end up in another field
+            if field and self._changed_since(field):
+                return "stale"
+            if blind and self._never_here(enter):
+                return "never"
             if field and text and self._holds_text(field) and not self._screen.set_value(field, ""):
                 return "failed"
             typed = self._typer.type(self._app, window, text, blind=blind)
             if not typed.ok:
+                if typed.data.get("typed"):
+                    self._sleep(LANDED_S)  # else the last letters land in your window
                 return typed.code
             if enter:
                 if self.stop.is_set():
@@ -480,6 +536,12 @@ class Task:
             self._let_it_land(field, text, enter)
         return None
 
+    def _never_here(self, enter: bool) -> bool:
+        """The app listed no such field, but the text cursor may still tell what it is in."""
+        focus = self._desktop.focus()
+        here = Item("field", focus.name) if focus else None
+        return here is not None and (risk.in_terminal(here) or enter and risk.is_message_box(here))
+
     def _let_it_land(self, field: Item | None, text: str, enter: bool) -> None:
         """Keys wait in line until the app takes them. Your window coming back too soon would get the last ones."""
         now = self._screen.value(field) if field and text and not enter else None
@@ -492,7 +554,7 @@ class Task:
         focus = self._desktop.focus()
         if focus is None:
             return False
-        (l, t, r, b), (fl, ft, fr, fb) = focus.rect, field.rect
+        (l, t, r, b), (fl, ft, fr, fb) = focus.rect, self._now(field).rect
         return r <= l or b <= t or (min(r, fr) > max(l, fl) and min(b, fb) > max(t, ft))  # no size: it does not say
 
     @staticmethod

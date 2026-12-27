@@ -49,6 +49,8 @@ class PendingAction:
     result: str | None = None
     error: str | None = None
     user_turn: int = 0
+    needs_hearing: bool = False  # it came by itself: a voice yes must have begun after it was heard
+    heard: bool = True
 
 
 class GateFailure(Exception):
@@ -83,10 +85,18 @@ class Gate:
         self._pending: PendingAction | None = None
         self._callbacks: list[Callable[[PendingAction], None]] = []
         self._user_turns = 0
+        self._heard_before_turn: PendingAction | None = None
 
     def note_user_turn(self) -> None:
         """Call each time the user finishes a turn; a voice confirm needs one after the proposal."""
         self._user_turns += 1
+
+    def note_turn_began(self) -> None:
+        """Call when the user begins to speak: what they say can only answer what they have heard by now."""
+        self._heard_before_turn = self._pending if self._pending and self._pending.heard else None
+
+    def heard(self, action: PendingAction) -> None:
+        action.heard = True
 
     def on_change(self, cb: Callable[[PendingAction], None]) -> None:
         self._callbacks.append(cb)
@@ -116,7 +126,9 @@ class Gate:
             return None
         return p
 
-    def propose(self, *, server: str, tool: str, args: dict, summary_th: str, details: dict) -> PendingAction:
+    def propose(self, *, server: str, tool: str, args: dict, summary_th: str, details: dict,
+                heard: bool = True) -> PendingAction:
+        """`heard` False: a question that comes by itself, see heard()."""
         old = self.current
         if old is not None:
             self._cancel(old, "replaced")
@@ -124,7 +136,7 @@ class Gate:
         action = PendingAction(
             id=self._new_id(), server=server, tool=tool, args=args,
             summary_th=summary_th, details=details,
-            created_at=now, expires_at=now + self.TTL_S, user_turn=self._user_turns,
+            created_at=now, expires_at=now + self.TTL_S, user_turn=self._user_turns, needs_hearing=not heard, heard=heard,
         )
         self._actions[action.id] = action
         self._pending = action
@@ -146,7 +158,8 @@ class Gate:
                 return GateOutcome(False, FAILED_TH, action)
             if action.state != State.PENDING:
                 return GateOutcome(False, ALREADY_TH, action)
-            if decided_by == "voice" and action.user_turn == self._user_turns:
+            unheard = action.needs_hearing and self._heard_before_turn is not action
+            if decided_by == "voice" and (unheard or action.user_turn == self._user_turns):
                 return GateOutcome(False, NEEDS_USER_TH, action)
             action.state = State.EXECUTING
             action.decided_by = decided_by

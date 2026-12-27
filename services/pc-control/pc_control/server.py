@@ -19,6 +19,8 @@ from pc_control.apps import App
 from pc_control.result import Result, refused
 from pc_control.server_task import add_task_tools
 
+WAIT_S = 0.2
+
 log = logging.getLogger("pc_control")
 for _name in ("mcp", "sse_starlette"):
     logging.getLogger(_name).setLevel(logging.WARNING)  # their debug lines include the text to type and the lists
@@ -69,7 +71,9 @@ def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int
                       action: Callable[..., Result | None], *args) -> Result:
         started = time.perf_counter()
         try:
-            result = await asyncio.get_running_loop().run_in_executor(worker, action, *args) or Result(True)
+            loop = asyncio.get_running_loop()
+            while (result := await loop.run_in_executor(worker, action, *args) or Result(True)).data.get("wait"):
+                await asyncio.sleep(WAIT_S)  # here, so that other actions can run in between
         except asyncio.CancelledError:
             if cancel:
                 cancel()

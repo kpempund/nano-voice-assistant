@@ -63,6 +63,7 @@ class TurnController:
         return self._turn_started_at is not None or self._writing_down
 
     async def start_turn(self) -> str:
+        self._gate.note_turn_began()
         self._session.interrupt()
         self._session.clear_user_turn()
         self._session.input.set_audio_enabled(True)

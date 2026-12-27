@@ -71,7 +71,7 @@ class Rig:
 
         self.events = UiEvents(sink)
         self.gate = Gate(lambda a: self.asker.execute(a))
-        self.asker = Asker(self.gate, self.events, speak=lambda text: None)
+        self.asker = Asker(self.gate, self.events, speak=lambda text, **_: None)
         self.log = SessionLog(tmp_path, config={})
         self.tasks = PcTasks(self.link, self.asker, self.events, log=lambda: self.log, say=self.said.append, work=work,
                              clock=lambda: self.now, heartbeat_s=0.01, **kw)
@@ -430,3 +430,17 @@ async def test_a_refused_old_number_is_not_an_action(tmp_path):
     rig.link.answers["task_press"] = lambda: asyncio.sleep(0, rig.link.shown("stale"))
     await rig.play()
     assert rig.shown()[-1] == ("done", "", 0) and rig.logged()["actions"] == []
+
+
+async def test_an_old_number_of_a_name_that_is_there_twice_is_refused(tmp_path):
+    """The rows may have moved: two songs both have a "Play"."""
+    async def script(do):
+        await do("press", n=1, view=1)
+        await do("press", n=2, view=1)
+        await do("press", n=3, view=1)
+        return Finish(True, "ok")
+
+    rig = Rig(tmp_path, script)
+    rig.link.lists = ['[1] button "Next"\n[2] button "Play"\n[3] button "Play"'] * 5
+    await rig.play()
+    assert [a["seen"] for c, a in rig.link.calls if "seen" in a] == [1, 1, 1]

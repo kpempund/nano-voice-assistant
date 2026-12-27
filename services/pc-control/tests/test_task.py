@@ -59,7 +59,8 @@ class Rig:
         self.desktop.fronted.clear()
 
     def do(self, call, *args):
-        r = getattr(self.task, call)(self.id, self.seen, *args)
+        while (r := getattr(self.task, call)(self.id, self.seen, *args)).data.get("wait"):  # as the server does
+            self.task._sleep(0.2)
         self.seen = r.data.get("seen", self.seen)
         return r
 
@@ -488,13 +489,16 @@ def test_private_text_is_not_logged(caplog):
     assert "7 characters" in caplog.text and "Next" in caplog.text
 
 
-def landing(rig, *, enter=False):
+def landing(rig, *, enter=False, text="เพลง"):
     """How long the app stays in front after the last key, and what its field held by then."""
     sent, gave_back = [], []
     send, borrow = rig.keyboard.send, rig.quiet.borrow
 
+    holds, rig.screen.holds = rig.screen.holds, None
+
     def noted(text):
         sent.append(rig.clock())
+        rig.screen.holds = holds
         return send(text)
 
     @contextmanager
@@ -503,7 +507,7 @@ def landing(rig, *, enter=False):
             yield came
             gave_back.append((rig.clock(), rig.screen.takes_reads))
     rig.keyboard.send, rig.quiet.borrow = noted, watched
-    rig.do("write", 1, "เพลง", enter)
+    rig.do("write", 1, text, enter)
     (at, reads), = gave_back
     return at - sent[-1], reads
 
@@ -533,3 +537,95 @@ def test_a_field_that_changes_the_text_is_not_waited_for_long():
     rig.screen.holds = "PLENG"
     waited, _ = landing(rig)
     assert waited <= 1.3
+
+
+# what changed since the list was read
+
+
+@pytest.mark.parametrize("hints,covered", [(True, False), (True, True), (False, False)])
+def test_a_draft_you_wrote_since_the_list_was_read_is_left_alone(hints, covered):
+    rig = started(box("ข้อความ"), app="line", hints=hints, covered=covered)
+    rig.screen.holds = "ของผม"
+    rig.screen.shows[0] = box("ข้อความ", value="ของผม")
+    r = rig.do("write", 1, "ดีจ้า", False)
+    assert (r.code, rig.screen.values, rig.keyboard.sent) == ("stale", [], []) and "ของผม" in r.data["list"]
+    assert rig.do("write", 1, "ดีจ้า", False).code == "has_draft"
+
+
+def test_a_yes_to_enter_does_not_cover_text_that_came_later():
+    rig = started(box("Rename", value="old"), app="notes")
+    rig.screen.holds = "something else"
+    assert (rig.do("write", 1, "", True).code, rig.screen.entered) == ("stale", 0)
+
+
+@pytest.mark.parametrize("now", ["", "ข้อความ", "\n"])
+def test_a_placeholder_that_comes_and_goes_is_no_change(now):
+    rig = started(box("ข้อความ", value="ข้อความ"), app="line")
+    rig.screen.holds = now
+    assert rig.do("write", 1, "ดีจ้า", False).ok
+
+
+@pytest.mark.parametrize("by_point", [True, False])
+@pytest.mark.parametrize("field,enter,code", [
+    (box("ข้อความ", value="ของผม"), False, "has_draft"), (box("Message"), True, "never"),
+    (box("Terminal 1, bash"), False, "never"), (box("PIN", password=True), False, "password_field")])
+def test_writing_where_it_pointed_follows_the_rules_of_a_listed_field(by_point, field, enter, code):
+    rig = started(field, app="notes", away=False)
+    rig.task.allow_points(rig.id)
+    if by_point:
+        assert rig.do("point", 150, 120, "box").ok
+    else:  # the text cursor is there for another reason
+        assert rig.do("point", 500, 500, "box").ok
+        rig.desktop._focus = Focus("notes.exe", editable=True, password=False, rect=AT)
+    assert rig.do("check_write", None, "x", enter).code == code
+    assert (rig.do("write", None, "x", enter).code, rig.keyboard.sent, rig.screen.entered) == (code, [], 0)
+
+
+@pytest.mark.parametrize("name,enter", [("Terminal 1, bash", False), ("Message #general", True)])
+def test_a_field_only_the_text_cursor_knows_follows_the_rules_too(name, enter):
+    rig = picture_only()
+    rig.task.allow_points(rig.id)
+    rig.do("point", 10, 20, "Name")
+    rig.desktop._focus = Focus("notes.exe", editable=True, password=False, name=name)
+    assert (rig.do("write", None, "x", enter).code, rig.keyboard.sent, rig.screen.entered) == ("never", [], 0)
+
+
+def test_a_dialog_that_opened_since_makes_the_list_old():
+    rig = started(button("Next"), box("ค้นหา"))
+    rig.desktop.open["Spotify.exe"].insert(0, 8)
+    assert (rig.do("press", 1).code, rig.screen.pressed) == ("stale", [])
+    assert rig.do("press", 1).ok
+
+
+@pytest.mark.parametrize("call,args", [("press", (1,)), ("write", (1, "เพลง", False))])
+def test_a_field_is_clicked_where_it_is_now(call, args):
+    rig = started(box("ค้นหา"))
+    rig.screen.moved["ค้นหา"] = (500, 300, 600, 340)
+    assert rig.do(call, *args).ok
+    assert rig.screen.clicked == [(550, 320)]
+
+
+def test_the_text_cursor_is_looked_for_where_the_field_is_now():
+    rig = started(box("ค้นหา"), app="notes")
+    rig.screen.moved["ค้นหา"] = (500, 300, 600, 340)
+    rig.desktop._focus = Focus("notes.exe", editable=True, password=False, rect=(500, 300, 600, 340))
+    assert rig.do("write", 1, "x", False).ok and rig.keyboard.sent == ["x"]
+
+
+# waiting without keeping others waiting
+
+
+def test_a_covered_picture_app_answers_at_once_that_it_waits():
+    rig = picture_only()
+    rig.task.allow_points(rig.id)
+    rig.look_away()
+    began = rig.clock.now
+    r = rig.task.point(rig.id, rig.seen, 10, 20, "OK")
+    assert (r.code, r.data["wait"], rig.clock.now) == ("app_behind", True, began)
+
+
+def test_a_stop_while_typing_waits_for_the_letters_that_were_sent():
+    rig = started(box("ค้นหา"), covered=True)
+    rig.keyboard.on_send = rig.task.stop.set
+    waited, _ = landing(rig, text="ก" * 50)
+    assert waited >= 0.2 and len(rig.keyboard.sent) == 1

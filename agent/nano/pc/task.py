@@ -282,7 +282,7 @@ class PcTasks:
         """The program's tool and arguments, the step to show, and the entry for the log."""
         view = _number(args.get("view"))
         here = {"task": self._program_task, "seen": view}
-        listed = {**here, "seen": self._still(view)}
+        listed = {**here, "seen": self._still(view, _number(args.get("n")))}
         if name == "press":
             n = _number(args.get("n"))
             kind, label = self._lists.get(view, {}).get(n, ("", ""))
@@ -302,9 +302,11 @@ class PcTasks:
             return "task_scroll", {**here, "seen": self._seen, "down": bool(args.get("down", True))}, "Scrolling", {"do": "scroll"}
         return "task_look", {"task": self._program_task}, "Looking", {"do": "look"}
 
-    def _still(self, view: int) -> int:
-        """The latest view, if it lists the same things under the same numbers as the one a choice was made from."""
-        same = view in self._lists and self._lists[view] == self._lists[self._seen]
+    def _still(self, view: int, n: int) -> int:
+        """The latest view, if it lists the same things under the same numbers as the one a choice was made from.
+        Not for a name that is there twice: those rows may have changed places."""
+        then, now = self._lists.get(view), self._lists[self._seen]
+        same = then is not None and then == now and list(now.values()).count(now.get(n)) == 1
         return self._seen if same else view
 
     def _view(self, reply: dict) -> View:

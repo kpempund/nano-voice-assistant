@@ -18,7 +18,7 @@ POLL_S = 0.1
 
 
 class Asker:
-    def __init__(self, gate: Gate, events: UiEvents, *, speak: Callable[[str], None],
+    def __init__(self, gate: Gate, events: UiEvents, *, speak: Callable[..., None],
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self.waiting = False
@@ -61,9 +61,10 @@ class Asker:
             return False
         self._decided.clear()
         self._action = action = self._gate.propose(
-            server=SERVER, tool="press", args={}, summary_th=message, details={})
+            server=SERVER, tool="press", args={}, summary_th=message, details={}, heard=False)
         await self._events.confirm(action)
-        self._speak(QUESTION.format(message=message))
+        self._speak(QUESTION.format(message=message), still=lambda: action.state == State.PENDING,
+                    heard=lambda: self._gate.heard(action))
         await self._decided.wait()
         return action.state == State.DONE
 

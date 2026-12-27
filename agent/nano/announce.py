@@ -26,18 +26,20 @@ class Announcer:
     def say(self, instructions: str) -> None:
         """In the model's own words. It may carry text from an app, so this reply cannot use tools."""
         self._queue.put_nowait((
-            lambda: self._session.generate_reply(instructions=instructions, tool_choice="none"), lambda: True))
+            lambda: self._session.generate_reply(instructions=instructions, tool_choice="none"),
+            lambda: True, lambda: None))
 
-    def speak(self, text: str, *, still: Callable[[], bool] = lambda: True) -> None:
-        """Word for word, unless `still` says it no longer matters."""
-        self._queue.put_nowait((lambda: self._session.say(text), still))
+    def speak(self, text: str, *, still: Callable[[], bool] = lambda: True,
+              heard: Callable[[], None] = lambda: None) -> None:
+        """Word for word, unless `still` says it no longer matters. `heard` is called when the words are over."""
+        self._queue.put_nowait((lambda: self._session.say(text), still, heard))
 
     def _quiet(self) -> bool:
         return not self._holding() and self._session.agent_state not in ("speaking", "thinking")
 
     async def _run(self) -> None:
         while True:
-            start, still = await self._queue.get()
+            start, still, heard = await self._queue.get()
             until = self._clock() + self._max_wait_s
             while still() and not self._quiet() and self._clock() < until:
                 await self._sleep(self._poll_s)
@@ -51,6 +53,7 @@ class Announcer:
                 if speech is not None:  # the next one waits for this one
                     async with asyncio.timeout(self._max_wait_s):
                         await speech.wait_for_playout()
+                heard()
             except Exception:
                 log.warning("could not speak", exc_info=True)
 

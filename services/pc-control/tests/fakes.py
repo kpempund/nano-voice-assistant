@@ -214,6 +214,7 @@ class FakeScreen:
         self.takes_reads = 0  # how often its field is read before the letters are in it
         self.holds = None  # what its field tells, None: nothing
         self.gone = []
+        self.moved = {}  # name -> where it is now
         self.on_act = lambda: None
         self.reads = 0
 
@@ -226,6 +227,9 @@ class FakeScreen:
 
     def same(self, item):
         return item.name not in self.gone
+
+    def rect(self, item):
+        return self.moved.get(item.name, item.rect)
 
     def press(self, item):
         self.pressed.append(item.name)

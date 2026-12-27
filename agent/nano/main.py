@@ -141,7 +141,7 @@ async def build_agent_tools(
     taint: MailTaint | None = None,
     since_release: Callable[[], int | None] = lambda: None,
     say: Callable[[str], None] = lambda instructions: None,
-    speak: Callable[..., None] = lambda text, still: None,
+    speak: Callable[..., None] = lambda text, still, heard: None,
 ) -> tuple[list[RawFunctionTool], Gate, McpClient, PcTasks | None]:
     """Connect to workspace-mcp (down -> no Google tools) and build the gated tool set, with PC control if given.
     PC tasks need a Claude sign-in: `say` and `speak` are how they reach the user (see Announcer)."""
@@ -165,7 +165,7 @@ async def build_agent_tools(
             link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release, polite=polite)
         executors["pc"] = make_pc_executor(pc_deps)
         if claude_signed_in():
-            asker = Asker(gate, events, speak=lambda text: speak(polite(text), lambda: asker.waiting))
+            asker = Asker(gate, events, speak=lambda text, still, heard: speak(polite(text), still, heard))
             executors[PC_TASK] = asker.execute
             pc.on_ask = asker
             pc_deps.tasks = PcTasks(pc, asker, events, log=log, say=lambda text: say(polite(text)))
@@ -261,7 +261,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     tools, gate, mcp_client, tasks = await build_agent_tools(
         s, cfg, events=events, log=lambda: current_log[0], polite=speak,
         pc=pc, taint=taint, since_release=lambda: timer.since("release"),
-        say=lambda text: announcer.say(text), speak=lambda text, still: announcer.speak(text, still=still),
+        say=lambda text: announcer.say(text),
+        speak=lambda text, still, heard: announcer.speak(text, still=still, heard=heard),
     )
 
     def on_gate_change(action: PendingAction) -> None:

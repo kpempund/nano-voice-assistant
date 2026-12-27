@@ -42,6 +42,8 @@ def test_phase_one_apps_need_no_question(tmp_path):
     app("Terminal", aumid="Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"), app("Command Prompt", r"C:\Windows\System32\cmd.exe"),
     app("Windows PowerShell"), app("PowerShell 7 (x64)", r"C:\Program Files\PowerShell\7\pwsh.exe"), app("Git Bash"),
     app("Ubuntu 24.04"), app("KeePassXC"), app("Bitwarden"), app("1Password"), app("Registry Editor", r"C:\Windows\regedit.exe"),
+    app("Warp"), app("Notes", r"C:\Programs\Warp\warp.exe"), app("ConEmu (x64)"), app("Notes", r"C:\ConEmu\ConEmu64.exe"),
+    app("Cmder"), app("MobaXterm"), app("Rio", r"C:\rio\rio.exe"), app("Run"), app("Kitty", r"C:\k\kitty.exe"),
     app("MySQL 8.0 Command Line Client", r"C:\MySQL\bin\mysql.exe"), app("My notes", r"C:\Windows\System32\cmd.exe"),
 ])
 def test_never_apps_cannot_be_allowed(it, tmp_path):
@@ -52,7 +54,7 @@ def test_never_apps_cannot_be_allowed(it, tmp_path):
     assert not allowed.may(it, "open")
 
 
-@pytest.mark.parametrize("name", ["Notepad", "Calculator", "Word", "Docker Desktop", "File Explorer", "Password Quiz"])
+@pytest.mark.parametrize("name", ["Notepad", "Calculator", "Word", "Docker Desktop", "File Explorer", "Password Quiz", "Run Tracker", "Temple Run 2"])
 def test_ordinary_apps_are_not_refused(name):
     assert not never(app(name))
 

@@ -118,3 +118,22 @@ def test_two_programs_in_system32_are_not_mixed_up():
 def test_two_apps_in_one_folder_are_not_mixed_up():
     word = catalog().find("word")
     assert owns(word, WORD.exe, "") and not owns(word, EXCEL.exe, "")
+
+
+VSCODE = Installed("Visual Studio Code", "vsc", exe=LOCAL + r"\Programs\Microsoft VS Code\Code.exe")
+STUDIO = Installed("Visual Studio 2022", "vs", exe=r"C:\VS\devenv.exe")
+EDGE = Installed("Microsoft Edge", "edge", exe=r"C:\Edge\msedge.exe")
+EDGE_DEV = Installed("Microsoft Edge Dev", "edgedev", exe=r"C:\EdgeDev\msedge.exe")
+
+
+def test_an_installed_app_is_better_than_a_loose_spelling():
+    c = catalog([VSCODE, STUDIO, EDGE, EDGE_DEV])
+    assert c.find("Microsoft Edge Dev").name == "Microsoft Edge Dev"
+    assert c.find("Microsoft Edge").id == "edge"
+    assert c.find("Visual Studio 2022").name == "Visual Studio 2022"
+    assert c.find("Visual Studio") is None  # two fit: ask
+    assert c.find("Microsoft Edg").id == "edge"  # nothing else fits: a loose spelling is fine
+
+
+def test_a_known_app_found_by_part_of_its_name_keeps_its_hints():
+    assert catalog([VSCODE]).find("Studio Code").id == "vscode"

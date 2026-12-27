@@ -211,3 +211,15 @@ async def test_starting_a_task_by_button_is_not_called_done(tmp_path):
     a = gate.propose(server="pc", tool="pc_task", args={}, summary_th="x", details={})
     await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"}))
     assert "ok-result" in session.replies[0] and "เรียบร้อย" not in session.replies[0]
+
+
+async def test_pressing_to_talk_begins_a_turn_at_the_gate(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    question = gate.propose(server="pc_task", tool="press", args={}, summary_th="s", details={}, heard=False)
+    await ctl.start_turn()
+    gate.heard(question)
+    gate.note_user_turn()
+    assert not (await gate.confirm(question.id, decided_by="voice")).ok
+    await ctl.start_turn()
+    gate.note_user_turn()
+    assert (await gate.confirm(question.id, decided_by="voice")).ok

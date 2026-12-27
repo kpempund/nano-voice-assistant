@@ -104,3 +104,18 @@ async def test_a_session_that_refuses_does_not_end_it(rig):
     rig.out.say("b")
     await turns()
     assert [s["instructions"] for s in rig.session.said] == ["b"]
+
+
+async def test_tells_when_the_words_have_been_heard(rig):
+    heard, over = [], asyncio.Event()
+
+    class Speech:
+        wait_for_playout = staticmethod(over.wait)
+
+    rig.session.say = lambda text: Speech()
+    rig.out.speak("ให้ทำไหมครับ", heard=lambda: heard.append(1))
+    await turns()
+    assert heard == []
+    over.set()
+    await turns()
+    assert heard == [1]

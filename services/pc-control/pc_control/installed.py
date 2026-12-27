@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 
 import comtypes.client
 
-from pc_control.apps import App, Start, find_app, key
+from pc_control.apps import App, Start, by_spelling, find_app, key
 
 READ_AGAIN_S = 30.0  # at most this often, when a name is not found
 OFFER_FROM = 0.5
@@ -97,7 +97,7 @@ class Catalog:
         return next((self._app(a) for a in self._installed.all() if a.aumid == app_id), None)
 
     def _find(self, heard: str) -> App | None:
-        if known := find_app(self._known, heard):
+        if known := by_spelling(self._known, heard):
             return self._with_start(known)
         apps, wanted, words = self._installed.all(), key(heard), _words(heard)
         for fits in (
@@ -105,8 +105,13 @@ class Catalog:
             lambda a: bool(words) and words <= _words(a.name),
         ):
             if same := [a for a in apps if fits(a)]:
-                return self._app(same[0]) if len({a.aumid for a in same}) == 1 else None
-        return None
+                if len({a.aumid for a in same}) > 1:
+                    return None
+                known = by_spelling(self._known, same[0].name)
+                return self._with_start(known) if known else self._app(same[0])
+        # a loose spelling comes last: "Microsoft Edge Dev" is close to Edge, but it is another app
+        known = find_app(self._known, heard)
+        return self._with_start(known) if known else None
 
     def close(self, heard: str, limit: int = 5) -> list[str]:
         """Names to offer when find() is unsure."""

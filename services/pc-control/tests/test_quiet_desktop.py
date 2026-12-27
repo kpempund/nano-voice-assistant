@@ -76,10 +76,19 @@ def test_front_comes_back_when_the_app_takes_it(desktop, quiet, two, lock_ignore
 
 def test_a_click_by_the_user_during_hold_is_respected(desktop, quiet, two, lock_ignored, monkeypatch):
     app, _ = two
-    monkeypatch.setattr(quiet, "idle_s", lambda: 0)
+    clicks = iter([False, True])  # before, during
+    monkeypatch.setattr(quiet, "_clicked", lambda: next(clicks))
     with quiet.hold(app.hwnd, settle_s=0.05):
         assert desktop.bring_forward(app.hwnd)
     assert desktop.front_window() == app.hwnd
+
+
+def test_your_window_comes_back_while_you_type_in_it(desktop, quiet, two, lock_ignored, monkeypatch):
+    app, mine = two
+    monkeypatch.setattr(quiet, "idle_s", lambda: 0)
+    with quiet.hold(app.hwnd, settle_s=0.05):
+        assert desktop.bring_forward(app.hwnd)
+    assert desktop.front_window() == mine.hwnd
 
 
 def test_borrow_gives_the_front_back(desktop, quiet, two):

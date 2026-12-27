@@ -154,6 +154,14 @@ class Screen:
         except comtypes.COMError:
             return False
 
+    def rect(self, item: Item) -> tuple[int, int, int, int] | None:
+        """Where it is now, or None when it does not tell."""
+        try:
+            r = item.ref.CurrentBoundingRectangle
+        except comtypes.COMError:
+            return None
+        return (r.left, r.top, r.right, r.bottom) if r.right > r.left and r.bottom > r.top else None
+
     def press(self, item: Item) -> bool:
         try:
             if p := _pattern(item, 10000, U.IUIAutomationInvokePattern):
