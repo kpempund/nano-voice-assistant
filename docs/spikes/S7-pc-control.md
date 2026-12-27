@@ -18,7 +18,18 @@
 | Thai text in the cursor label | **pass** | Pillow with `LeelawUI.ttf` places vowels and tone marks correctly |
 | Capture of an app behind another window | works for Spotify when started with the flag | Without the flag the image was blank |
 
-**Not tested:** any app except Spotify; whether the cursor window ever takes focus (the front window changed during that run, cause unknown); monitors with different scaling; which Claude model suits the worker.
+**Not tested:** any app except Spotify; monitors with different scaling; which Claude model suits the worker.
+
+## Settled since, with `services/pc-control`
+
+Its desktop tests use a small test window, not your apps.
+
+| Question left open | Result |
+|---|---|
+| Does the cursor window take focus? | No. The front window stayed the same on all three monitors, the cursor was in the right place, clicks passed through and captures did not show it. |
+| 20 Thai phrases in a row | 20 of 20 intact, plus one long text. 1,000 characters take about 4 s. |
+| Password field, or a button in focus | Refused; nothing typed |
+| Windows media sessions in a single-threaded COM apartment | Fails with 0x8001010e. The program runs COM multithreaded. |
 
 ## Parts to reuse
 

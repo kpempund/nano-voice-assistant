@@ -52,6 +52,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D19 | Repo | Monorepo: `agent/`, `api/`, `web/`, `services/asr/`, `infra/`. |
 | D20 | Testing | pytest text-mode agent tests (MCP mocked) plus unit tests. Manual voice testing on top. |
 | D21 | Session history | One JSON file per session on disk, served by the API. |
+| D22 | PC control | `services/pc-control`, a small Windows program, opens apps, controls music and volume, and types dictated text, on a fixed list of apps (§6.3). Multi-step work inside an app (`pc_task`) is phase 2. |
 
 ## 4. Architecture
 
@@ -88,6 +89,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google connection status and consent link (the sign-in itself belongs to `workspace-mcp`, §8), health aggregation, session-history listing and reading. SQLite for connections and settings. |
 | `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
 | `services/asr/` | `typhoon-asr-realtime` on NeMo in a CUDA container, behind `serve.py` (WebSocket). Model revision pinned. |
+| `services/pc-control/` | Runs on Windows, not in Docker. MCP server on `127.0.0.1:8091`; the only part that touches Windows apps. Enforces the app list and draws Nano's cursor (§6.3). Optional. |
 | `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
 
 ## 5. Voice pipeline
@@ -266,6 +268,17 @@ Notes from S1b that the loader and gate must handle:
 - **Scaling (D15):** the total allowed tools are counted at startup. Above ~12, a router agent and per-`domain` agents with LiveKit handoffs take over. v1 stays flat.
 - **Elicitation:** subclass `MCPServerHTTP` so the underlying `mcp.ClientSession` gets an `elicitation_callback` that converts the request into a gate pending action (§7). **Undocumented. S1 received no elicitation requests from Google's servers (`send_message` sends immediately), so the confirm gate wraps write tools itself.**
 
+### 6.3 PC control (`services/pc-control`, `agent/nano/pc/`)
+
+Full design: [2026-12-27-computer-use-design.md](superpowers/specs/2026-12-27-computer-use-design.md). Phase 1 is built.
+
+- **One tool, `pc_quick`:** `open_app`, `media` (play, pause, next, previous), `volume`, `type_text`. It is offered only when `NANO_PC_TOKEN` is set. The app list and its Thai spellings come from the Windows program (`apps.yaml`).
+- **Low-risk commands run at once.** Typing asks first, through the gate (§7), if Nano has read mail in the same turn, because mail can carry hidden instructions.
+- **The Windows program enforces the rules,** not the model: apps outside the list, password fields and administrator windows are refused; Enter is never pressed; typing stops if another window comes forward. Esc twice stops typing in any app.
+- **Access:** this machine only, a token of at least 32 characters, and no requests from web pages (Origin and Host checks).
+- **A lost connection is never retried.** Nano says it is not sure the action happened.
+- **Cursor:** a separate teal arrow with a small label. It never takes focus or moves your mouse, and screen captures leave it out.
+
 ## 7. Confirmation gate
 
 The gate is the single mechanism for every side effect. It has two entry points:
@@ -338,7 +351,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 - **Side panels** fold to a one-line summary and remember it (`localStorage`).
   - *System:* CPU, RAM, GPU, VRAM and uptime from `GET /system`, polled every 2.5 s. CPU and RAM are the whole Windows machine's, from `services/host-stats` (a small process on Windows, port 8090); without it the panel leaves them out. Speed is the last turn's release-to-first-audio time.
   - *Next up:* the next 3 events within 7 days from `GET /calendar/upcoming`, polled every minute and after Nano edits the calendar.
-  - *Connections:* LiveKit, Agent, Speech recognition, Google. Healthy is a slowly breathing green dot with no words. Loading, no signal and offline say so, and the last two link to Connections.
+  - *Connections:* LiveKit, Agent, Speech recognition, Google, and PC control once the agent has reported it. Healthy is a slowly breathing green dot with no words. Loading, no signal and offline say so, and the last two link to Connections.
 - **Session:** auto-connects on open, disconnects after 10 min idle or when the tab closes. **New session** resets the context. Transient errors show as toasts. A failed turn also gets a short spoken Thai apology.
 - **Narrow windows (≤ 980 px):** one column: orb, side panels, conversation.
 
@@ -387,12 +400,13 @@ nano-voice-assistant/
 ├── api/                       # FastAPI (uv)
 ├── web/                       # Vite + React (pnpm)
 ├── services/asr/              # Dockerfile, pinned vendored server
+├── services/pc-control/       # Windows program for PC control (uv project)
 ├── infra/docker-compose.yml   # livekit-server, asr, workspace-mcp, agent, api, web
 ├── docs/design.md
 └── .env.example
 ```
 
-**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` (LLM), `PAXA_API_KEY` (TTS), `TOKENME_API_KEY` (optional fallback), `GOOGLE_CLIENT_SECRET_PATH`, `USER_GOOGLE_EMAIL` (both for `workspace-mcp`), `WORKSPACE_MCP_URL` (`http://127.0.0.1:8001/mcp`), `ASR_WS_URL`, `VITE_API_BASE_URL` (the web gets the LiveKit URL from the `POST /token` response, so there is no `VITE_LIVEKIT_URL`).
+**Environment (`.env.example`):** `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY` (LLM), `PAXA_API_KEY` (TTS), `TOKENME_API_KEY` (optional fallback), `GOOGLE_CLIENT_SECRET_PATH`, `USER_GOOGLE_EMAIL` (both for `workspace-mcp`), `WORKSPACE_MCP_URL` (`http://127.0.0.1:8001/mcp`), `ASR_WS_URL`, `NANO_PC_TOKEN` and `NANO_PC_URL` (PC control, optional), `VITE_API_BASE_URL` (the web gets the LiveKit URL from the `POST /token` response, so there is no `VITE_LIVEKIT_URL`).
 
 ## 13. Spikes (do first)
 

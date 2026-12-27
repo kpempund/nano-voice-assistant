@@ -33,6 +33,10 @@ Settings → **Voice** picks the TTS engine; press **New session** to apply it. 
 
 Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It changes how Nano refers to itself and ends sentences, not the voice, so match it to the voice you chose. Press **New session** to apply it.
 
+### PC control (optional)
+
+Nano can open apps, control music and volume, and type dictated text on this Windows PC, with its own cursor. It needs `NANO_PC_TOKEN` in `.env` and a small Windows program running outside Docker: see `services/pc-control/README.md`. Press Esc twice to stop Nano typing.
+
 ### First-time Google consent
 
 Open the Connections screen (once the web app is running) or query the API directly:

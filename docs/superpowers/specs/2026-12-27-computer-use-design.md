@@ -153,13 +153,12 @@ Apps built on a web engine (Spotify, Discord, VS Code, Docker Desktop) keep the 
 ## 5. Nano's cursor
 
 ```
-        ◤
-         ╲   ╭──────────────────────────╮
-             │ นาโน · กำลังค้นหาเพลง        │
-             ╰──────────────────────────╯
+        ◤   ╭───────────────────╮
+            │ กำลังค้นหาเพลง       │
+            ╰───────────────────╯
 ```
 
-A separate teal cursor (`#45d6cf`, the web page's accent) with a small label. It is drawn over everything, clicks pass through it, and it never takes focus. Your own mouse pointer does not move.
+A separate cursor: a solid teal arrow (`#45d6cf`, the web page's accent) without an outline, a small rounded dark label, and a soft shadow. **[You]** Minimal, and the label does not say "นาโน". It is drawn over everything, clicks pass through it, and it never takes focus. Your own mouse pointer does not move.
 
 | Moment | What you see |
 |---|---|
@@ -235,11 +234,13 @@ Checks on this PC, 2026-12-27. Spotify was operated for real; the others were on
 | Music commands | Play, pause and next: each under 10 ms, 4 of 4 |
 | Bringing an app forward | 10 of 10 |
 | Pressing without taking the front | 16 of 16 with the guard |
-| Thai typing | 13 of 13 intact in Spotify; the run stopped before 20 |
-| Separate cursor | About 7 ms a frame, clicks pass through, absent from captures, on one monitor |
+| Thai typing | 13 of 13 intact in Spotify; the run stopped before 20. The finished program: 20 of 20 in the test app |
+| Separate cursor | About 7 ms a frame. Right place, clicks pass through, absent from captures and the front window unchanged on all three monitors |
+| Thai phrases to the right command | 40 phrases, two runs each: Haiku 5.5 39 and 40, Luna 39 and 39 |
+| Agent container to the program | App list works with the token; 401 without or with a wrong one; 403 with a web page's Origin |
 | Docker reaching a Windows program on this machine only | Already used by `host-stats` (`host.docker.internal:8090`) |
 
-**Not tested:** Discord, LINE, VS Code and Cursor beyond reading; the cursor on every monitor; the worker's model.
+**Not tested:** Discord, LINE, VS Code and Cursor beyond reading; opening the real apps with the finished program; commands by voice, and so the 2 s target; the worker's model.
 
 ## 10. Order of work
 
