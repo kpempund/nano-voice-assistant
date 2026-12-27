@@ -1,0 +1,61 @@
+# The only apps Nano may touch. To add one, copy a block; `process` is its name in Task Manager.
+# `start` is either `aumid` (Store apps) or `exe`. `type: false` means open only.
+apps:
+  spotify:
+    name: Spotify
+    thai: [สปอติฟาย, สปอทิฟาย, สปอตติฟาย]
+    process: Spotify.exe
+    start:
+      aumid: SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify
+      args: --force-renderer-accessibility # without it Spotify hides its buttons and fields (spike S7)
+    type: true
+  discord:
+    name: Discord
+    thai: [ดิสคอร์ด, ดิสคอด]
+    process: Discord.exe
+    start:
+      exe: '%LOCALAPPDATA%\Discord\Update.exe'
+      args: --processStart Discord.exe
+    type: true
+  line:
+    name: LINE
+    thai: [ไลน์]
+    process: LINE.exe
+    start:
+      aumid: LINE_x486b4ff3yryg!LINE
+    type: true
+  vscode:
+    name: VS Code
+    thai: [วีเอสโค้ด, วีเอสโคด, วิชวลสตูดิโอโค้ด]
+    process: Code.exe
+    start:
+      exe: '%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe'
+    type: true
+  cursor:
+    name: Cursor
+    thai: [เคอร์เซอร์, เคอเซอร์]
+    process: Cursor.exe
+    start:
+      exe: '%LOCALAPPDATA%\Programs\cursor\Cursor.exe'
+    type: true
+  docker:
+    name: Docker Desktop
+    thai: [ด็อกเกอร์, ดอกเกอร์]
+    process: Docker Desktop.exe
+    start:
+      exe: 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+    type: false
+  chrome:
+    name: Chrome
+    thai: [โครม, กูเกิลโครม]
+    process: chrome.exe
+    start:
+      exe: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+    type: false
+  edge:
+    name: Edge
+    thai: [เอดจ์, เอจ]
+    process: msedge.exe
+    start:
+      exe: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+    type: false
