@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 MEDIA_COMMANDS = ("play", "pause", "next", "previous")
 VOLUME_COMMANDS = ("up", "down", "mute", "unmute", "set")
+ALLOW = "_allow"  # in a gate action only: what your yes allows. Never comes from the model.
 FILLER = "สักครู่ครับ"
 FILLER_DELAY_S = 1.2
 
@@ -36,11 +37,12 @@ MESSAGES = {
     "offline": "โปรแกรมควบคุมคอมไม่ได้เปิดอยู่ครับ",
     "uncertain": "การเชื่อมต่อหลุดระหว่างทำ ไม่แน่ใจว่าสำเร็จไหม ให้ผู้ใช้ดูที่จอ ห้ามทำซ้ำเอง",
     "nothing_playing": "ตอนนี้ไม่มีเพลงให้สั่งครับ",
-    "unknown_app": "แอปนี้ไม่อยู่ในรายการที่อนุญาตครับ",
+    "unknown_app": "ไม่พบแอปนี้ในเครื่องครับ",
+    "never_app": "แอปนี้ควบคุมให้ไม่ได้ครับ เพื่อความปลอดภัย",
+    "needs_ok": "ยังไม่ได้อนุญาตให้ใช้ {app} ครับ ให้ผู้ใช้สั่งอีกครั้ง",
     "not_installed": "เปิด {app} ไม่สำเร็จครับ",
     "open_timeout": "สั่งเปิด {app} แล้ว แต่ยังไม่ขึ้นมา อาจยังเปิดไม่เสร็จ ให้ผู้ใช้รอดูที่จอครับ",
     "front_refused": "Windows ไม่ให้เอา {app} ขึ้นมาข้างหน้า ให้ผู้ใช้กดที่แถบงานครับ",
-    "cannot_type": "แอปนี้เปิดได้อย่างเดียว พิมพ์ให้ไม่ได้ครับ",
     "not_running": "{app} ยังไม่ได้เปิดครับ",
     "no_text_field": "ไม่เห็นช่องพิมพ์ใน {app} ให้ผู้ใช้คลิกช่องที่ต้องการก่อนครับ",
     "password_field": "ช่องนี้เป็นช่องรหัสผ่าน พิมพ์ให้ไม่ได้ครับ",
@@ -49,6 +51,7 @@ MESSAGES = {
     "keys_held": "มีปุ่มถูกกดค้างอยู่ ให้ผู้ใช้ปล่อยปุ่มก่อนครับ",
     "stopped": "หยุดแล้วครับ",
 }
+CLOSE = "ไม่พบแอปชื่อนี้ ที่ชื่อใกล้เคียงคือ {close} ให้ถามผู้ใช้ว่าแอปไหน ห้ามเลือกเอง"
 PARTLY = "หยุดพิมพ์กลางคัน พิมพ์ไปแล้ว {typed} ตัวอักษรครับ ห้ามพิมพ์ซ้ำตั้งแต่ต้น"
 FAILED = "ทำไม่สำเร็จครับ"
 
@@ -124,6 +127,29 @@ def _loggable(tool: str, args: dict) -> dict:
     return shown
 
 
+def explain(result: dict, polite: Callable[[str], str]) -> str:
+    """What to tell the model about a refusal."""
+    if close := result.get("close"):
+        return CLOSE.format(close=", ".join(close))
+    words = PARTLY if result.get("typed") else MESSAGES.get(result.get("code", ""), FAILED)
+    return polite(words).format(app=result.get("app", "แอปนี้"), typed=result.get("typed"))
+
+
+async def ask_to_allow(deps: PcDeps, app: str, use: str, *, tool: str, args: dict, summary: str) -> str | None:
+    """The question to put to the user, when this app was never allowed; None when nothing stands in the way."""
+    try:
+        found = await deps.link.call("find_app", {"app": app, "use": use})
+    except McpUnavailable:
+        return None  # the action itself will say so
+    if found.get("code") != "needs_ok":
+        return None
+    action = deps.gate.propose(
+        server="pc", tool=tool, args={**args, ALLOW: {"id": found["id"], "use": use}},
+        summary_th=summary.format(app=found["app"]), details={"app": found["app"]})
+    await deps.events.confirm(action)
+    return f"รอการยืนยัน (action_id={action.id}): {action.summary_th} เป็นครั้งแรก ถามผู้ใช้ว่าอนุญาตไหม"
+
+
 async def _perform(deps: PcDeps, tool: str, args: dict) -> tuple[bool, str]:
     """Do it, show it, log it. Returns whether it worked and what to tell the model."""
     step = "_".join(["pc", tool, *([args["command"]] if "command" in args else [])])
@@ -147,8 +173,7 @@ async def _perform(deps: PcDeps, tool: str, args: dict) -> tuple[bool, str]:
         details = [f"{k}={v}" for k, v in result.items() if k not in ("ok", "code")]
         message = " ".join(["ทำแล้ว", *details])
     else:
-        words = PARTLY if result.get("typed") else MESSAGES.get(code, FAILED)
-        message = deps.polite(words).format(app=result.get("app", "แอปนี้"), typed=result.get("typed"))
+        message = explain(result, deps.polite)
     deps.log().add_tool_call(
         server="pc", tool="pc_quick", args=_loggable(tool, args), result_chars=len(message), ms=ms)
     await deps.events.tool_call(step, "done" if ok else "error")
@@ -158,7 +183,10 @@ async def _perform(deps: PcDeps, tool: str, args: dict) -> tuple[bool, str]:
 def make_pc_executor(deps: PcDeps) -> Executor:
     async def execute(action: PendingAction) -> str:
         # Only reachable through Gate.confirm (PENDING -> EXECUTING).
-        ok, message = await _perform(deps, action.tool, action.args)
+        args = dict(action.args)
+        if allow := args.pop(ALLOW, None):
+            await deps.link.call("allow_app", allow)
+        ok, message = await _perform(deps, action.tool, args)
         if not ok:
             raise GateFailure(message)
         return message
@@ -169,9 +197,9 @@ def make_pc_executor(deps: PcDeps) -> Executor:
 def _schema(apps: list[PcApp]) -> dict:
     lines = [DESCRIPTION]
     if apps:
-        lines.append("แอปที่ใช้ได้: " + ", ".join(
-            f"{a.id} ({a.thai[0] if a.thai else a.name}){'' if a.can_type else ' เปิดได้อย่างเดียว'}" for a in apps)
-            + "\nแอปอื่นนอกรายการนี้เปิดไม่ได้ ให้บอกผู้ใช้ตรงๆ ห้ามเปิดแอปอื่นแทน")
+        lines.append("คำเรียกภาษาไทย: " + ", ".join(f"{a.id} ({a.thai[0] if a.thai else a.name})" for a in apps))
+    lines.append("แอปอื่นที่ติดตั้งในเครื่องก็ใช้ได้ ใส่ชื่อภาษาอังกฤษตามที่ Windows แสดง เช่น Notepad, Calculator "
+                 "ถ้าไม่พบให้บอกผู้ใช้ตรงๆ ห้ามเปิดแอปอื่นแทน")
     return {
         "name": "pc_quick",
         "description": "\n".join(lines),
@@ -180,7 +208,7 @@ def _schema(apps: list[PcApp]) -> dict:
             "properties": {
                 "action": {"type": "string", "enum": ["open_app", "media", "volume", "type_text"]},
                 # not an enum: forced to choose, a model opens VS Code when asked for Notepad
-                "app": {"type": "string", "description": "แอปที่ผู้ใช้บอก ถ้าอยู่ในรายการให้ใช้ชื่อในรายการ"},
+                "app": {"type": "string", "description": "แอปที่ผู้ใช้บอก ชื่อในรายการข้างบน หรือชื่อภาษาอังกฤษของแอปอื่น"},
                 "command": {"type": "string", "enum": [*MEDIA_COMMANDS, *VOLUME_COMMANDS]},
                 "level": {"type": "integer", "description": "0 ถึง 100 ใช้กับ command=set เท่านั้น"},
                 "text": {"type": "string", "description": "ข้อความที่จะพิมพ์ ตามที่ผู้ใช้พูด"},
@@ -203,6 +231,10 @@ def build_pc_tools(deps: PcDeps) -> list[RawFunctionTool]:
             await deps.events.confirm(action)
             return (f"รอการยืนยัน (action_id={action.id}): {action.summary_th} "
                     "ทวนข้อความให้ผู้ใช้สั้นๆ แล้วถามว่ายืนยันไหม")
+        if "app" in args and args["app"] not in names:
+            question = await ask_to_allow(deps, args["app"], "open", tool=tool, args=args, summary="ให้ Nano ใช้แอป {app}")
+            if question:
+                return question
         async with ctx.with_filler(deps.polite(FILLER), delay=FILLER_DELAY_S):
             return (await _perform(deps, tool, args))[1]
 

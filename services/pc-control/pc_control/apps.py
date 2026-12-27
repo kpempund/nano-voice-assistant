@@ -33,7 +33,6 @@ class App:
     aumid: str = ""
     neighbours: frozenset[str] = frozenset()  # programs that belong to other apps
     # hints; everything must work without them
-    can_type: bool = True
     quiet: bool = False  # its fields take text while another window is in front
     chat: bool = False
 
@@ -52,7 +51,7 @@ def _parse(app_id: str, raw: dict) -> App:
     return App(
         id=app_id, name=str(raw["name"]), thai=tuple(raw.get("thai") or ()),
         start=Start(**(raw.get("start") or {})), process=str(raw.get("process", "")),
-        can_type=bool(raw.get("type", True)), quiet=bool(raw.get("quiet")), chat=bool(raw.get("chat")),
+        quiet=bool(raw.get("quiet")), chat=bool(raw.get("chat")),
     )
 
 

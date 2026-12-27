@@ -35,14 +35,11 @@ apps:
     name: Docker Desktop
     thai: [ด็อกเกอร์, ดอกเกอร์]
     process: Docker Desktop.exe
-    type: false
   chrome:
     name: Chrome
     thai: [โครม, กูเกิลโครม, Google Chrome]
     process: chrome.exe
-    type: false
   edge:
     name: Edge
     thai: [เอดจ์, เอจ, Microsoft Edge]
     process: msedge.exe
-    type: false

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from pc_control.actions import Actions
+from pc_control.allowed import Allowed
 from pc_control.apps import load_apps
 from pc_control.desktop import Focus, Window
 from pc_control.installed import Catalog, InstalledApps
@@ -47,9 +48,19 @@ class FakeVolume:
         self.muted = muted
 
 
-def actions(**parts):
+class InMemory(Allowed):
+    """Permissions that are not written anywhere."""
+
+    def __init__(self, **apps):
+        self._apps = apps
+
+    def _save(self):
+        pass
+
+
+def actions(installed_apps=(), **parts):
     clock = getattr(parts.get("desktop"), "clock", None) or FakeClock()
-    return Actions(apps=Catalog(APPS, installed()), clock=clock, sleep=clock.sleep, **parts)
+    return Actions(apps=Catalog(APPS, installed(installed_apps)), allowed=InMemory(), clock=clock, sleep=clock.sleep, **parts)
 
 
 class FakeClock:
@@ -105,6 +116,9 @@ class FakeDesktop:
 
     def front_process(self):
         return self.front
+
+    def program(self, hwnd):
+        return ""
 
     def front_window(self):
         return self.front_hwnd

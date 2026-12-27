@@ -229,6 +229,10 @@ class Desktop:
         except (comtypes.COMError, OSError):
             return None
 
+    def program(self, hwnd: int) -> str:
+        """The full path of the program that owns a window."""
+        return process_path(_pid(hwnd))
+
     def is_admin(self, hwnd: int) -> bool:
         """True also when Windows will not say: that happens for windows above our own rights."""
         process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, _pid(hwnd))

@@ -45,16 +45,18 @@ async def test_list_apps(open_session):
         out = body(await session.call_tool("list_apps", {}))
     assert out["ok"] is True
     assert out["apps"][0] == {
-        "id": "spotify", "name": "Spotify", "thai": ["สปอติฟาย", "สปอทิฟาย", "สปอตติฟาย"], "can_type": True,
+        "id": "spotify", "name": "Spotify", "thai": ["สปอติฟาย", "สปอทิฟาย", "สปอตติฟาย"],
     }
 
 
 async def test_each_tool_reaches_its_action(open_session, fake_actions):
     async with open_session() as session:
-        for name, args in [("open_app", {"app": "line"}), ("media", {"command": "pause"}),
+        for name, args in [("find_app", {"app": "line", "use": "task"}), ("allow_app", {"id": "x", "use": "open"}),
+                           ("open_app", {"app": "line"}), ("media", {"command": "pause"}),
                            ("volume", {"command": "set", "level": 30}), ("type_text", {"app": "line", "text": "ก"})]:
             assert body(await session.call_tool(name, args)) == {"ok": True, "code": "ok"}
     assert fake_actions.calls == [
+        ("find_app", "line", "task"), ("allow_app", "x", "open"),
         ("open_app", "line"), ("media", "pause"), ("volume", "set", 30), ("type_text", "line", "ก")]
 
 

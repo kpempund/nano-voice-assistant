@@ -91,6 +91,11 @@ class Catalog:
             found = self._find(heard)
         return found
 
+    def by_id(self, app_id: str) -> App | None:
+        if app_id in self._known:
+            return self._with_start(self._known[app_id])
+        return next((self._app(a) for a in self._installed.all() if a.aumid == app_id), None)
+
     def _find(self, heard: str) -> App | None:
         if known := find_app(self._known, heard):
             return self._with_start(known)

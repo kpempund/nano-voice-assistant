@@ -12,6 +12,7 @@ import uvicorn
 from dotenv import dotenv_values
 
 from pc_control.actions import Actions
+from pc_control.allowed import Allowed
 from pc_control.apps import load_apps
 from pc_control.desktop import Desktop
 from pc_control.installed import Catalog, InstalledApps
@@ -59,7 +60,7 @@ def main() -> None:
         stop = StopFlag()
         EscWatcher(stop).start()
         actions = Actions(
-            apps=apps, desktop=Desktop(), media=Media(), volume=Volume(), keyboard=Keyboard(),
+            apps=apps, allowed=Allowed(REPO / "data" / "pc-apps.json"), desktop=Desktop(), media=Media(), volume=Volume(), keyboard=Keyboard(),
             cursor=Overlay(), stop=stop,
         )
         serve(build_app(actions, apps=known, token=token, port=PORT), PORT)

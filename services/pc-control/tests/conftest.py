@@ -1,3 +1,4 @@
+import re
 import socket
 import threading
 import time
@@ -10,6 +11,7 @@ import uvicorn
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from pc_control import allowed
 from pc_control.apps import load_apps
 from pc_control.result import Result
 from pc_control.server import build_app
@@ -34,6 +36,12 @@ class FakeActions:
             self.block.wait(5)
         return Result(True)
 
+    def find_app(self, app, use):
+        return self._do("find_app", app, use)
+
+    def allow_app(self, app_id, use):
+        return self._do("allow_app", app_id, use)
+
     def open_app(self, app):
         return self._do("open_app", app)
 
@@ -50,6 +58,14 @@ class FakeActions:
         self.cancelled.set()
         if self.block:
             self.block.set()
+
+
+@pytest.fixture(autouse=True)
+def the_test_app_is_no_terminal(request, monkeypatch):
+    """The test app is a window made by PowerShell, which Nano may otherwise never touch."""
+    if request.node.get_closest_marker("desktop"):
+        monkeypatch.setattr(allowed, "_NEVER_PROGRAMS", frozenset())
+        monkeypatch.setattr(allowed, "_NEVER_NAMES", re.compile("$^"))
 
 
 @pytest.fixture

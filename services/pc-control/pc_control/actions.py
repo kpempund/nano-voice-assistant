@@ -8,6 +8,7 @@ import time
 import unicodedata
 from collections.abc import Callable
 
+from pc_control.allowed import USES, Allowed, never
 from pc_control.apps import App
 from pc_control.cursor import Cursor, NullCursor
 from pc_control.installed import Catalog
@@ -38,6 +39,7 @@ class Actions:
         self,
         *,
         apps: Catalog,
+        allowed: Allowed,
         desktop=None,
         media=None,
         volume=None,
@@ -48,6 +50,7 @@ class Actions:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._apps = apps
+        self._allowed = allowed
         self._desktop = desktop
         self._clock = clock
         self._sleep = sleep
@@ -117,10 +120,39 @@ class Actions:
         self._show("toast", "ปิดเสียง" if wants_mute else f"{'เปิดเสียง' if command == 'unmute' else 'เสียง'} {target}%")
         return Result(True, data={"level": target, "muted": wants_mute})
 
-    def open_app(self, app: str) -> Result:
+    def find_app(self, app: str, use: str) -> Result:
+        """Which app that is, and whether you allowed it. Touches nothing."""
+        if use not in USES:
+            return refused("bad_command")
+        known, problem = self.look_up(app, use)
+        return problem or Result(True, data={"app": known.name, "id": known.id})
+
+    def look_up(self, app: str, use: str) -> tuple[App | None, Result | None]:
         known = self._apps.find(app)
         if known is None:
+            return None, refused("unknown_app", close=self._apps.close(app))
+        if never(known):
+            return known, refused("never_app", app=known.name)
+        if not self._allowed.may(known, use):
+            return known, refused("needs_ok", app=known.name, id=known.id)
+        return known, None
+
+    def allow_app(self, app_id: str, use: str) -> Result:
+        """Only after you said yes: the agent's gate calls this, the model cannot."""
+        known = self._apps.by_id(app_id)
+        if known is None:
             return refused("unknown_app")
+        if use not in USES:
+            return refused("bad_command")
+        if never(known):
+            return refused("never_app", app=known.name)
+        self._allowed.allow(known, use)
+        return Result(True, data={"app": known.name})
+
+    def open_app(self, app: str) -> Result:
+        known, problem = self.look_up(app, "open")
+        if problem:
+            return problem
         self._stop.clear()
         windows = self._desktop.windows_of(known)
         started = not windows
@@ -158,6 +190,8 @@ class Actions:
 
     def _to_front(self, app: App, hwnd: int) -> Result | None:
         """None when it worked."""
+        if never(app, self._desktop.program(hwnd)):
+            return refused("never_app", app=app.name)
         if self._desktop.is_admin(hwnd):
             return refused("admin_window", app=app.name)
         if not self._desktop.bring_forward(hwnd):
@@ -170,11 +204,9 @@ class Actions:
         self._stop.set()
 
     def type_text(self, app: str, text: str) -> Result:
-        known = self._apps.find(app)
-        if known is None:
-            return refused("unknown_app")
-        if not known.can_type:
-            return refused("cannot_type", app=known.name)
+        known, problem = self.look_up(app, "open")
+        if problem:
+            return problem
         text = clean_text(text)
         if not text:
             return refused("empty")

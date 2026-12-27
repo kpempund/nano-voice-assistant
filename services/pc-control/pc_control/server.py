@@ -23,6 +23,8 @@ logging.getLogger("mcp").setLevel(logging.WARNING)  # its debug lines include th
 
 
 class ActionSet(Protocol):
+    def find_app(self, app: str, use: str) -> Result: ...
+    def allow_app(self, app_id: str, use: str) -> Result: ...
     def open_app(self, app: str) -> Result: ...
     def media(self, command: str) -> Result: ...
     def volume(self, command: str, level: int | None = None) -> Result: ...
@@ -77,10 +79,20 @@ def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int
 
     @server.tool()
     def list_apps() -> str:
-        """Apps this program may touch."""
+        """Apps with Thai spellings. Every other installed app can be used by its name."""
         return json.dumps({"ok": True, "code": "ok", "apps": [
-            {"id": a.id, "name": a.name, "thai": list(a.thai), "can_type": a.can_type} for a in apps.values()
+            {"id": a.id, "name": a.name, "thai": list(a.thai)} for a in apps.values()
         ]}, ensure_ascii=False)
+
+    @server.tool()
+    async def find_app(app: str, use: str) -> str:
+        """Which app that is, and whether it may be used to "open" (and type) or for a "task"."""
+        return await run(windows, "find_app", actions.find_app, app, use)
+
+    @server.tool()
+    async def allow_app(id: str, use: str) -> str:
+        """Remember that the user allowed this app."""
+        return await run(windows, "allow_app", actions.allow_app, id, use)
 
     @server.tool()
     async def open_app(app: str) -> str:

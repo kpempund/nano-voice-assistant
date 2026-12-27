@@ -90,7 +90,7 @@ def test_windows_blocking_the_keys_is_a_failure():
 
 
 @pytest.mark.parametrize("app,text,code", [
-    ("chrome", "ก", "cannot_type"), ("docker", "ก", "cannot_type"), ("powershell", "ก", "unknown_app"),
+    ("powershell", "ก", "unknown_app"),
     ("vscode", "ก" * 1001, "too_long"), ("vscode", " \n ", "empty")])
 def test_refusals_touch_nothing(app, text, code):
     k, d = FakeKeyboard(), FakeDesktop()

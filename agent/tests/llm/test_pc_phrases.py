@@ -27,10 +27,10 @@ AT_ONCE = 5
 NEEDED = 38
 
 APPS = [
-    PcApp("spotify", "Spotify", ("สปอติฟาย",), True), PcApp("discord", "Discord", ("ดิสคอร์ด",), True),
-    PcApp("line", "LINE", ("ไลน์",), True), PcApp("vscode", "VS Code", ("วีเอสโค้ด",), True),
-    PcApp("cursor", "Cursor", ("เคอร์เซอร์",), True), PcApp("docker", "Docker Desktop", ("ด็อกเกอร์",), False),
-    PcApp("chrome", "Chrome", ("โครม",), False), PcApp("edge", "Edge", ("เอดจ์",), False),
+    PcApp("spotify", "Spotify", ("สปอติฟาย",)), PcApp("discord", "Discord", ("ดิสคอร์ด",)),
+    PcApp("line", "LINE", ("ไลน์",)), PcApp("vscode", "VS Code", ("วีเอสโค้ด",)),
+    PcApp("cursor", "Cursor", ("เคอร์เซอร์",)), PcApp("docker", "Docker Desktop", ("ด็อกเกอร์",)),
+    PcApp("chrome", "Chrome", ("โครม",)), PcApp("edge", "Edge", ("เอดจ์",)),
 ]
 
 

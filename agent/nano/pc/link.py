@@ -17,15 +17,16 @@ from nano.ui_events import UiEvents
 log = logging.getLogger(__name__)
 
 PROBE_S = 1.0
-ACTIONS = ("open_app", "media", "volume", "type_text")
+ACTIONS = ("open_app", "media", "volume", "type_text", "allow_app")
 
 
 @dataclass(frozen=True)
 class PcApp:
+    """An app with Thai spellings. Every other installed app can be used too, by its name."""
+
     id: str
     name: str
     thai: tuple[str, ...]
-    can_type: bool
 
 
 class PcLink:
@@ -36,7 +37,7 @@ class PcLink:
         self._online: bool | None = None
         self._client = McpClient(McpServerConfig(
             name="pc", url=url,
-            tools=dict.fromkeys(("list_apps", *ACTIONS), "pc"),
+            tools=dict.fromkeys(("list_apps", "find_app", *ACTIONS), "pc"),
             write_tools=frozenset(ACTIONS),  # never sent twice
             result_max_chars={"pc": 600}, ui_cards={},
             headers={"Authorization": f"Bearer {token}"},
@@ -50,7 +51,7 @@ class PcLink:
             log.debug("pc-control unavailable: %s", exc)
             await self._set_online(False)
             return False
-        self.apps = [PcApp(a["id"], a["name"], tuple(a["thai"]), a["can_type"]) for a in found]
+        self.apps = [PcApp(a["id"], a["name"], tuple(a["thai"])) for a in found]
         await self._set_online(True)
         return True
 

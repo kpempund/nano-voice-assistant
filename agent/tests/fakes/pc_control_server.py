@@ -5,8 +5,8 @@ import json
 from mcp.server.mcpserver import MCPServer
 
 APPS = [
-    {"id": "spotify", "name": "Spotify", "thai": ["สปอติฟาย"], "can_type": True},
-    {"id": "chrome", "name": "Chrome", "thai": ["โครม"], "can_type": False},
+    {"id": "spotify", "name": "Spotify", "thai": ["สปอติฟาย"]},
+    {"id": "chrome", "name": "Chrome", "thai": ["โครม"]},
 ]
 
 

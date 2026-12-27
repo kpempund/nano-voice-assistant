@@ -15,7 +15,7 @@ from nano.speech_style import polite
 from nano.tools import route_executors
 from nano.ui_events import UiEvents
 
-APPS = [PcApp("vscode", "VS Code", ("วีเอสโค้ด",), True), PcApp("chrome", "Chrome", ("โครม",), False)]
+APPS = [PcApp("vscode", "VS Code", ("วีเอสโค้ด",)), PcApp("chrome", "Chrome", ("โครม",))]
 
 
 class FakeLink:
@@ -23,9 +23,15 @@ class FakeLink:
         self.apps = apps
         self.calls = []
         self.answer = {"ok": True, "code": "ok"}
+        self.needs_ok = None  # an app you have not allowed yet: its id
 
     async def call(self, tool, args):
         self.calls.append((tool, args))
+        if tool == "allow_app":
+            self.needs_ok = None
+            return {"ok": True, "code": "ok"}
+        if self.needs_ok:
+            return {"ok": False, "code": "needs_ok", "app": "Notepad", "id": self.needs_ok}
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -189,13 +195,59 @@ def test_the_model_sees_the_app_list(env):
     schema = get_raw_function_info(env.tool).raw_schema
     assert "enum" not in schema["parameters"]["properties"]["app"]  # see quick.py
     assert "vscode (วีเอสโค้ด)" in schema["description"]
-    assert "chrome (โครม) เปิดได้อย่างเดียว" in schema["description"]
+    assert "chrome (โครม)" in schema["description"] and "Notepad" in schema["description"]
 
 
 def test_without_an_app_list_the_tool_is_still_there(env):
     env.deps.link.apps = []
     schema = get_raw_function_info(build_pc_tools(env.deps)[0]).raw_schema
-    assert "แอปที่ใช้ได้" not in schema["description"]
+    assert "คำเรียกภาษาไทย" not in schema["description"]
+
+
+async def test_a_new_app_goes_through_the_gate(env):
+    env.link.needs_ok = "MS.Notepad!App"
+    out = await run(env, action="open_app", app="Notepad")
+    assert out.startswith("รอการยืนยัน (action_id=")
+    assert env.gate.current.summary_th == "ให้ Nano ใช้แอป Notepad"
+    env.gate.note_user_turn()
+    outcome = await env.gate.confirm(env.gate.current.id, decided_by="voice")
+    assert outcome.ok and outcome.action.result.startswith("ทำแล้ว")
+    assert env.link.calls == [
+        ("find_app", {"app": "Notepad", "use": "open"}),
+        ("allow_app", {"id": "MS.Notepad!App", "use": "open"}), ("open_app", {"app": "Notepad"})]
+
+
+async def test_the_question_is_not_shown_as_a_failure(env):
+    env.link.needs_ok = "x"
+    await run(env, action="open_app", app="Notepad")
+    assert [e["type"] for e in env.sent] == ["confirm"]
+
+
+async def test_a_known_app_costs_no_extra_question_to_the_program(env):
+    await run(env, action="open_app", app="vscode")
+    assert [c[0] for c in env.link.calls] == ["open_app"]
+
+
+async def test_no_leaves_it_closed(env):
+    env.link.needs_ok = "x"
+    await run(env, action="type_text", app="Notepad", text="ก")
+    env.gate.cancel(env.gate.current.id, decided_by="voice")
+    assert [c[0] for c in env.link.calls] == ["find_app"]
+
+
+async def test_the_model_cannot_allow_an_app(env):
+    with pytest.raises(ToolError):
+        await run(env, action="allow_app", id="x", app="x")
+    await run(env, action="open_app", app="Notepad", _allow={"id": "x", "use": "task"})
+    assert env.link.calls[1:] == [("open_app", {"app": "Notepad"})]
+
+
+async def test_close_names_are_offered(env):
+    env.link.answer = {"ok": False, "code": "unknown_app", "close": ["Notepad", "Notepad++"]}
+    out = await run(env, action="open_app", app="notepat")
+    assert "Notepad, Notepad++" in out and "ถามผู้ใช้" in out
+    env.link.answer = {"ok": False, "code": "unknown_app", "close": []}
+    assert "ไม่พบแอป" in await run(env, action="open_app", app="zzz")
 
 
 async def test_fixed_lines_follow_the_chosen_particle(env):

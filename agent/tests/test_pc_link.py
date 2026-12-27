@@ -78,8 +78,8 @@ async def eventually(check, seconds=5):
 async def test_refresh_reads_the_apps_and_reports_health(host, link, events):
     host.start()
     assert await link.refresh() is True
-    assert [(a.id, a.name, a.thai, a.can_type) for a in link.apps] == [
-        ("spotify", "Spotify", ("สปอติฟาย",), True), ("chrome", "Chrome", ("โครม",), False)]
+    assert [(a.id, a.name, a.thai) for a in link.apps] == [
+        ("spotify", "Spotify", ("สปอติฟาย",)), ("chrome", "Chrome", ("โครม",))]
     assert events.last_health["pc"] == {"component": "pc", "ok": True, "detail": ""}
 
 

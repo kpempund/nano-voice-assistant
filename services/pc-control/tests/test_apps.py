@@ -22,17 +22,13 @@ def test_anything_else_is_unknown(heard):
     assert find_app(APPS, heard) is None
 
 
-def test_typing_is_off_for_browsers_and_docker():
-    assert {a.id for a in APPS.values() if not a.can_type} == {"docker", "chrome", "edge"}
-
-
 def write(tmp_path, text):
     p = tmp_path / "apps.yaml"
     p.write_text(text, encoding="utf-8")
     return p
 
 
-ONE = "  {id}:\n    name: {id}\n    thai: [{thai}]\n    process: {id}.exe\n    start: {{exe: 'c:/{id}.exe'}}\n    type: false\n"
+ONE = "  {id}:\n    name: {id}\n    thai: [{thai}]\n    process: {id}.exe\n    start: {{exe: 'c:/{id}.exe'}}\n"
 
 
 def test_a_missing_name_names_the_app_and_the_field(tmp_path):
