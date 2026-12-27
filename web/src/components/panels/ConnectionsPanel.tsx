@@ -5,11 +5,20 @@ import { mergeHealth, type PillName, type PillStatus } from "@/agent/health"
 import { useNano } from "@/session/NanoSessionProvider"
 import { Panel } from "./Panel"
 
-const SERVICES: { name: PillName; label: string; ok: string; down: string }[] = [
+interface Service {
+  name: PillName
+  label: string
+  ok: string
+  down: string
+  help?: string // shown instead of a link: nothing on the Connections page fixes it
+}
+
+const SERVICES: Service[] = [
   { name: "livekit", label: "LiveKit", ok: "Connected", down: "Offline" },
   { name: "agent", label: "Agent", ok: "Ready", down: "Offline" },
   { name: "asr", label: "Speech recognition", ok: "Ready", down: "Offline" },
   { name: "google", label: "Google", ok: "Connected", down: "Sign in" },
+  { name: "pc", label: "PC control", ok: "Online", down: "Offline", help: "Start services/pc-control on this PC" },
 ]
 const WORST_FIRST: PillStatus[] = ["down", "warn", "unknown"]
 
@@ -26,9 +35,11 @@ export function ConnectionsPanel() {
     agentHealth ?? {},
   )
 
-  const troubled = SERVICES.filter((s) => pills[s.name].status !== "ok").length
-  const worst = WORST_FIRST.find((st) => SERVICES.some((s) => pills[s.name].status === st)) ?? "ok"
-  const note = troubled ? `${troubled} of ${SERVICES.length} need attention` : "All connected"
+  // PC control is optional: no row until the agent reports it
+  const services = SERVICES.filter((s) => s.name !== "pc" || pills.pc.status !== "unknown")
+  const troubled = services.filter((s) => pills[s.name].status !== "ok").length
+  const worst = WORST_FIRST.find((st) => services.some((s) => pills[s.name].status === st)) ?? "ok"
+  const note = troubled ? `${troubled} of ${services.length} need attention` : "All connected"
 
   return (
     <Panel
@@ -43,15 +54,17 @@ export function ConnectionsPanel() {
       }
     >
       <ul>
-        {SERVICES.map(({ name, label, ok, down }) => {
+        {services.map(({ name, label, ok, down, help }) => {
           const { status, detail } = pills[name]
           return (
-            <li key={name} title={status === "ok" ? ok : detail || undefined}>
+            <li key={name} title={status === "ok" ? ok : help || detail || undefined}>
               <span className="name">{label}</span>
               {status === "ok" ? (
                 <span className="sr-only">{ok}</span>
               ) : status === "warn" ? (
                 <span className="why">Loading</span>
+              ) : help ? (
+                <span className="why">{down}</span>
               ) : (
                 <Link to="/connections" className="why link" aria-label={`${label}: ${status === "down" ? down : "No signal"}`}>
                   {status === "down" ? down : "No signal"}

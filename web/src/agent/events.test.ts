@@ -65,3 +65,8 @@ test("rejects wrong version, unknown type, bad json, bad field types", () => {
     expect(warn, text).toHaveBeenCalledTimes(1)
   }
 })
+
+test("a pc health event is accepted", () => {
+  const ev = { v: 1, type: "health", component: "pc", ok: true, detail: "" }
+  expect(parseNanoEvent(JSON.stringify(ev))).toEqual(ev)
+})

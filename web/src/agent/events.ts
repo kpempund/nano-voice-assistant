@@ -1,7 +1,7 @@
 export type ToolStatus = "running" | "done" | "error"
 export type CardKind = "events" | "emails"
 export type ConfirmUpdateState = "EXECUTING" | "DONE" | "FAILED" | "CANCELLED"
-export type HealthComponent = "asr" | "google" | "llm" | "tts"
+export type HealthComponent = "asr" | "google" | "llm" | "tts" | "pc"
 
 export interface ConfirmActionPayload {
   id: string
@@ -80,7 +80,7 @@ function build(o: Obj): NanoEvent | null {
         }
       return null
     case "health":
-      if (oneOf(o.component, ["asr", "google", "llm", "tts"] as const) && typeof o.ok === "boolean" && isStr(o.detail))
+      if (oneOf(o.component, ["asr", "google", "llm", "tts", "pc"] as const) && typeof o.ok === "boolean" && isStr(o.detail))
         return { v: 1, type: "health", component: o.component, ok: o.ok, detail: o.detail }
       return null
     case "error":

@@ -152,3 +152,10 @@ test("manage_event by id falls back to event_id as title", () => {
   expect(screen.getByText("evt123")).toBeInTheDocument()
   expect(screen.queryByText("Location")).toBeNull()
 })
+
+test("typing asks with the app and the exact text", () => {
+  render(<ConfirmCard record={rec({}, "type_text", { app: "VS Code", text: "สวัสดีครับ" })} active onDecision={vi.fn()} />)
+  expect(screen.getByText("Type this text?")).toBeInTheDocument()
+  expect(screen.getByText("VS Code")).toBeInTheDocument()
+  expect(screen.getByText("สวัสดีครับ")).toBeInTheDocument()
+})

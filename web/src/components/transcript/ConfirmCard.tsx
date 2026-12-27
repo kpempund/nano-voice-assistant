@@ -16,6 +16,7 @@ const BADGES: Record<string, string> = {
 function question(tool: string, details: Record<string, unknown>): string {
   if (tool === "send_gmail_message") return "Send this email?"
   if (tool === "draft_gmail_message") return "Save this draft?"
+  if (tool === "type_text") return "Type this text?"
   if (tool === "manage_event") {
     const action = display(details?.action)
     if (action === "create") return "Add this event?"

@@ -84,3 +84,30 @@ test("folded panel keeps a one-line summary and stays folded", () => {
   renderPills()
   expect(screen.getByRole("button", { name: /Connections/ })).toHaveAttribute("aria-expanded", "false")
 })
+
+test("no PC control row until the agent reports it, and nothing needs attention", () => {
+  health = { data: allOk, dataUpdatedAt: 1, error: null }
+  renderPills()
+  expect(screen.queryByText("PC control")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Connections" }))
+  expect(screen.getByText("All connected")).toBeInTheDocument()
+})
+
+test("offline PC control says so in plain text, with how to start it", () => {
+  health = { data: allOk, dataUpdatedAt: 1, error: null }
+  agentHealth = { pc: { ok: false, detail: "offline", at: 1 } }
+  renderPills()
+  const row = screen.getByText("PC control").closest("li")
+  expect(row).toHaveTextContent("Offline")
+  expect(row).toHaveAttribute("title", "Start services/pc-control on this PC")
+  expect(screen.queryByRole("link")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Connections" }))
+  expect(screen.getByText("1 of 5 need attention")).toBeInTheDocument()
+})
+
+test("PC control online", () => {
+  health = { data: allOk, dataUpdatedAt: 1, error: null }
+  agentHealth = { pc: { ok: true, detail: "", at: 1 } }
+  renderPills()
+  expect(screen.getByText("PC control").closest("li")).toHaveTextContent("Online")
+})

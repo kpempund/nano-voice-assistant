@@ -1,7 +1,7 @@
 import type { HealthResponse } from "@/api/types"
 
 export type PillStatus = "ok" | "warn" | "down" | "unknown"
-export type PillName = "livekit" | "agent" | "asr" | "google"
+export type PillName = "livekit" | "agent" | "asr" | "google" | "pc"
 
 export interface AgentHealth {
   ok: boolean
@@ -20,7 +20,7 @@ const UNKNOWN: Pill = { status: "unknown", detail: "" }
 
 export function mergeHealth(
   api: { data?: HealthResponse; fetchedAt?: number; unreachable: boolean },
-  agent: Partial<Record<"asr" | "google", AgentHealth>>,
+  agent: Partial<Record<"asr" | "google" | "pc", AgentHealth>>,
 ): Record<PillName, Pill> {
   const fromApi = (name: string): Pill => {
     const c = api.data?.components[name]
@@ -35,5 +35,11 @@ export function mergeHealth(
     if (a) return toPill(a)
     return c ? toPill(c) : UNKNOWN
   }
-  return { livekit: infra("livekit"), agent: infra("agent"), asr: merged("asr"), google: merged("google") }
+  return {
+    livekit: infra("livekit"),
+    agent: infra("agent"),
+    asr: merged("asr"),
+    google: merged("google"),
+    pc: agent.pc ? toPill(agent.pc) : UNKNOWN, // only the agent talks to the Windows program
+  }
 }

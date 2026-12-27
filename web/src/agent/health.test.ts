@@ -44,3 +44,9 @@ test("missing component is unknown", () => {
   const r = mergeHealth({ data: { components: {} }, fetchedAt: 1, unreachable: false }, {})
   expect(r.livekit.status).toBe("unknown")
 })
+
+test("pc comes from the agent only, and is unknown until it reports", () => {
+  expect(mergeHealth({ unreachable: false }, {}).pc.status).toBe("unknown")
+  const r = mergeHealth({ unreachable: false }, { pc: { ok: false, detail: "offline", at: 1 } })
+  expect(r.pc).toEqual({ status: "down", detail: "offline" })
+})

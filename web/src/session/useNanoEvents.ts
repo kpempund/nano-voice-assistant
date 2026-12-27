@@ -16,7 +16,7 @@ function isJson(t: string): boolean {
   }
 }
 
-export type AgentHealthMap = Partial<Record<"asr" | "google", AgentHealth>>
+export type AgentHealthMap = Partial<Record<"asr" | "google" | "pc", AgentHealth>>
 
 /**
  * Reads the agent's `nano.events` text streams. useTextStream re-emits a stream on every chunk and has no
@@ -52,7 +52,7 @@ export function useNanoEvents(room: Room, agentIdentity: string | undefined) {
       if (!ev) continue
       const at = Date.now()
       setEvents((state) => reduceEvent(state, ev, at))
-      if (ev.type === "health" && (ev.component === "asr" || ev.component === "google")) {
+      if (ev.type === "health" && (ev.component === "asr" || ev.component === "google" || ev.component === "pc")) {
         const { component, ok, detail } = ev
         setAgentHealth((h) => ({ ...h, [component]: { ok, detail, at } }))
       } else if (ev.type === "error") {
