@@ -35,3 +35,8 @@ def test_female_persona():
     assert "เป็นผู้หญิง แทนตัวเองว่า ฉัน ลงท้ายประโยคสุภาพด้วย ค่ะ เสมอ" in s
     assert "ขอเช็คให้สักครู่ค่ะ" in s
     assert "ครับ" not in s and "ผู้ชาย" not in s
+
+
+def test_pc_rules_appear_only_with_pc_control():
+    assert "pc_quick" not in build_instructions(date(2026, 12, 7))
+    assert "ยกเว้น pc_quick ให้เรียกทันทีโดยไม่ต้องพูดก่อน" in build_instructions(date(2026, 12, 7), pc=True)

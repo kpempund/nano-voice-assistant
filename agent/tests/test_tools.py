@@ -203,3 +203,13 @@ async def test_fixed_lines_follow_the_chosen_particle(env):
     deps.gate.note_user_turn()
     out = await run(tools, "cancel_pending_action", {"action_id": deps.gate.current.id})
     assert out == "ยกเลิกแล้วค่ะ"
+
+
+async def test_reading_mail_is_reported_and_reading_the_calendar_is_not(env):
+    deps, tools, _, _ = env
+    seen = []
+    deps.on_mail_read = lambda: seen.append("mail")
+    await run(tools, "get_events", {})
+    assert seen == []
+    await run(tools, "search_gmail_messages", {"query": "in:inbox"})
+    assert seen == ["mail"]

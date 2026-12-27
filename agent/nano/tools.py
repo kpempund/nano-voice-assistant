@@ -37,6 +37,7 @@ class ToolDeps:
     events: UiEvents
     log: Callable[[], SessionLog]  # current log (new_session swaps it); call at use time
     polite: Callable[[str], str] = lambda text: text  # our fixed Thai lines, in the chosen particle
+    on_mail_read: Callable[[], None] | None = None
 
 
 async def _call_mcp(deps: ToolDeps, name: str, args: dict) -> str:
@@ -68,6 +69,15 @@ def make_executor(deps: ToolDeps) -> Executor:
     return execute
 
 
+def route_executors(by_server: dict[str, Executor]) -> Executor:
+    """One gate, several places an approved action can go."""
+
+    async def execute(action: PendingAction) -> str:
+        return await by_server[action.server](action)
+
+    return execute
+
+
 async def _emit_card(deps: ToolDeps, name: str, raw: str) -> None:
     card = deps.cfg.ui_cards.get(name)
     if not card:
@@ -89,6 +99,8 @@ def _read_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
             async with ctx.with_filler(deps.polite(FALLBACK_FILLER), delay=FALLBACK_FILLER_DELAY_S):
                 raw = await _call_mcp(deps, name, args)
             ms = round((time.monotonic() - started) * 1000)
+            if deps.on_mail_read and deps.cfg.tools[name] == "mail":
+                deps.on_mail_read()
             shaped = _shape(deps, name, raw)
             await _emit_card(deps, name, raw)
             deps.log().add_tool_call(

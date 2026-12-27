@@ -34,13 +34,15 @@ from nano.gate import Gate, PendingAction, State
 from nano.mcp.client import McpClient, McpUnavailable
 from nano.mcp.config import DEFAULT_CONFIG_PATH, McpServerConfig, load_mcp_config
 from nano.metrics import TurnTimer
+from nano.pc.link import PcLink
+from nano.pc.quick import MailTaint, PcDeps, build_pc_tools, make_pc_executor
 from nano.persona import build_instructions
 from nano.providers.llm_switch import SwitchableLLM, build_llm
 from nano.providers.tts_switch import SwitchableTTS, build_tts
 from nano.session_log import SessionLog
 from nano.speech_style import polite
 from nano.stt.typhoon import TyphoonSTT
-from nano.tools import ToolDeps, build_tools, make_executor
+from nano.tools import ToolDeps, build_tools, make_executor, route_executors
 from nano.tts.thai_tokenizer import split_thai_sentences
 from nano.turns import APOLOGY_TH, TurnController
 from nano.ui_events import UiEvents, room_sink
@@ -54,10 +56,10 @@ STT_FLUSH_S = 0.2
 BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
-def persona(user_name: str, particle: str) -> str:
+def persona(user_name: str, particle: str, *, pc: bool) -> str:
     # the container clock is UTC: "today" must be Bangkok's
     return build_instructions(
-        datetime.now(BANGKOK).date(), user_name=user_name, particle=particle
+        datetime.now(BANGKOK).date(), user_name=user_name, particle=particle, pc=pc
     )
 
 
@@ -68,10 +70,11 @@ class NanoAgent(Agent):
         tools: list[RawFunctionTool] | None = None,
         user_name: str = "",
         particle: str = "ครับ",
+        pc: bool = False,
         on_user_turn: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
-            instructions=persona(user_name, particle),
+            instructions=persona(user_name, particle, pc=pc),
             tools=tools or [],
         )
         self._on_user_turn = on_user_turn
@@ -118,6 +121,7 @@ def session_connect_options() -> SessionConnectOptions:
 
 APOLOGY_MIN_GAP_S = 10.0
 EXPIRY_TICK_S = 1.0
+PC_CONNECT_S = 5.0
 
 
 async def build_agent_tools(
@@ -127,8 +131,11 @@ async def build_agent_tools(
     events: UiEvents,
     log: Callable[[], SessionLog],
     polite: Callable[[str], str] = lambda text: text,
+    pc: PcLink | None = None,
+    taint: MailTaint | None = None,
+    since_release: Callable[[], int | None] = lambda: None,
 ) -> tuple[list[RawFunctionTool], Gate, McpClient]:
-    """Connect to workspace-mcp (down -> only the gate tools) and build the gated tool set."""
+    """Connect to workspace-mcp (down -> no Google tools) and build the gated tool set, with PC control if given."""
     client = McpClient(cfg)
     try:
         await client.connect()
@@ -137,9 +144,17 @@ async def build_agent_tools(
         logger.warning("workspace-mcp unavailable: %s", exc)
         await events.health("google", False, str(exc)[:200])
     deps = ToolDeps(client=client, cfg=cfg, gate=None, events=events, log=log, polite=polite)  # type: ignore[arg-type]
-    gate = Gate(make_executor(deps))
+    executors = {cfg.name: make_executor(deps)}
+    pc_tools: list[RawFunctionTool] = []
+    gate = Gate(route_executors(executors))
     deps.gate = gate
-    return build_tools(deps), gate, client
+    if pc is not None:
+        taint = taint or MailTaint()
+        deps.on_mail_read = taint.mark
+        pc_deps = PcDeps(link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release)
+        executors["pc"] = make_pc_executor(pc_deps)
+        pc_tools = build_pc_tools(pc_deps)
+    return build_tools(deps) + pc_tools, gate, client
 
 
 def error_code(err) -> str | None:
@@ -211,8 +226,18 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         except OSError:
             logger.warning("session log write failed", exc_info=True)
 
+    timer = TurnTimer()
+    taint = MailTaint()
+    pc = PcLink(s.nano_pc_url, s.nano_pc_token, events) if s.nano_pc_token else None
+    if pc is not None:
+        try:
+            await asyncio.wait_for(pc.refresh(), PC_CONNECT_S)
+        except asyncio.TimeoutError:
+            logger.warning("pc-control did not answer within %s s", PC_CONNECT_S)
+        spawn(pc.watch())
     tools, gate, mcp_client = await build_agent_tools(
-        s, cfg, events=events, log=lambda: current_log[0], polite=speak
+        s, cfg, events=events, log=lambda: current_log[0], polite=speak,
+        pc=pc, taint=taint, since_release=lambda: timer.since("release"),
     )
 
     def on_gate_change(action: PendingAction) -> None:
@@ -230,17 +255,21 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     ticker = asyncio.create_task(tick_expiry())
 
     turn: dict = {"llm_ttft_ms": None, "tts_first_ms": None, "agent_text": ""}
-    timer = TurnTimer()
 
     def on_first_audio(ms: int) -> None:
         if turn["tts_first_ms"] is None:
             turn["tts_first_ms"] = ms
 
+    def on_user_turn() -> None:
+        gate.note_user_turn()
+        taint.clear()
+
     agent = NanoAgent(
         tools=tools,
         user_name=user.display_name,
         particle=user.particle,
-        on_user_turn=gate.note_user_turn,
+        pc=pc is not None,
+        on_user_turn=on_user_turn,
     )
     active_llm = SwitchableLLM(
         lambda u: build_llm(s, u, instructions=agent.instructions, tools=tools), user
@@ -253,7 +282,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     async def apply_user_choice() -> None:
         nonlocal user
         user = await fetch_user_settings(s.api_url, user)
-        await agent.update_instructions(persona(user.display_name, user.particle))
+        await agent.update_instructions(persona(user.display_name, user.particle, pc=pc is not None))
         active_llm.switch(user)  # builds from agent.instructions
         active_tts.switch(user)
 
@@ -327,6 +356,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             task.cancel()
         safe_log(controller.log.close)
         await mcp_client.aclose()
+        if pc is not None:
+            await pc.aclose()
         await active_llm.aclose()
         await active_tts.aclose()
 

@@ -28,3 +28,11 @@ def test_turn_timer_has():
     assert not t.has("release")
     t.mark("release", 1.0)
     assert t.has("release") and not t.has("first_audio")
+
+
+def test_since_counts_from_a_mark(monkeypatch):
+    t = TurnTimer()
+    assert t.since("release") is None
+    t.mark("release", 10.0)
+    monkeypatch.setattr("nano.metrics.time.perf_counter", lambda: 11.5)
+    assert t.since("release") == 1500

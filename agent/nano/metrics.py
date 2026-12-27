@@ -21,6 +21,12 @@ class TurnTimer:
     def has(self, name: Mark) -> bool:
         return name in self._marks
 
+    def since(self, name: Mark) -> int | None:
+        """Milliseconds since the mark, or None when it was not made this turn."""
+        if name not in self._marks:
+            return None
+        return round((time.perf_counter() - self._marks[name]) * 1000)
+
     def summary(self) -> dict[str, int]:
         m = self._marks
         out: dict[str, int] = {}
