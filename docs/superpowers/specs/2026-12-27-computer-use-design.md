@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft for approval, 2026-12-27 |
+| Status | Approved 2026-12-27; updated the same day with the Spotify test (`docs/spikes/S7-pc-control.md`) |
 | Branch | `feat/computer-use`, from `master` 9609f60 |
 | Extends | `docs/design.md` (D10 MCP, D12 gate, D15 tool scaling, §5.3.1 Claude Code) |
 
@@ -37,7 +37,7 @@ You speak to Nano and it operates apps on this Windows PC, with its own visible 
 
 **Change since you picked B: its Windows side is now C, because you chose a separate cursor.** Windows-MCP 0.9.1 does show a cursor, but it is a glow and label around your real mouse, which it moves to click. You would share one pointer, and after you take it back it waits until you have been idle for 10 seconds. You also have to return to the Nano page to speak, approve or stop. Our own program presses buttons through Windows' accessibility interface and draws Nano's cursor separately. The two-tool shape is unchanged. The cost is a small Windows program, about the role `services/host-stats` already has.
 
-**Windows-MCP stays as the fallback.** Pressing without the mouse is not proven yet for Spotify or LINE. The spike tries it first (§10). Where it fails, you choose between `pc_quick` only for that app, or Windows-MCP with the shared mouse.
+**Windows-MCP stays as the fallback.** Pressing without the mouse works in Spotify (§9). Discord and LINE are still to be tried. Where it fails, §4.4 says what happens.
 
 Also considered: **Freefall** as the worker. It supports Claude through an API key only, not your Claude plan, and its offline risk check does not cover Thai script. We borrow its ideas: act inside one app through accessibility, fast path without a planner, Esc twice to stop.
 
@@ -91,7 +91,7 @@ With these two, the agent has 12 tools plus confirm/cancel, which is exactly the
 | Action | Behaviour |
 |---|---|
 | `open_app` | Starts the app or brings it forward |
-| `media` | `play`, `pause`, `next`, `previous`, through Windows' media session. It is explicit, so "pause" never starts paused music. If no session exists, Nano says nothing is playing. |
+| `media` | `play`, `pause`, `next`, `previous`, through Windows' media session. It is explicit, so "pause" never starts paused music. `pause` pauses every app that is playing; `play` resumes what Nano last paused, else Windows' current one. If no session exists, Nano says nothing is playing. |
 | `volume` | `up`, `down` (10 points), `mute`, `unmute`, `set` 0–100 |
 | `type_text` | Brings the app forward and types where its text cursor already is. Max 1,000 characters. |
 | `stop_task` | Stops the running task |
@@ -132,8 +132,23 @@ Without a Claude sign-in, `pc_task` is not offered; `pc_quick` still works. When
 | Chrome, Edge | ✓ | – | through Playwright, later |
 
 - **VS Code and Cursor wait [Proposal]:** their terminal, command palette and AI chat can run anything, which would undo the "no terminal" rule.
-- **Docker Desktop waits:** its buttons were not readable in my test, and it can delete containers.
+- **Docker Desktop waits:** its buttons were not readable by the way I tried, and it can delete containers.
 - The list is `services/pc-control/apps.yaml`: id, name, Thai spellings, how to start it, process name, permissions. The program and the prompt both read it.
+
+### 4.4 Apps that don't show their buttons
+
+Apps built on a web engine (Spotify, Discord, VS Code, Docker Desktop) keep the button list off to save memory until something asks for it. Others never publish one. Nano tries these in order and stops at the first that works:
+
+| | Way | Used for |
+|---|---|---|
+| 1 | Wake it, or start it with the accessibility switch on | Discord (wakes); Spotify (start switch) |
+| 2 | The app's own shortcuts and links | Fixed actions only |
+| 3 | Claude looks at the image; the click goes straight to that window, not through your mouse | Phase 2, if 1 and 2 fail |
+| 4 | Your real mouse, briefly, through Windows-MCP | Only apps you allow |
+| 5 | `pc_quick` only | Everything else |
+
+- **With 3 and 4 the button's name is unknown,** so the word check in §6 cannot work. They are never used in chat apps, and every press asks first.
+- **If you opened Spotify yourself,** it has no switch. Music and volume still work; typing into it does not. `pc_task` asks to restart Spotify once, because that stops the music.
 
 ## 5. Nano's cursor
 
@@ -158,6 +173,7 @@ A separate teal cursor (`#45d6cf`, the web page's accent) with a small label. It
 | `pc_quick` open or type | Appears briefly at the app or field |
 | Music and volume | No position on screen, so a small label at the bottom centre for 1 s |
 
+- **Pressing never pulls the app forward.** Apps try to come to the front when pressed; the program blocks that for the moment of the press, so your typing elsewhere is not interrupted.
 - The app comes to the front once, when a task starts. If you cover it, Nano keeps working but the cursor hides, so it never points at the wrong window; a label at the bottom centre remains.
 - It is left out of screen captures so Nano never sees its own cursor. Screen recordings and shared screens won't show it either.
 - `pc_quick` never waits for the animation.
@@ -192,7 +208,7 @@ The program raises the question itself, using the button's real name, over MCP e
 | App not installed or slow to open | Waits 10 s, then says it did not open |
 | Windows refuses to bring an app forward | The taskbar flashes; Nano says so; nothing is typed |
 | Button list is stale | The action is refused; the worker looks again |
-| App shows no readable buttons | Task ends with a clear message; no blind clicking |
+| App shows no readable buttons | §4.4; if nothing there applies, the task ends with a clear message |
 | Connection lost during an action | Never replayed; the task ends and says the last step is uncertain |
 | Claude limit reached | Task ends and says so; the conversation shows today's `llm_limit` message |
 | Agent restarts | The program sees the connection drop, stops, and hides the cursor |
@@ -207,17 +223,23 @@ New event `pc_task {id, app, goal, state, step, steps_done}`, states `running / 
 
 ## 9. Evidence so far
 
-Read-only checks on this PC, 2026-12-27:
+Checks on this PC, 2026-12-27. Spotify was operated for real; the others were only read. Details in `docs/spikes/S7-pc-control.md`.
 
 | Check | Result |
 |---|---|
 | Installed | Spotify, LINE (Store apps), Discord, VS Code, Cursor, Docker Desktop, Chrome, Edge |
 | Chrome | 77–108 pressable elements per window, read in under 0.5 s |
 | Discord | Empty at first (12 elements); once woken, 1,194 elements, 92 pressable, 1.1 s |
-| Docker Desktop | 14 elements, none pressable, also after waking it |
+| Docker Desktop | 14 elements, none pressable, also after waking it; the start switch was not tried |
+| Spotify | Hidden until started with the switch; then search and play worked without the mouse |
+| Music commands | Play, pause and next: each under 10 ms, 4 of 4 |
+| Bringing an app forward | 10 of 10 |
+| Pressing without taking the front | 16 of 16 with the guard |
+| Thai typing | 13 of 13 intact in Spotify; the run stopped before 20 |
+| Separate cursor | About 7 ms a frame, clicks pass through, absent from captures, on one monitor |
 | Docker reaching a Windows program on this machine only | Already used by `host-stats` (`host.docker.internal:8090`) |
 
-**Not tested:** Spotify, LINE and VS Code; actually pressing anything; bringing apps forward from a background program; the cursor.
+**Not tested:** Discord, LINE, VS Code and Cursor beyond reading; the cursor on every monitor; the worker's model.
 
 ## 10. Order of work
 
@@ -225,10 +247,10 @@ Read-only checks on this PC, 2026-12-27:
 
 | Question | Pass | If not |
 |---|---|---|
-| Can a background program bring an allowed app forward? | 10 of 10 | Rethink `open_app` and `type_text` first |
+| Can a background program bring an allowed app forward? **Passed.** | 10 of 10 | Rethink `open_app` and `type_text` first |
 | Does Thai text arrive intact in VS Code, Discord, LINE? | 20 of 20 phrases | Paste through the clipboard and restore it |
-| Do Spotify, Discord, LINE press without moving the mouse? | Search and play works; a draft works | Try the same task with Windows-MCP and show you both results; you choose `pc_quick` only or the shared mouse for that app |
-| Is a cursor window smooth, click-through and absent from captures? | Yes on every monitor | Simpler static marker |
+| Do Spotify, Discord, LINE press without moving the mouse? **Spotify passed.** | Search and play works; a draft works | §4.4; you choose between the shared mouse and `pc_quick` only |
+| Is a cursor window smooth, click-through and absent from captures? **Passed on one monitor.** | Yes on every monitor | Simpler static marker |
 | Haiku or Sonnet for the worker? | "Find and play a song" 8 of 10, in 30 s or less | Reconsider `pc_task` |
 
 **Phase 1: `pc_quick` and the cursor.** Useful alone. Includes the program, app list, token, Connections row, Esc twice.
