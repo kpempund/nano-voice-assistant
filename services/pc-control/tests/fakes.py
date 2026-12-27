@@ -129,10 +129,10 @@ class FakeKeyboard:
         return self.clock is not None and self.clock.now < self.released_after
 
 
-def ready(process, *, focus="field", front_changes_after_chunks=None, keyboard=None):
+def ready(process, *, focus="field", rect=(0, 0, 0, 0), front_changes_after_chunks=None, keyboard=None):
     """The app is open and its text field has the focus."""
     desktop = FakeDesktop(windows={process: [1]})
-    desktop._focus = Focus(process, editable=True, password=False) if focus == "field" else focus
+    desktop._focus = Focus(process, editable=True, password=False, rect=rect) if focus == "field" else focus
     if keyboard is not None:
         keyboard.clock = desktop.clock
         if front_changes_after_chunks is not None:
@@ -141,3 +141,25 @@ def ready(process, *, focus="field", front_changes_after_chunks=None, keyboard=N
                     desktop.front = "chrome.exe"
             keyboard.on_send = switch
     return desktop
+
+
+class FakeCursor:
+    def __init__(self, *, broken=False):
+        self.shown, self.broken = [], broken
+
+    def _show(self, *what):
+        if self.broken:
+            raise OSError("no window")
+        self.shown.append(what)
+
+    def point(self, x, y, label):
+        self._show("point", x, y, label)
+
+    def toast(self, label):
+        self._show("toast", label)
+
+    def done(self):
+        self._show("done")
+
+    def close(self):
+        pass

@@ -16,6 +16,7 @@ from pc_control.apps import load_apps
 from pc_control.desktop import Desktop
 from pc_control.keyboard import Keyboard
 from pc_control.media import Media
+from pc_control.overlay import Overlay
 from pc_control.server import build_app
 from pc_control.stop import EscWatcher, StopFlag
 from pc_control.volume import Volume
@@ -55,7 +56,10 @@ def main() -> None:
         apps = load_apps(HERE / "apps.yaml")
         stop = StopFlag()
         EscWatcher(stop).start()
-        actions = Actions(apps=apps, desktop=Desktop(), media=Media(), volume=Volume(), keyboard=Keyboard(), stop=stop)
+        actions = Actions(
+            apps=apps, desktop=Desktop(), media=Media(), volume=Volume(), keyboard=Keyboard(),
+            cursor=Overlay(), stop=stop,
+        )
         serve(build_app(actions, apps=apps, token=token, port=PORT), PORT)
     except BaseException:
         logging.exception("pc-control stopped")  # pythonw shows nothing on screen

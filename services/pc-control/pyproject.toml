@@ -36,4 +36,5 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = ["desktop: brings real windows to the front (opt-in: pytest -m desktop)"]
-addopts = "-m 'not desktop'"
+# Windows' UI Automation raises and handles errors internally; faulthandler would print each as a crash
+addopts = "-m 'not desktop' -p no:faulthandler"

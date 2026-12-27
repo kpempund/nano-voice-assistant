@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import unicodedata
 from collections.abc import Callable
 
 from pc_control.apps import App, find_app
+from pc_control.cursor import Cursor, NullCursor
 from pc_control.result import Result, refused
 from pc_control.stop import StopFlag
 
@@ -18,7 +20,9 @@ MAX_TEXT = 1000
 CHUNK = 20
 KEYS_WAIT_S = 1.0
 FOCUS_WAIT_S = 1.5  # an app built on a web engine needs a moment before it reports its fields
-MEDIA_COMMANDS = ("play", "pause", "next", "previous")
+MEDIA_COMMANDS = {"play": "เล่นเพลง", "pause": "หยุดเพลง", "next": "เพลงถัดไป", "previous": "เพลงก่อนหน้า"}
+
+log = logging.getLogger("pc_control")
 
 
 def clean_text(text: str) -> str:
@@ -36,6 +40,7 @@ class Actions:
         media=None,
         volume=None,
         keyboard=None,
+        cursor: Cursor | None = None,
         stop: StopFlag | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -47,10 +52,24 @@ class Actions:
         self._media = media
         self._volume = volume
         self._keyboard = keyboard
+        self._cursor = cursor or NullCursor()
         self._stop = stop or StopFlag()
         self._paused_by_nano: list[str] = []
 
+    def _show(self, call: str, *args) -> None:
+        """The cursor is a courtesy: when it fails, the action still counts."""
+        try:
+            getattr(self._cursor, call)(*args)
+        except Exception:
+            log.exception("cursor failed")
+
     def media(self, command: str) -> Result:
+        result = self._media_command(command)
+        if result.ok:
+            self._show("toast", MEDIA_COMMANDS[command])
+        return result
+
+    def _media_command(self, command: str) -> Result:
         if command not in MEDIA_COMMANDS:
             return refused("bad_command")
         sessions = self._media.sessions()
@@ -93,6 +112,7 @@ class Actions:
         wants_mute = {"mute": True, "down": muted}.get(command, False)
         if wants_mute != muted:
             self._volume.set_muted(wants_mute)
+        self._show("toast", "ปิดเสียง" if wants_mute else f"{'เปิดเสียง' if command == 'unmute' else 'เสียง'} {target}%")
         return Result(True, data={"level": target, "muted": wants_mute})
 
     def open_app(self, app: str) -> Result:
@@ -109,7 +129,23 @@ class Actions:
             windows = self._wait_for_window(known)
             if not windows:
                 return refused("open_timeout", app=known.name)
-        return self._to_front(known, windows[0].hwnd) or Result(True, data={"app": known.name, "started": started})
+        if problem := self._to_front(known, windows[0].hwnd):
+            return problem
+        self._point(known, f"เปิด {known.name}")
+        self._show("done")
+        return Result(True, data={"app": known.name, "started": started})
+
+    def _point(self, app: App, label: str, field: tuple[int, int, int, int] = (0, 0, 0, 0)) -> None:
+        """At the field if it has a size, else in the middle of the window (read again: it may have been minimised)."""
+        left, top, right, bottom = field
+        if right > left and bottom > top:
+            x = left + min(60, (right - left) // 2)
+        elif windows := self._desktop.windows(app.process):
+            left, top, right, bottom = windows[0].rect
+            x = (left + right) // 2
+        else:
+            return
+        self._show("point", x, (top + bottom) // 2, label)
 
     def _wait_for_window(self, app: App) -> list:
         self._wait(lambda: bool(self._desktop.windows(app.process)), OPEN_WAIT_S)
@@ -149,6 +185,16 @@ class Actions:
             return refused("keys_held", app=known.name)
         self._wait(lambda: self._field_problem(known) != "no_text_field", FOCUS_WAIT_S)
 
+        if problem := self._field_problem(known):
+            return refused(problem, app=known.name, typed=0)
+        focus = self._desktop.focus()
+        self._point(known, "กำลังพิมพ์", focus.rect if focus else (0, 0, 0, 0))
+        try:
+            return self._type(known, text)
+        finally:
+            self._show("done")
+
+    def _type(self, known: App, text: str) -> Result:
         for typed in range(0, len(text), CHUNK):
             problem = "stopped" if self._stop.is_set() else self._field_problem(known)
             if not problem and not self._keyboard.send(text[typed:typed + CHUNK]):
