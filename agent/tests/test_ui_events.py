@@ -101,3 +101,18 @@ def test_health_remembers_latest_per_component_and_resends():
     asyncio.run(go())
     assert sorted((e["component"], e["ok"]) for e in sent) == [("asr", True), ("google", True)]
     assert all(e["type"] == "health" and e["v"] == 1 for e in sent)
+
+
+def test_a_pc_task_is_sent_and_kept_until_it_ends():
+    sent, ui = rig()
+    task = {"id": "t", "app": "Spotify", "goal": "g", "step": "Looking", "steps_done": 1}
+
+    async def go():
+        await ui.pc_task(**task, state="waiting")
+        await ui.resend_health()
+        await ui.pc_task(**task, state="done")
+        await ui.resend_health()
+
+    asyncio.run(go())
+    assert [json.loads(s) for s in sent] == [
+        {"v": 1, "type": "pc_task", **task, "state": state} for state in ("waiting", "waiting", "done")]

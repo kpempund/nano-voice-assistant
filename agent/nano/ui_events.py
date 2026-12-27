@@ -31,6 +31,7 @@ class UiEvents:
         self._sink = sink
         self._clock = clock
         self.last_health: dict[str, dict] = {}
+        self.last_pc_task: dict | None = None
 
     async def emit(self, type: str, **payload) -> None:
         try:
@@ -68,9 +69,16 @@ class UiEvents:
         await self.emit("health", component=component, ok=ok, detail=detail)
 
     async def resend_health(self) -> None:
-        """Re-emit the latest health per component (for a UI that joined after start-up)."""
+        """Re-emit the latest health per component and a running PC task (for a UI that joined after start-up)."""
         for payload in list(self.last_health.values()):
             await self.emit("health", **payload)
+        if self.last_pc_task and self.last_pc_task["state"] in ("running", "waiting"):
+            await self.emit("pc_task", **self.last_pc_task)
+
+    async def pc_task(self, *, id: str, app: str, goal: str, state: str, step: str, steps_done: int) -> None:
+        self.last_pc_task = {"id": id, "app": app, "goal": goal, "state": state, "step": step,
+                             "steps_done": steps_done}
+        await self.emit("pc_task", **self.last_pc_task)
 
     async def error(self, code: str, message: str) -> None:
         await self.emit("error", code=code, message=message)

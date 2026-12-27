@@ -22,6 +22,7 @@ class Asker:
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
         self.waiting = False
+        self.on_waiting: Callable[[bool], Awaitable[None]] | None = None
         self._gate = gate
         self._events = events
         self._speak = speak
@@ -39,10 +40,16 @@ class Asker:
     async def __call__(self, request: ElicitRequest) -> ElicitDecision:
         self.waiting, self._cancelled = True, False
         try:
+            await self._tell(True)
             return ElicitDecision("accept", {"ok": True}) if await self._ask(request.message) else ElicitDecision("decline")
         finally:
             self.cancel()  # when the call was dropped the card must go too
             self.waiting, self._action = False, None
+            await self._tell(False)
+
+    async def _tell(self, waiting: bool) -> None:
+        if self.on_waiting is not None:
+            await self.on_waiting(waiting)
 
     async def _ask(self, message: str) -> bool:
         until = self._clock() + MAX_WAIT_S

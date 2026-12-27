@@ -52,12 +52,13 @@ class TurnController:
         self._clock = clock
         self.polite = polite
         self._turn_started_at: float | None = None
+        self._writing_down = False
         self.log: SessionLog = new_log()
 
     @property
     def holding(self) -> bool:
-        """The talk key is down."""
-        return self._turn_started_at is not None
+        """You are speaking, or what you said is still being written down."""
+        return self._turn_started_at is not None or self._writing_down
 
     async def start_turn(self) -> str:
         self._session.interrupt()
@@ -67,6 +68,13 @@ class TurnController:
         return "ok"
 
     async def end_turn(self) -> str:
+        self._writing_down = True
+        try:
+            return await self._end_turn()
+        finally:
+            self._writing_down = False
+
+    async def _end_turn(self) -> str:
         started, self._turn_started_at = self._turn_started_at, None
         if started is not None and self._clock() - started < MIN_HOLD_S:
             # an accidental tap: do not wait for a transcript that will never come

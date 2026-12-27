@@ -94,7 +94,7 @@ def as_data(text: str) -> str:
 
 
 def _words(view: View) -> str:
-    return "\n".join(filter(None, [view.note, as_data(view.text)]))
+    return "\n".join(filter(None, [view.note, as_data(view.text) if view.text or not view.note else ""]))
 
 
 async def work(*, app: str, goal: str, first: View, act: Act, client=ClaudeSDKClient) -> Finish:
