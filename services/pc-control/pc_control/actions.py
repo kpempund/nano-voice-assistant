@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import re
 import time
+import unicodedata
 from collections.abc import Callable
 
 from pc_control.apps import App, find_app
 from pc_control.result import Result, refused
+from pc_control.stop import StopFlag
 
 VOLUME_STEP = 10
 OPEN_WAIT_S = 10.0
 POLL_S = 0.1
+MAX_TEXT = 1000
+CHUNK = 20
+KEYS_WAIT_S = 1.0
+FOCUS_WAIT_S = 1.5  # an app built on a web engine needs a moment before it reports its fields
 MEDIA_COMMANDS = ("play", "pause", "next", "previous")
+
+
+def clean_text(text: str) -> str:
+    """No line breaks or tabs: Enter would send a chat message or run a line in a terminal."""
+    text = re.sub(r"\r\n|[\n\r\t\v\f\x85\u2028\u2029]", " ", text)
+    return "".join(c for c in text if unicodedata.category(c) != "Cc").strip()
 
 
 class Actions:
@@ -22,6 +35,8 @@ class Actions:
         desktop=None,
         media=None,
         volume=None,
+        keyboard=None,
+        stop: StopFlag | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -31,6 +46,8 @@ class Actions:
         self._sleep = sleep
         self._media = media
         self._volume = volume
+        self._keyboard = keyboard
+        self._stop = stop or StopFlag()
         self._paused_by_nano: list[str] = []
 
     def media(self, command: str) -> Result:
@@ -95,12 +112,8 @@ class Actions:
         return self._to_front(known, windows[0].hwnd) or Result(True, data={"app": known.name, "started": started})
 
     def _wait_for_window(self, app: App) -> list:
-        deadline = self._clock() + OPEN_WAIT_S
-        while self._clock() < deadline:
-            self._sleep(POLL_S)
-            if windows := self._desktop.windows(app.process):
-                return windows
-        return []
+        self._wait(lambda: bool(self._desktop.windows(app.process)), OPEN_WAIT_S)
+        return self._desktop.windows(app.process)
 
     def _to_front(self, app: App, hwnd: int) -> Result | None:
         """None when it worked."""
@@ -110,3 +123,55 @@ class Actions:
             self._desktop.flash(hwnd)
             return refused("front_refused", app=app.name)
         return None
+
+    def cancel(self) -> None:
+        """Called from another thread while an action runs."""
+        self._stop.set()
+
+    def type_text(self, app: str, text: str) -> Result:
+        known = find_app(self._apps, app)
+        if known is None:
+            return refused("unknown_app")
+        if not known.can_type:
+            return refused("cannot_type", app=known.name)
+        text = clean_text(text)
+        if not text:
+            return refused("empty")
+        if len(text) > MAX_TEXT:
+            return refused("too_long")
+        windows = self._desktop.windows(known.process)
+        if not windows:
+            return refused("not_running", app=known.name)
+        self._stop.clear()
+        if problem := self._to_front(known, windows[0].hwnd):
+            return problem
+        if not self._wait(lambda: not self._keyboard.keys_held(), KEYS_WAIT_S):
+            return refused("keys_held", app=known.name)
+        self._wait(lambda: self._field_problem(known) != "no_text_field", FOCUS_WAIT_S)
+
+        for typed in range(0, len(text), CHUNK):
+            problem = "stopped" if self._stop.is_set() else self._field_problem(known)
+            if not problem and not self._keyboard.send(text[typed:typed + CHUNK]):
+                problem = "failed"
+            if problem:
+                return refused(problem, app=known.name, typed=typed)
+        return Result(True, data={"app": known.name, "typed": len(text)})
+
+    def _field_problem(self, app: App) -> str | None:
+        """Checked before every chunk: you may click somewhere else while Nano types."""
+        if self._desktop.front_process().lower() != app.process.lower():
+            return "window_changed"
+        focus = self._desktop.focus()
+        if focus is not None and focus.password:
+            return "password_field"
+        if focus is None or not focus.editable or focus.process.lower() != app.process.lower():
+            return "no_text_field"
+        return None
+
+    def _wait(self, done: Callable[[], bool], seconds: float) -> bool:
+        deadline = self._clock() + seconds
+        while not done():
+            if self._clock() >= deadline:
+                return False
+            self._sleep(POLL_S)
+        return True

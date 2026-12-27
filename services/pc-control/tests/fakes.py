@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pc_control.actions import Actions
 from pc_control.apps import load_apps
-from pc_control.desktop import Window
+from pc_control.desktop import Focus, Window
 from pc_control.media import MediaSession
 
 APPS = load_apps(Path(__file__).resolve().parents[1] / "apps.yaml")
@@ -74,6 +74,7 @@ class FakeDesktop:
         self.clock = FakeClock()
         self.started, self.fronted, self.flashed, self.calls = [], [], [], []
         self._started_at = None
+        self._focus = None
 
     def windows(self, process):
         self.calls.append("windows")
@@ -104,3 +105,39 @@ class FakeDesktop:
 
     def flash(self, hwnd):
         self.flashed.append(hwnd)
+
+    def focus(self):
+        return self._focus
+
+
+class FakeKeyboard:
+    def __init__(self, *, modifiers_released_after=0.0, blocked=False, on_send=None):
+        self.sent = []
+        self.released_after = modifiers_released_after
+        self.blocked, self.on_send = blocked, on_send
+        self.clock = None  # set by ready()
+
+    def send(self, text):
+        if self.blocked:
+            return False
+        self.sent.append(text)
+        if self.on_send:
+            self.on_send()
+        return True
+
+    def keys_held(self):
+        return self.clock is not None and self.clock.now < self.released_after
+
+
+def ready(process, *, focus="field", front_changes_after_chunks=None, keyboard=None):
+    """The app is open and its text field has the focus."""
+    desktop = FakeDesktop(windows={process: [1]})
+    desktop._focus = Focus(process, editable=True, password=False) if focus == "field" else focus
+    if keyboard is not None:
+        keyboard.clock = desktop.clock
+        if front_changes_after_chunks is not None:
+            def switch():
+                if len(keyboard.sent) == front_changes_after_chunks:
+                    desktop.front = "chrome.exe"
+            keyboard.on_send = switch
+    return desktop

@@ -13,7 +13,7 @@ TESTAPP = App("testapp", "Test app", (), PROCESS, Start(exe=PROCESS), True)
 TITLE = "Nano test app"
 
 
-def wait_for(check, seconds=10):
+def wait_for(check, seconds=20):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if found := check():

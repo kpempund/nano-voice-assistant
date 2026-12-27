@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import comtypes
+import uiautomation as uia
 from comtypes import COMMETHOD, GUID, HRESULT
 
 from pc_control.apps import Start
@@ -73,6 +74,23 @@ class Window:
     hwnd: int
     rect: tuple[int, int, int, int]
     minimised: bool
+
+
+@dataclass(frozen=True)
+class Focus:
+    process: str
+    editable: bool
+    password: bool
+    rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+
+def _is_editable(control: uia.Control) -> bool:
+    if control.ControlTypeName not in ("EditControl", "DocumentControl", "ComboBoxControl"):
+        return False
+    value = control.GetPattern(uia.PatternId.ValuePattern)
+    if value is not None:
+        return not value.IsReadOnly  # a web page is a read-only document
+    return control.ControlTypeName == "EditControl"
 
 
 def _pid(hwnd: int) -> int:
@@ -158,6 +176,18 @@ class Desktop:
     def front_process(self) -> str:
         front = user32.GetForegroundWindow()
         return process_name(_pid(front)) if front else ""
+
+    def focus(self) -> Focus | None:
+        """The field that would receive keys now, or None when Windows cannot tell."""
+        try:
+            control = uia.GetFocusedControl()
+            if control is None:
+                return None
+            r = control.BoundingRectangle
+            return Focus(process_name(control.ProcessId), _is_editable(control), bool(control.IsPassword),
+                         (r.left, r.top, r.right, r.bottom))
+        except (comtypes.COMError, OSError):
+            return None
 
     def is_admin(self, hwnd: int) -> bool:
         """True also when Windows will not say: that happens for windows above our own rights."""
