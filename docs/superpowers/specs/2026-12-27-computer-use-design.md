@@ -16,9 +16,9 @@ You speak to Nano and it operates apps on this Windows PC, with its own visible 
 - [You] Open and switch apps, control music and volume, type dictated text, and do multi-step work inside an app.
 - [You] Apps: music, work/coding, chat, browser. Anything else is refused.
 - [You] Low-risk commands run at once. Sending mail and changing the calendar keep today's confirmation.
-- [You] Nano has its own cursor on screen, like Claude's when it uses the computer.
+- [You] Nano has its own cursor on screen, separate from your mouse pointer.
 - [You] Claude Code CLI is the main model.
-- Your mouse and keyboard stay yours while Nano works.
+- [You] You can keep using your mouse in other apps while Nano works.
 
 **Non-goals**
 - [You] A talk key that works in every app. You return to the Nano page to speak; the global key is the next project.
@@ -35,7 +35,9 @@ You speak to Nano and it operates apps on this Windows PC, with its own visible 
 | **B (picked by you)** | Nano sees two tools, `pc_quick` and `pc_task`; code checks every action | Fast simple commands, long work in the background | Needs a worker loop |
 | C | Our own Windows program instead of Windows-MCP | Only the commands we write exist | We write reading and pressing ourselves |
 
-**Change since you picked B: its Windows side is now C.** Your cursor request decides it. Windows-MCP 0.9.1 clicks by moving the real mouse, and its marker follows that mouse, so Nano could not have a cursor of its own. The two-tool shape is unchanged. The cost is a small Windows program, about the role `services/host-stats` already has.
+**Change since you picked B: its Windows side is now C, because you chose a separate cursor.** Windows-MCP 0.9.1 does show a cursor, but it is a glow and label around your real mouse, which it moves to click. You would share one pointer, and after you take it back it waits until you have been idle for 10 seconds. You also have to return to the Nano page to speak, approve or stop. Our own program presses buttons through Windows' accessibility interface and draws Nano's cursor separately. The two-tool shape is unchanged. The cost is a small Windows program, about the role `services/host-stats` already has.
+
+**Windows-MCP stays as the fallback.** Pressing without the mouse is not proven yet for Spotify or LINE. The spike tries it first (§10). Where it fails, you choose between `pc_quick` only for that app, or Windows-MCP with the shared mouse.
 
 Also considered: **Freefall** as the worker. It supports Claude through an API key only, not your Claude plan, and its offline risk check does not cover Thai script. We borrow its ideas: act inside one app through accessibility, fast path without a planner, Esc twice to stop.
 
@@ -225,7 +227,7 @@ Read-only checks on this PC, 2026-12-27:
 |---|---|---|
 | Can a background program bring an allowed app forward? | 10 of 10 | Rethink `open_app` and `type_text` first |
 | Does Thai text arrive intact in VS Code, Discord, LINE? | 20 of 20 phrases | Paste through the clipboard and restore it |
-| Do Spotify, Discord, LINE press without moving the mouse? | Search and play works; a draft works | That app gets `pc_quick` only |
+| Do Spotify, Discord, LINE press without moving the mouse? | Search and play works; a draft works | Try the same task with Windows-MCP and show you both results; you choose `pc_quick` only or the shared mouse for that app |
 | Is a cursor window smooth, click-through and absent from captures? | Yes on every monitor | Simpler static marker |
 | Haiku or Sonnet for the worker? | "Find and play a song" 8 of 10, in 30 s or less | Reconsider `pc_task` |
 
