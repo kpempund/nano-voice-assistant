@@ -34,6 +34,17 @@ def test_server_prewarms_slow_imports():
     assert "openai.resources.responses" in sys.modules
 
 
+def test_prewarm_loads_the_thai_dictionary():
+    # Loaded lazily it blocked the event loop for 0.7 s in the middle of the first reply.
+    from pythainlp.tokenize import word_dict_trie
+
+    from nano import main
+
+    word_dict_trie.cache_clear()
+    main.prewarm(None)
+    assert word_dict_trie.cache_info().currsize == 1
+
+
 def test_asr_outage_fails_the_turn_not_the_session():
     # An unrecoverable STT error is counted by AgentSession and closes the session once the
     # count exceeds max_unrecoverable_errors (3 by default); an ASR outage must not do that.

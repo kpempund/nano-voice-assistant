@@ -40,6 +40,7 @@ from nano.providers.paxa import make_tts
 from nano.session_log import SessionLog
 from nano.stt.typhoon import TyphoonSTT
 from nano.tools import ToolDeps, build_tools, make_executor
+from nano.tts.thai_tokenizer import split_thai_sentences
 from nano.turns import APOLOGY_TH, TurnController
 from nano.ui_events import UiEvents, room_sink
 from nano.warmup import warm_asr
@@ -77,8 +78,8 @@ class NanoAgent(Agent):
 
 
 def prewarm(proc: agents.JobProcess | None) -> None:
-    """Import modules that otherwise load lazily on the first turn and block the event loop
-    (S5: numpy.fft 11 s, jiter 0.1 s)."""
+    """Load what otherwise loads lazily on the first turn and blocks the event loop
+    (S5: numpy.fft 11 s, jiter 0.1 s; PyThaiNLP's word dictionary 0.7 s and 69 MB)."""
     import importlib
 
     for mod in (
@@ -88,6 +89,7 @@ def prewarm(proc: agents.JobProcess | None) -> None:
         "openai.resources.responses",
     ):
         importlib.import_module(mod)
+    split_thai_sentences("สวัสดีครับ")  # the first word cut loads the dictionary
 
 
 # AgentSession closes itself once unrecoverable errors exceed max_unrecoverable_errors (default 3;
