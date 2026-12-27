@@ -23,11 +23,13 @@ SPOTIFY = PcApp("spotify", "Spotify", ())
 class FakeLink:
     def __init__(self):
         self.calls, self.beats, self.seen = [], 0, 0
+        self.lists = []  # what the app shows next, LIST when empty
         self.answers = {}  # tool -> reply, or an exception, or an async function
         self.alive = {"ok": True, "code": "ok"}
 
     def shown(self, code="ok", **data):
         self.seen += 1
+        data = {**({"list": self.lists.pop(0)} if self.lists else {}), **data}
         return {"ok": code == "ok", "code": code, "task": "t1", "app": "Spotify", "seen": self.seen, "list": LIST,
                 "picture": {"jpeg_b64": base64.b64encode(b"PIC").decode(), "width": 1, "height": 1}, **data}
 
@@ -62,7 +64,8 @@ class Rig:
             self.first = first
 
             async def do(tool, **args):
-                self.views.append(await act(tool, args))
+                latest = [v.number for v in (first, *self.views) if v.number][-1]
+                self.views.append(await act(tool, {"view": latest, **args} if tool in ("press", "point", "write") else args))
                 return self.views[-1]
             return await script(do)
 
@@ -370,3 +373,60 @@ async def test_a_late_page_gets_the_running_task(tmp_path):
     rig.sent.clear()
     await rig.events.resend_health()
     assert rig.shown() == []
+
+
+OTHER = '[1] button "Back"\n[2] button "Next"'
+
+
+async def test_a_number_from_an_older_view_is_refused(tmp_path):
+    """Claude may choose several presses at once; after the first one the numbers mean something else."""
+    async def script(do):
+        await do("press", n=1)
+        await do("press", n=1, view=1)
+        await do("write", n=3, text="a", view=1)
+        await do("point", x=1, y=2, name="Play", view=1)
+        return Finish(True, "ok")
+
+    rig = Rig(tmp_path, script)
+    rig.link.lists = [LIST, OTHER, OTHER, OTHER, OTHER]
+    await rig.play()
+    assert [a["seen"] for c, a in rig.link.calls if "seen" in a] == [1, 1, 1, 1]  # the program refuses old ones
+    assert rig.shown()[3][1] == "Pressing “Next”"  # what it meant, not what has that number now
+
+
+async def test_a_number_stays_good_while_the_list_is_the_same(tmp_path):
+    async def script(do):
+        await do("press", n=1)
+        await do("press", n=4, view=1)
+        await do("write", n=3, text="a", view=1)
+        await do("point", x=1, y=2, name="Play", view=1)  # the picture may have changed
+        await do("write", n=None, text="a", view=1)
+        return Finish(True, "ok")
+
+    rig = Rig(tmp_path, script)
+    rig.link.lists = [LIST, LIST + '\ntext "12"']
+    await rig.play()
+    assert [a["seen"] for c, a in rig.link.calls if "seen" in a] == [1, 2, 3, 1, 1]
+
+
+@pytest.mark.parametrize("view", [None, "x", 99])
+async def test_without_a_view_nothing_is_pressed(tmp_path, view):
+    async def script(do):
+        await do("press", n=1, view=view)
+        return Finish(True, "ok")
+
+    rig = Rig(tmp_path, script)
+    await rig.play()
+    assert rig.link.calls[1][1]["seen"] not in (1, None)
+
+
+async def test_a_refused_old_number_is_not_an_action(tmp_path):
+    async def script(do):
+        for _ in range(5):
+            await do("press", n=1)
+        return Finish(True, "ok")
+
+    rig = Rig(tmp_path, script, max_actions=2)
+    rig.link.answers["task_press"] = lambda: asyncio.sleep(0, rig.link.shown("stale"))
+    await rig.play()
+    assert rig.shown()[-1] == ("done", "", 0) and rig.logged()["actions"] == []

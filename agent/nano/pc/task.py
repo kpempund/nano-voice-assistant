@@ -100,7 +100,7 @@ class PcTasks:
         self._app, self.goal, self._id = app.name, goal, uuid.uuid4().hex[:8]
         self._program_task = ""
         self._seen = 0
-        self._names: dict[int, tuple[str, str]] = {}  # number -> kind, name
+        self._lists: dict[int, dict[int, tuple[str, str]]] = {}  # view -> number -> kind, name
         self._actions: list[dict] = []
         self._state: State = "running"
         self._step = ""
@@ -268,6 +268,8 @@ class PcTasks:
         finally:
             entry["ms"] = round((time.monotonic() - started) * 1000)
         code = entry["code"] = reply.get("code", "failed")
+        if code == "stale":  # nothing was done
+            self._actions.remove(entry)
         if code == "stopped" or code in STOPS_IT:
             self._end(code)
         elif code == "no_task":
@@ -278,11 +280,13 @@ class PcTasks:
 
     def _to_call(self, name: str, args: dict) -> tuple[str, dict, str, dict]:
         """The program's tool and arguments, the step to show, and the entry for the log."""
-        here = {"task": self._program_task, "seen": self._seen}
+        view = _number(args.get("view"))
+        here = {"task": self._program_task, "seen": view}
+        listed = {**here, "seen": self._still(view)}
         if name == "press":
             n = _number(args.get("n"))
-            kind, label = self._names.get(n, ("", ""))
-            return ("task_press", {**here, "n": n}, f"Pressing “{label[:MAX_NAME] or 'no name'}”",
+            kind, label = self._lists.get(view, {}).get(n, ("", ""))
+            return ("task_press", {**listed, "n": n}, f"Pressing “{label[:MAX_NAME] or 'no name'}”",
                     {"do": "press", "name": _loggable(kind, label)})
         if name == "point":
             label = str(args.get("name") or "")
@@ -291,12 +295,17 @@ class PcTasks:
                     {"do": "point", "name": _loggable("button", label)})
         if name == "write":
             text, n = str(args.get("text") or ""), args.get("n")
-            return ("task_write", {**here, "n": None if n is None else _number(n), "text": text,
+            return ("task_write", {**(here if n is None else listed), "n": None if n is None else _number(n), "text": text,
                                    "enter": bool(args.get("enter"))},
                     f"Writing {len(text)} characters", {"do": "write", "text_chars": len(text)})
         if name == "scroll":
-            return "task_scroll", {**here, "down": bool(args.get("down", True))}, "Scrolling", {"do": "scroll"}
+            return "task_scroll", {**here, "seen": self._seen, "down": bool(args.get("down", True))}, "Scrolling", {"do": "scroll"}
         return "task_look", {"task": self._program_task}, "Looking", {"do": "look"}
+
+    def _still(self, view: int) -> int:
+        """The latest view, if it lists the same things under the same numbers as the one a choice was made from."""
+        same = view in self._lists and self._lists[view] == self._lists[self._seen]
+        return self._seen if same else view
 
     def _view(self, reply: dict) -> View:
         code = reply.get("code", "ok")
@@ -306,9 +315,10 @@ class PcTasks:
         if "list" not in reply:
             return View("", note=note)
         self._seen = reply["seen"]
-        self._names = {int(n): (kind, name or "") for n, kind, name in _LINE.findall(reply["list"])}
+        self._lists[self._seen] = {int(n): (kind, name or "") for n, kind, name in _LINE.findall(reply["list"])}
         picture = reply.get("picture")
-        return View(reply["list"], base64.b64decode(picture["jpeg_b64"]) if picture else None, note)
+        return View(reply["list"], base64.b64decode(picture["jpeg_b64"]) if picture else None, note,
+                    self._seen)
 
 
 def _number(value) -> int:

@@ -98,7 +98,9 @@ async def test_the_tools_are_listed_with_their_arguments():
 
     await work(app="A", goal="g", first=View(""), act=act, client=claude)
     assert sorted(listed) == TOOLS
-    assert listed["write"].input_schema["required"] == ["n", "text"]
+    assert listed["press"].input_schema["required"] == ["view", "n"]
+    assert listed["point"].input_schema["required"] == ["view", "x", "y", "name"]
+    assert listed["write"].input_schema["required"] == ["view", "n", "text"]
     assert "draft" in listed["write"].description and "latest list" in listed["press"].description
 
 
@@ -247,3 +249,17 @@ async def test_the_process_is_closed_when_cancelled():
 def test_signed_in():
     assert claude_signed_in({"CLAUDE_CODE_OAUTH_TOKEN": "x"})
     assert not claude_signed_in({}) and not claude_signed_in({"CLAUDE_CODE_OAUTH_TOKEN": " "})
+
+
+async def test_every_view_has_its_number():
+    async def act(name, args):
+        return View("[1] button", number=8, note="Not allowed.")
+
+    async def script(call):
+        await call("look")
+        await call("finish", reached=True, summary="x")
+        yield
+
+    _, _, claude = await play(script, act=act, first=View("[1] button", number=7))
+    assert "View 7" in claude.first[0]["text"]
+    assert claude.replies[0][0].text.startswith("Not allowed.\nView 8\n<untrusted")
