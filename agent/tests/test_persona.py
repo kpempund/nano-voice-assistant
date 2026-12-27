@@ -48,3 +48,4 @@ def test_persona_with_and_without_tasks():
     with_tasks = build_instructions(date(2026, 12, 7), pc=True, tasks=True)
     assert "ให้บอกว่ายังทำไม่ได้" not in with_tasks and "<untrusted_app_data>" in with_tasks
     assert "action=stop_task" in with_tasks and "หยุดเพลง" in with_tasks
+    assert "ห้ามพูดชื่อเครื่องมือ" in without and "ห้ามพูดชื่อเครื่องมือ" in with_tasks

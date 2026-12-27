@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import time
 
 import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
@@ -157,6 +158,7 @@ async def test_a_note_stands_outside_the_app_data():
 
 async def test_finish_ends_it():
     out, calls, claude = await play(finishing)
+    await asyncio.sleep(0.05)  # it closes by itself
     assert out == Finish(True, "เปิดแล้ว") and calls == [] and claude.closed
 
 
@@ -243,6 +245,54 @@ async def test_the_process_is_closed_when_cancelled():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    await asyncio.sleep(0.05)
+    assert claude.closed
+
+
+class SlowToClose(FakeClaude):
+    """Claude Code gets 5 s to end by itself."""
+
+    async def __aexit__(self, *_):
+        await asyncio.sleep(0.5)
+        self.closed = True
+
+
+async def test_the_result_does_not_wait_for_the_process_to_close():
+    claude, started = SlowToClose(finishing), time.monotonic()
+
+    async def act(name, args):
+        return View("")
+
+    out = await work(app="A", goal="g", first=View(""), act=act, client=claude)
+    assert out == Finish(True, "เปิดแล้ว") and time.monotonic() - started < 0.4 and not claude.closed
+    await asyncio.sleep(0.7)
+    assert claude.closed
+
+
+async def test_a_stopped_worker_cannot_act_while_its_process_closes():
+    """By then another task may have started."""
+    acted, saved = [], []
+
+    async def act(name, args):
+        acted.append(name)
+        return View("")
+
+    async def script(call):
+        saved.append(claude.options.mcp_servers["app"]["instance"])
+        await asyncio.sleep(60)
+        yield
+
+    claude = SlowToClose(script)
+    task, started = asyncio.create_task(work(app="A", goal="g", first=View(""), act=act, client=claude)), time.monotonic()
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert time.monotonic() - started < 0.4 and not claude.closed
+    async with Client(saved[0]) as mcp:
+        reply = await mcp.call_tool("press", {"view": 1, "n": 1})
+    assert acted == [] and reply.content[0].text == "The task has ended."
+    await asyncio.sleep(0.6)
     assert claude.closed
 
 

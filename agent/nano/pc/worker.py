@@ -81,6 +81,8 @@ class View:
     number: int = 0  # 0: nothing new to choose from
 
 
+_closing: set[asyncio.Task] = set()  # asyncio itself keeps no reference
+
 Act = Callable[[str, dict], Awaitable[View]]
 
 
@@ -148,8 +150,17 @@ async def work(*, app: str, goal: str, first: View, act: Act, client=ClaudeSDKCl
                 reading.cancel()
                 await asyncio.gather(reading, return_exceptions=True)
 
+    talking = asyncio.create_task(talk(), name="pc_worker")
+    _closing.add(talking)
+    talking.add_done_callback(_closed)
     try:
-        return await talk()
+        # not until the process has closed: Claude Code takes up to 5 s for that, and you would wait
+        await asyncio.wait({talking, ended}, return_when=asyncio.FIRST_COMPLETED)
+        return ended.result() if ended.done() else talking.result()
+    except asyncio.CancelledError:
+        ended.cancel()  # while it closes, its tools do nothing
+        talking.cancel()
+        raise
     except WorkerFailed:
         raise
     except Exception as exc:
@@ -157,6 +168,12 @@ async def work(*, app: str, goal: str, first: View, act: Act, client=ClaudeSDKCl
             raise  # from the app's side
         log.warning("the worker failed: %r", exc)
         raise WorkerFailed("failed") from exc
+
+
+def _closed(talking: asyncio.Task) -> None:
+    _closing.discard(talking)
+    if not talking.cancelled():
+        talking.exception()  # `work` has told about it, or nobody waits any more
 
 
 async def _read(claude, allowed: set[str]) -> None:
