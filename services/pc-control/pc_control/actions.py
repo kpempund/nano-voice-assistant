@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import logging
-import re
 import time
-import unicodedata
 from collections.abc import Callable
 
 from pc_control.allowed import USES, Allowed, never
@@ -14,24 +12,15 @@ from pc_control.cursor import Cursor, NullCursor
 from pc_control.installed import Catalog
 from pc_control.result import Result, refused
 from pc_control.stop import StopFlag
+from pc_control.typing import MAX_TEXT, Typer, clean_text
 
 VOLUME_STEP = 10
 OPEN_WAIT_S = 10.0
 POLL_S = 0.1
-MAX_TEXT = 1000
-STORE_APP_FRAME = "ApplicationFrameHost.exe"  # draws the windows of Store apps
-CHUNK = 20
-KEYS_WAIT_S = 1.0
 FOCUS_WAIT_S = 1.5  # an app built on a web engine needs a moment before it reports its fields
 MEDIA_COMMANDS = {"play": "เล่นเพลง", "pause": "หยุดเพลง", "next": "เพลงถัดไป", "previous": "เพลงก่อนหน้า"}
 
 log = logging.getLogger("pc_control")
-
-
-def clean_text(text: str) -> str:
-    """No line breaks or tabs: Enter would send a chat message or run a line in a terminal."""
-    text = re.sub(r"\r\n|[\n\r\t\v\f\x85\u2028\u2029]", " ", text)
-    return "".join(c for c in text if unicodedata.category(c) != "Cc").strip()
 
 
 class Actions:
@@ -56,9 +45,9 @@ class Actions:
         self._sleep = sleep
         self._media = media
         self._volume = volume
-        self._keyboard = keyboard
         self._cursor = cursor or NullCursor()
         self._stop = stop or StopFlag()
+        self._typer = Typer(desktop, keyboard, stop=self._stop, clock=clock, sleep=sleep)
         self._paused_by_nano: list[str] = []
 
     def _show(self, call: str, *args) -> None:
@@ -219,43 +208,18 @@ class Actions:
         if problem := self._to_front(known, windows[0].hwnd):
             return problem
         window = self._desktop.front_window(), self._desktop.front_process()
-        if not self._keys_free():
+        if not self._typer.keys_free():
             return refused("stopped" if self._stop.is_set() else "keys_held", app=known.name, typed=0)
-        self._wait(lambda: self._field_problem(window) != "no_text_field", FOCUS_WAIT_S)
+        self._wait(lambda: self._typer.field_problem(window) != "no_text_field", FOCUS_WAIT_S)
 
-        if problem := self._field_problem(window):
+        if problem := self._typer.field_problem(window):
             return refused(problem, app=known.name, typed=0)
         focus = self._desktop.focus()
         self._point(known, "กำลังพิมพ์", focus.rect if focus else (0, 0, 0, 0))
         try:
-            return self._type(known, window, text)
+            return self._typer.type(known, window, text)
         finally:
             self._show("done")
-
-    def _type(self, known: App, window: tuple[int, str], text: str) -> Result:
-        for typed in range(0, len(text), CHUNK):
-            held = not self._keys_free()  # first: it may wait, and the field must be checked last
-            problem = "stopped" if self._stop.is_set() else "keys_held" if held else self._field_problem(window)
-            if not problem and not self._keyboard.send(text[typed:typed + CHUNK]):
-                problem = "failed"
-            if problem:
-                return refused(problem, app=known.name, typed=typed)
-        return Result(True, data={"app": known.name, "typed": len(text)})
-
-    def _keys_free(self) -> bool:
-        """Ctrl or the like held down would turn the letters into shortcuts."""
-        return self._wait(lambda: not self._keyboard.keys_held(), KEYS_WAIT_S)
-
-    def _field_problem(self, window: tuple[int, str]) -> str | None:
-        """Checked before every chunk: you may click somewhere else, even another window of the same app."""
-        if (self._desktop.front_window(), self._desktop.front_process()) != window:
-            return "window_changed"
-        focus = self._desktop.focus()
-        if focus is not None and focus.password:
-            return "password_field"
-        if focus is None or not focus.editable or window[1] not in (focus.process, STORE_APP_FRAME):
-            return "no_text_field"
-        return None
 
     def _wait(self, done: Callable[[], bool], seconds: float) -> bool:
         """False when time ran out or the user stopped it."""

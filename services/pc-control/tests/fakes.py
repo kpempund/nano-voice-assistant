@@ -1,6 +1,9 @@
 """In-memory stand-ins for the Windows parts, so the rules can be tested without touching the PC."""
 
+from contextlib import contextmanager
 from pathlib import Path
+
+from PIL import Image
 
 from pc_control.actions import Actions
 from pc_control.allowed import Allowed
@@ -8,6 +11,7 @@ from pc_control.apps import load_apps
 from pc_control.desktop import Focus, Window
 from pc_control.installed import Catalog, InstalledApps
 from pc_control.media import MediaSession
+from pc_control.picture import pack
 
 APPS = load_apps(Path(__file__).resolve().parents[1] / "apps.yaml")
 
@@ -175,14 +179,17 @@ class FakeCursor:
             raise OSError("no window")
         self.shown.append(what)
 
-    def point(self, x, y, label):
-        self._show("point", x, y, label)
+    def point(self, x, y, label, *, waiting=False):
+        self._show(*(("wait",) if waiting else ("point",)), x, y, label)
+
+    def tap(self):
+        self._show("tap")
 
     def toast(self, label):
         self._show("toast", label)
 
-    def done(self):
-        self._show("done")
+    def done(self, label=""):
+        self._show(*(("done", label) if label else ("done",)))
 
     def close(self):
         pass
@@ -194,3 +201,81 @@ def installed(apps=()):
     source = InstalledApps(read=lambda: list(apps), clock=clock)
     source.clock = clock
     return source
+
+
+class FakeScreen:
+    """What the app shows. `on_act` may change `shows` or `colour`, as pressing would."""
+
+    def __init__(self, items=(), *, home="", colour="red", clock=None):
+        self.shows, self.address, self.colour = list(items), home, colour
+        self.clock = clock
+        self.pressed, self.clicked, self.values, self.focused, self.scrolled = [], [], [], [], []
+        self.entered = 0
+        self.gone = []
+        self.on_act = lambda: None
+        self.reads = 0
+
+    def items(self, hwnd):
+        self.reads += 1
+        return list(self.shows)
+
+    def home(self, hwnd):
+        return self.address
+
+    def same(self, item):
+        return item.name not in self.gone
+
+    def press(self, item):
+        self.pressed.append(item.name)
+        self.on_act()
+        return True
+
+    def click(self, hwnd, x, y):
+        self.clicked.append((x, y))
+        self.on_act()
+
+    def enter(self):
+        self.entered += 1
+        self.on_act()
+        return True
+
+    def focus(self, item):
+        self.focused.append(item.name)
+        return True
+
+    def set_value(self, item, text):
+        self.values.append((item.name, text))
+        self.on_act()
+        return True
+
+    def scroll(self, hwnd, down):
+        self.scrolled.append(down)
+        self.on_act()
+        return True
+
+    def picture(self, hwnd, *, from_screen):
+        return self.colour and pack(Image.new("RGB", (800, 600), self.colour), (0, 0))
+
+
+class FakeQuiet:
+    def __init__(self, desktop, *, idle=60.0, covered=False):
+        self.desktop, self.idle, self.is_covered = desktop, idle, covered
+        self.used = []
+
+    @contextmanager
+    def hold(self, hwnd, settle_s=0.3):
+        self.used.append("hold")
+        yield
+
+    @contextmanager
+    def borrow(self, hwnd):
+        self.used.append("borrow")
+        before = self.desktop.front, self.desktop.front_hwnd
+        yield self.desktop.bring_forward(hwnd)
+        self.desktop.front, self.desktop.front_hwnd = before
+
+    def covered(self, hwnd):
+        return self.is_covered
+
+    def idle_s(self):
+        return self.idle

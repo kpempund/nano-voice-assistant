@@ -7,7 +7,7 @@ import io
 from ctypes import c_int, c_void_p, wintypes
 from dataclasses import dataclass
 
-from PIL import Image, ImageGrab, ImageStat
+from PIL import Image, ImageChops, ImageGrab, ImageStat
 
 from pc_control.desktop import _pid, frame, user32, windows_above
 
@@ -15,6 +15,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 
 MAX_WIDTH = 1200
 QUALITY = 60
+SPOT, SPOT_CHANGED = 30, 12  # px around a point; mean difference per colour, of 255
 EDGE = 8  # px two windows may overlap and still count as side by side
 PW_RENDERFULLCONTENT = 2
 
@@ -64,6 +65,15 @@ def pack(image: Image.Image, origin: tuple[int, int]) -> Picture:
 def is_empty(image: Image.Image) -> bool:
     """Some programs hand over one flat colour instead of their picture."""
     return max(ImageStat.Stat(image).stddev) < 1
+
+
+def same_spot(a: Picture, b: Picture, x: float, y: float) -> bool:
+    """Both pictures show the same thing around a point."""
+    if (a.width, a.height, a.origin) != (b.width, b.height, b.origin):
+        return False
+    around = round(x) - SPOT, round(y) - SPOT, round(x) + SPOT, round(y) + SPOT
+    one, two = (Image.open(io.BytesIO(p.jpeg)).convert("RGB").crop(around) for p in (a, b))
+    return max(ImageStat.Stat(ImageChops.difference(one, two)).mean) < SPOT_CHANGED
 
 
 def take(hwnd: int, *, from_screen: bool) -> Picture | None:

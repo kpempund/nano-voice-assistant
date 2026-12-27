@@ -183,8 +183,12 @@ class Screen:
     def enter(self) -> bool:
         return Keyboard().enter()
 
-    def focus(self, item: Item) -> None:
-        item.ref.SetFocus()
+    def focus(self, item: Item) -> bool:
+        try:
+            item.ref.SetFocus()
+            return True
+        except comtypes.COMError:
+            return False
 
     def set_value(self, item: Item, text: str) -> bool:
         try:

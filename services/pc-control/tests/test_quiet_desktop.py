@@ -40,6 +40,12 @@ def two(desktop):
         yield app, mine
 
 
+@pytest.fixture
+def lock_ignored(monkeypatch):
+    """Some apps get past the lock, for example when they start another program."""
+    monkeypatch.setattr("pc_control.quiet._lock", lambda state: None)
+
+
 def styled(w):
     return bool(user32.GetWindowLongW(w.hwnd, -20) & NO_ACTIVATE)
 
@@ -61,14 +67,14 @@ def test_front_stays_when_the_other_window_is_pressed(desktop, quiet, two):
     assert not styled(app)
 
 
-def test_front_comes_back_when_the_app_takes_it(desktop, quiet, two):
+def test_front_comes_back_when_the_app_takes_it(desktop, quiet, two, lock_ignored):
     app, mine = two
     with quiet.hold(app.hwnd, settle_s=0):
         assert desktop.bring_forward(app.hwnd)
     assert desktop.front_window() == mine.hwnd
 
 
-def test_a_click_by_the_user_during_hold_is_respected(desktop, quiet, two, monkeypatch):
+def test_a_click_by_the_user_during_hold_is_respected(desktop, quiet, two, lock_ignored, monkeypatch):
     app, _ = two
     monkeypatch.setattr(quiet, "idle_s", lambda: 0)
     with quiet.hold(app.hwnd, settle_s=0.05):
