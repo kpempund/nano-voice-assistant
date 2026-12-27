@@ -105,6 +105,7 @@ def _words(view: View) -> str:
 async def work(*, app: str, goal: str, first: View, act: Act, client=ClaudeSDKClient) -> Finish:
     """Runs until the worker finishes. Errors from `act` come out unchanged."""
     ended: asyncio.Future[Finish] = asyncio.get_running_loop().create_future()
+    ended.add_done_callback(lambda f: f.cancelled() or f.exception())  # after a stop nobody else asks
     one_at_a_time = asyncio.Lock()
 
     async def call_tool(ctx, params) -> mcp_types.CallToolResult:

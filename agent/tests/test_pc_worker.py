@@ -263,3 +263,24 @@ async def test_every_view_has_its_number():
     _, _, claude = await play(script, act=act, first=View("[1] button", number=7))
     assert "View 7" in claude.first[0]["text"]
     assert claude.replies[0][0].text.startswith("Not allowed.\nView 8\n<untrusted")
+
+
+async def test_a_stop_leaves_no_error_behind(monkeypatch):
+    """Stopping cancels the worker just as its last action ends with an error, which then nobody asks for."""
+    made, loop = [], asyncio.get_running_loop()
+    make = loop.create_future
+    monkeypatch.setattr(loop, "create_future", lambda: made.append(make()) or made[-1])
+
+    async def act(name, args):
+        working.cancel()
+        raise RuntimeError("ended")
+
+    async def script(call):
+        await call("look")
+        await asyncio.sleep(60)
+        yield
+
+    working = asyncio.create_task(work(app="A", goal="g", first=View(""), act=act, client=FakeClaude(script)))
+    await asyncio.gather(working, return_exceptions=True)
+    failed = [f for f in made if f.done() and not f.cancelled() and f._exception is not None]
+    assert failed and not any(f._log_traceback for f in failed)  # asyncio would print it when it is thrown away
