@@ -13,7 +13,7 @@ vi.mock("@/session/NanoSessionProvider", () => ({
     ptt: { state: "idle", press: vi.fn(), release: vi.fn(), cancel: vi.fn(), subscribe: () => () => {} },
     newSession: vi.fn(),
     messages: [],
-    events: { entries: [], confirms: {}, cutoff: 0 },
+    events: { entries: [], confirms: {}, tasks: {}, cutoff: 0 },
     rpc: vi.fn(),
     agentHealth: {},
   }),

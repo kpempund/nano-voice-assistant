@@ -159,3 +159,13 @@ test("typing asks with the app and the exact text", () => {
   expect(screen.getByText("VS Code")).toBeInTheDocument()
   expect(screen.getByText("สวัสดีครับ")).toBeInTheDocument()
 })
+
+test("a step of a PC task asks whether to press", () => {
+  render(<ConfirmCard record={rec({}, "press")} active onDecision={vi.fn()} />)
+  expect(screen.getByText("Allow this step?")).toBeInTheDocument()
+})
+
+test("a PC task asks whether to start", () => {
+  render(<ConfirmCard record={rec({}, "pc_task")} active onDecision={vi.fn()} />)
+  expect(screen.getByText("Start this task?")).toBeInTheDocument()
+})

@@ -180,6 +180,22 @@
   .ask.past header { font-size: 14px; }
   .ask.past dl { margin: 4px 0 0; font-size: 14px; }
 
+  /* ---- a task on this PC */
+  .task { --tone: var(--acc); font-size: 15px; line-height: 1.5; }
+  .task.waiting { --tone: var(--warm); }
+  .task header { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; color: var(--tone); }
+  .task header .num { flex: none; font-size: 14px; font-weight: 400; color: var(--dim); }
+  .task p { overflow-wrap: anywhere; }
+  .task .step { font-size: 14px; color: var(--dim); }
+  .task.waiting .step { color: var(--warm); }
+  .task button { width: 100%; min-height: 44px; margin-top: 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); }
+  .task button:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 14%, transparent); }
+  .task button:disabled { opacity: .55; }
+  .panel.task { border-color: color-mix(in srgb, var(--tone) 40%, transparent); }
+  .panel.task::before, .panel.task::after { border-color: var(--tone); }
+  .task.past { padding-inline-start: 12px; border-inline-start: 2px solid color-mix(in srgb, var(--acc) 45%, transparent); }
+  .task.past header { font-size: 14px; }
+
   @media (max-width: 980px) {
     .topbar { padding: 12px 16px 0; }
     .main-screen { grid-template: none / minmax(0, 1fr); align-content: start; padding: 12px 16px 24px; }

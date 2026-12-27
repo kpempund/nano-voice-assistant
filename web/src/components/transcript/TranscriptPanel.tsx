@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSettings } from "@/api/queries"
-import { buildTimeline } from "@/agent/timeline"
+import { activeTaskId, buildTimeline } from "@/agent/timeline"
 import { Icon } from "@/components/Icon"
 import { useResize } from "@/lib/useResize"
 import { useNano } from "@/session/NanoSessionProvider"
@@ -8,6 +8,7 @@ import { ConfirmCard } from "./ConfirmCard"
 import { EmailsCard } from "./EmailsCard"
 import { EventsCard } from "./EventsCard"
 import { LatencyRow } from "./LatencyRow"
+import { TaskCard } from "./TaskCard"
 import { ToolChip } from "./ToolChip"
 import { useActiveConfirm } from "./useActiveConfirm"
 
@@ -35,14 +36,16 @@ export function TranscriptPanel() {
   const { messages, events, pttState } = useNano()
   const settings = useSettings()
   const showLatency = settings.data?.latency_overlay === true
+  const taskId = activeTaskId(events) // in the side column while it runs
   const activeId = useActiveConfirm()?.id // shown in the approval panel instead
 
   const rows = useMemo(
     () =>
       buildTimeline(messages, events).filter(
-        (e) => (e.kind !== "latency" || showLatency) && (e.kind !== "confirm" || e.actionId !== activeId),
+        (e) => (e.kind !== "latency" || showLatency) && (e.kind !== "confirm" || e.actionId !== activeId) &&
+          (e.kind !== "task" || e.taskId !== taskId),
       ),
-    [messages, events, showLatency, activeId],
+    [messages, events, showLatency, activeId, taskId],
   )
 
   const scroller = useRef<HTMLDivElement>(null)
@@ -146,6 +149,8 @@ export function TranscriptPanel() {
                   const record = events.confirms[e.actionId]
                   return record ? <ConfirmCard key={e.key} record={record} active={false} onDecision={never} /> : null
                 }
+                case "task":
+                  return <TaskCard key={e.key} record={events.tasks[e.taskId]} />
                 case "latency":
                   return <LatencyRow key={e.key} latency={e.latency} />
               }

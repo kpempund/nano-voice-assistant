@@ -43,3 +43,14 @@ test("a complete but invalid event warns once, a valid one is applied once", () 
   expect(warn).toHaveBeenCalledTimes(2) // bad shape once + "x" once
   expect(result.current.events).toBe(first)
 })
+
+test("an unfinished task is shown as stopped when Nano disconnects", () => {
+  const task = { v: 1, type: "pc_task", id: "t1", app: "Spotify", goal: "g", state: "running", step: "", steps_done: 1 }
+  streams = [stream("s1", JSON.stringify(task))]
+  const { rerender, result } = renderHook(({ id }) => useNanoEvents(room, id), {
+    initialProps: { id: "agent" as string | undefined },
+  })
+  expect(result.current.events.tasks.t1.state).toBe("running")
+  rerender({ id: undefined })
+  expect(result.current.events.tasks.t1.state).toBe("stopped")
+})

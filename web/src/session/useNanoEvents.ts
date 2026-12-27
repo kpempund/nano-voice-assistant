@@ -5,7 +5,7 @@ import { errorText } from "@/agent/errors"
 import { toast } from "sonner"
 import { parseNanoEvent } from "@/agent/events"
 import type { AgentHealth } from "@/agent/health"
-import { clearBefore, initialEvents, reduceEvent, type EventsState } from "@/agent/timeline"
+import { clearBefore, initialEvents, loseTasks, reduceEvent, type EventsState } from "@/agent/timeline"
 
 function isJson(t: string): boolean {
   try {
@@ -60,6 +60,10 @@ export function useNanoEvents(room: Room, agentIdentity: string | undefined) {
       }
     }
   }, [textStreams, agentIdentity, room])
+
+  useEffect(() => {
+    if (agentIdentity === undefined) setEvents(loseTasks)
+  }, [agentIdentity])
 
   const clear = useCallback(() => setEvents((s) => clearBefore(s, Date.now())), [])
   return { events, agentHealth, clear }

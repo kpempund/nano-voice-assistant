@@ -1,6 +1,15 @@
 import { expect, test } from "vitest"
-import type { NanoEvent } from "./events"
-import { activeConfirmId, buildTimeline, clearBefore, initialEvents, reduceEvent, type TranscriptMessage } from "./timeline"
+import type { NanoEvent, TaskState } from "./events"
+import {
+  activeConfirmId,
+  activeTaskId,
+  buildTimeline,
+  clearBefore,
+  initialEvents,
+  loseTasks,
+  reduceEvent,
+  type TranscriptMessage,
+} from "./timeline"
 
 const action = (id: string, expires_in_s = 60) => ({ id, tool: "send_gmail_message", summary: "s", details: {}, expires_in_s })
 const confirm = (id: string, expires_in_s = 60): NanoEvent => ({ v: 1, type: "confirm", action: action(id, expires_in_s) })
@@ -120,4 +129,52 @@ test("clearBefore keeps confirm records", () => {
   let s = reduceEvent(initialEvents, confirm("a1"), 1)
   s = clearBefore(s, 100)
   expect(s.confirms.a1).toBeDefined()
+})
+
+const task = (state: TaskState, steps_done = 0, id = "t1"): NanoEvent => ({
+  v: 1, type: "pc_task", id, app: "Spotify", goal: "เล่นเพลง", state, step: "กด Search", steps_done,
+})
+
+test("one entry per task, updated in place", () => {
+  let s = reduceEvent(initialEvents, task("running"), 10)
+  s = reduceEvent(s, tool("a", "running"), 20)
+  s = reduceEvent(s, task("waiting", 3), 30)
+  expect(s.entries.map((e) => e.kind)).toEqual(["task", "tool"])
+  expect(s.entries[0].seenAt).toBe(10)
+  expect(s.tasks.t1).toMatchObject({ state: "waiting", steps_done: 3 })
+  expect(activeTaskId(s)).toBe("t1")
+})
+
+test("a finished task does not go back to running", () => {
+  for (const end of ["done", "failed", "stopped"] as const) {
+    let s = reduceEvent(initialEvents, task(end, 4), 1)
+    s = reduceEvent(s, task("running", 5), 2)
+    expect(s.tasks.t1).toMatchObject({ state: end, steps_done: 4 })
+    expect(activeTaskId(s)).toBeNull()
+  }
+})
+
+test("a task that replaced another is the active one", () => {
+  let s = reduceEvent(initialEvents, task("running"), 1)
+  s = reduceEvent(s, task("running", 0, "t2"), 2)
+  expect(activeTaskId(s)).toBe("t2")
+})
+
+test("losing Nano stops an unfinished task until it is heard from again", () => {
+  let s = reduceEvent(initialEvents, task("running", 2), 1)
+  expect(loseTasks(initialEvents)).toBe(initialEvents)
+  s = loseTasks(s)
+  expect(s.tasks.t1.state).toBe("stopped")
+  expect(activeTaskId(s)).toBeNull()
+  s = reduceEvent(s, task("running", 3), 2)
+  expect(s.tasks.t1.state).toBe("running")
+  s = loseTasks(reduceEvent(s, task("done", 3), 3))
+  expect(s.tasks.t1.state).toBe("done")
+})
+
+test("New session hides it", () => {
+  let s = clearBefore(reduceEvent(initialEvents, task("running"), 10), 20)
+  expect(activeTaskId(s)).toBeNull()
+  s = reduceEvent(s, task("stopped"), 30)
+  expect(buildTimeline([], s)).toEqual([])
 })

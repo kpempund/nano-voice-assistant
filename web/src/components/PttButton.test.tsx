@@ -7,7 +7,7 @@ import MainPage from "@/pages/MainPage"
 let nano: Partial<NanoContextValue> = {}
 
 vi.mock("@/session/NanoSessionProvider", () => ({
-  useNano: () => ({ messages: [], events: { entries: [], confirms: {}, cutoff: 0 }, rpc: vi.fn(), ...nano }),
+  useNano: () => ({ messages: [], events: { entries: [], confirms: {}, tasks: {}, cutoff: 0 }, rpc: vi.fn(), ...nano }),
 }))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0 }))
 vi.mock("@/components/panels/SidePanels", () => ({ SidePanels: () => null }))

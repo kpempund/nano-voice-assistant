@@ -70,3 +70,14 @@ test("a pc health event is accepted", () => {
   const ev = { v: 1, type: "health", component: "pc", ok: true, detail: "" }
   expect(parseNanoEvent(JSON.stringify(ev))).toEqual(ev)
 })
+
+const pcTask = { v: 1, type: "pc_task", id: "t1", app: "Spotify", goal: "เล่นเพลง", state: "running", step: "กด Search", steps_done: 2 }
+
+test("parses a pc_task event", () => {
+  expect(parseNanoEvent(JSON.stringify(pcTask))).toEqual(pcTask)
+})
+
+test("rejects an unknown task state", () => {
+  expect(parseNanoEvent(JSON.stringify({ ...pcTask, state: "paused" }))).toBeNull()
+  expect(parseNanoEvent(JSON.stringify({ ...pcTask, steps_done: "2" }))).toBeNull()
+})

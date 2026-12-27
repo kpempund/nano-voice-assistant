@@ -1,6 +1,7 @@
 export type ToolStatus = "running" | "done" | "error"
 export type CardKind = "events" | "emails"
 export type ConfirmUpdateState = "EXECUTING" | "DONE" | "FAILED" | "CANCELLED"
+export type TaskState = "running" | "waiting" | "done" | "failed" | "stopped"
 export type HealthComponent = "asr" | "google" | "llm" | "tts" | "pc"
 
 export interface ConfirmActionPayload {
@@ -9,6 +10,15 @@ export interface ConfirmActionPayload {
   summary: string
   details: Record<string, unknown>
   expires_in_s: number
+}
+
+export interface TaskPayload {
+  id: string
+  app: string
+  goal: string
+  state: TaskState
+  step: string
+  steps_done: number
 }
 
 export type CardItem = Record<string, unknown>
@@ -26,6 +36,7 @@ export type NanoEvent =
   | { v: 1; type: "confirm"; action: ConfirmActionPayload }
   | { v: 1; type: "confirm_update"; id: string; state: ConfirmUpdateState }
   | ({ v: 1; type: "latency" } & LatencyPayload)
+  | ({ v: 1; type: "pc_task" } & TaskPayload)
   | { v: 1; type: "health"; component: HealthComponent; ok: boolean; detail: string }
   | { v: 1; type: "error"; code: string; message: string }
 
@@ -77,6 +88,27 @@ function build(o: Obj): NanoEvent | null {
           llm_ttft_ms: o.llm_ttft_ms,
           tts_first_ms: o.tts_first_ms,
           total_ms: o.total_ms,
+        }
+      return null
+    case "pc_task":
+      if (
+        isStr(o.id) &&
+        isStr(o.app) &&
+        isStr(o.goal) &&
+        oneOf(o.state, ["running", "waiting", "done", "failed", "stopped"] as const) &&
+        isStr(o.step) &&
+        typeof o.steps_done === "number" &&
+        Number.isFinite(o.steps_done)
+      )
+        return {
+          v: 1,
+          type: "pc_task",
+          id: o.id,
+          app: o.app,
+          goal: o.goal,
+          state: o.state,
+          step: o.step,
+          steps_done: o.steps_done,
         }
       return null
     case "health":
