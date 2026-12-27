@@ -19,11 +19,13 @@ from nano.config import ConfigError, load_settings
 from nano.gate import Gate, State
 from nano.main import NanoAgent
 from nano.mcp.config import DEFAULT_CONFIG_PATH, load_mcp_config
+from nano.pc.quick import MailTaint, PcDeps, build_pc_tools
 from nano.providers.llm_switch import build_llm
 from nano.providers.openai_llm import make_llm
 from nano.session_log import SessionLog
 from nano.tools import ToolDeps, build_tools, make_executor
 from nano.ui_events import UiEvents
+from tests.test_pc_quick import FakeLink
 
 pytestmark = pytest.mark.llm
 
@@ -97,8 +99,10 @@ async def judge_llm(settings):
 
 @contextlib.asynccontextmanager
 async def start_session(settings, deps):
-    tools = build_tools(deps)
-    agent = NanoAgent(tools=tools)
+    pc = PcDeps(link=FakeLink(), gate=deps.gate, events=deps.events, log=deps.log, taint=MailTaint(),
+                since_release=lambda: None)
+    tools = build_tools(deps) + build_pc_tools(pc)  # the same set as live
+    agent = NanoAgent(tools=tools, pc=True)
     async with http_context.open(), build_llm(
         settings, user_settings(), instructions=agent.instructions, tools=tools
     ) as llm, AgentSession(llm=llm) as session:

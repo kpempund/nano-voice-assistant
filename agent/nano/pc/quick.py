@@ -25,8 +25,10 @@ FILLER_DELAY_S = 1.2
 
 DESCRIPTION = """\
 สั่งงานคอมพิวเตอร์ของผู้ใช้ทันที เปิดแอป คุมเพลง ปรับเสียง หรือพิมพ์ข้อความตามที่ผู้ใช้บอก
-หยุดเพลง → action=media command=pause | เบาเสียงหน่อย → action=volume command=down | \
-ปรับเสียงเป็นสามสิบ → action=volume command=set level=30
+หยุดเพลง → action=media command=pause | เล่นเพลงต่อ → action=media command=play (เพลงเดิมที่หยุดไว้) | \
+เพลงถัดไป → action=media command=next
+เบาเสียงหน่อย → action=volume command=down | ดังไป (เสียงดังเกินไป ต้องลดลง) → action=volume command=down | \
+เสียงเบาไป (ต้องเพิ่มขึ้น) → action=volume command=up | ปรับเสียงเป็นสามสิบ → action=volume command=set level=30
 เปิดวีเอสโค้ด → action=open_app app=vscode | พิมพ์ในวีเอสโค้ดว่า … → action=type_text app=vscode text=…"""
 
 # {app} and {typed} come from the program's answer
@@ -162,11 +164,10 @@ def make_pc_executor(deps: PcDeps) -> Executor:
 
 def _schema(apps: list[PcApp]) -> dict:
     lines = [DESCRIPTION]
-    app: dict = {"type": "string", "description": "แอปที่จะเปิดหรือพิมพ์ลงไป"}
     if apps:
-        app["enum"] = [a.id for a in apps]
         lines.append("แอปที่ใช้ได้: " + ", ".join(
-            f"{a.id} ({a.thai[0] if a.thai else a.name}){'' if a.can_type else ' เปิดได้อย่างเดียว'}" for a in apps))
+            f"{a.id} ({a.thai[0] if a.thai else a.name}){'' if a.can_type else ' เปิดได้อย่างเดียว'}" for a in apps)
+            + "\nแอปอื่นนอกรายการนี้เปิดไม่ได้ ให้บอกผู้ใช้ตรงๆ ห้ามเปิดแอปอื่นแทน")
     return {
         "name": "pc_quick",
         "description": "\n".join(lines),
@@ -174,7 +175,8 @@ def _schema(apps: list[PcApp]) -> dict:
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["open_app", "media", "volume", "type_text"]},
-                "app": app,
+                # not an enum: forced to choose, a model opens VS Code when asked for Notepad
+                "app": {"type": "string", "description": "แอปที่ผู้ใช้บอก ถ้าอยู่ในรายการให้ใช้ชื่อในรายการ"},
                 "command": {"type": "string", "enum": [*MEDIA_COMMANDS, *VOLUME_COMMANDS]},
                 "level": {"type": "integer", "description": "0 ถึง 100 ใช้กับ command=set เท่านั้น"},
                 "text": {"type": "string", "description": "ข้อความที่จะพิมพ์ ตามที่ผู้ใช้พูด"},

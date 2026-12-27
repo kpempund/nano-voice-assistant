@@ -175,12 +175,12 @@ async def test_ui_steps_name_the_action(env, args, name):
 
 def test_the_model_sees_the_app_list(env):
     schema = get_raw_function_info(env.tool).raw_schema
-    assert schema["parameters"]["properties"]["app"]["enum"] == ["vscode", "chrome"]
+    assert "enum" not in schema["parameters"]["properties"]["app"]  # see quick.py
     assert "vscode (วีเอสโค้ด)" in schema["description"]
     assert "chrome (โครม) เปิดได้อย่างเดียว" in schema["description"]
 
 
-def test_without_an_app_list_any_name_may_be_tried(env):
+def test_without_an_app_list_the_tool_is_still_there(env):
     env.deps.link.apps = []
     schema = get_raw_function_info(build_pc_tools(env.deps)[0]).raw_schema
-    assert "enum" not in schema["parameters"]["properties"]["app"]
+    assert "แอปที่ใช้ได้" not in schema["description"]
