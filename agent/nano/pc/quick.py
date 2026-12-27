@@ -1,4 +1,5 @@
-"""`pc_quick`: one action on this PC, fully known from what the user said, done at once."""
+"""What the model can do on this PC: `pc_quick`, one action known from what the user said and done at once,
+and `pc_task`, which starts longer work inside one app."""
 
 from __future__ import annotations
 
@@ -6,6 +7,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from livekit.agents import RunContext
 from livekit.agents.llm import RawFunctionTool, ToolError, function_tool
@@ -15,6 +17,9 @@ from nano.mcp.client import McpUncertain, McpUnavailable
 from nano.pc.link import PcApp, PcLink
 from nano.session_log import SessionLog
 from nano.ui_events import UiEvents
+
+if TYPE_CHECKING:
+    from nano.pc.task import PcTasks
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +36,21 @@ DESCRIPTION = """\
 เบาเสียงหน่อย → action=volume command=down | ดังไป (เสียงดังเกินไป ต้องลดลง) → action=volume command=down | \
 เสียงเบาไป (ต้องเพิ่มขึ้น) → action=volume command=up | ปรับเสียงเป็นสามสิบ → action=volume command=set level=30
 เปิดวีเอสโค้ด → action=open_app app=vscode | พิมพ์ในวีเอสโค้ดว่า … → action=type_text app=vscode text=…"""
+
+STOP_DESCRIPTION = "หยุดก่อน หรือ พอแล้ว ขณะที่งาน pc_task กำลังทำ → action=stop_task"
+
+TASK_DESCRIPTION = """\
+ทำงานหลายขั้นตอนในแอปเดียวแทนผู้ใช้ ใช้ได้กับทุกแอปที่ติดตั้งไว้ app คือชื่อแอปภาษาอังกฤษ \
+เมื่อต้องดูหน้าจอก่อนถึงจะรู้ว่ากดอะไรต่อ เช่น ค้นหาแล้วเปิดเพลง เปิดแชตแล้วร่างข้อความ
+หาเพลงคิดฮอดของบอดี้สแลมในสปอติฟายแล้วเปิด → app=spotify goal=ค้นหาเพลงคิดฮอดของ Bodyslam แล้วเล่น
+ร่างข้อความในไลน์ถึงแม่ว่าใกล้ถึงแล้ว → app=line goal=เปิดแชตแม่ แล้วร่างข้อความ "ใกล้ถึงแล้ว"
+ถ้าทำได้ด้วย pc_quick คำสั่งเดียว เช่น หยุดเพลง เปิดแอป ให้ใช้ pc_quick
+งานเริ่มแล้วจะทำต่อเบื้องหลัง ระบบจะบอกผลเอง ห้ามบอกว่าเสร็จแล้ว ส่งข้อความให้ไม่ได้ ร่างให้ได้อย่างเดียว"""
+TASK = "pc_task"
+MAX_GOAL = 300
+STARTED = "เริ่มแล้ว กำลังทำอยู่เบื้องหลัง บอกผู้ใช้สั้นๆ ว่ากำลังทำให้"
+STOPPED = "หยุดงานแล้วครับ"
+NO_TASK = "ไม่มีงานที่กำลังทำอยู่ครับ"
 
 # {app} and {typed} come from the program's answer
 MESSAGES = {
@@ -78,6 +98,7 @@ class PcDeps:
     taint: MailTaint
     since_release: Callable[[], int | None]  # ms since the talk key was let go
     polite: Callable[[str], str] = lambda text: text  # our fixed Thai lines, in the chosen particle
+    tasks: PcTasks | None = None  # None: no Claude to do them
 
 
 def _text(args: dict, name: str, missing: str) -> str:
@@ -185,7 +206,11 @@ def make_pc_executor(deps: PcDeps) -> Executor:
         # Only reachable through Gate.confirm (PENDING -> EXECUTING).
         args = dict(action.args)
         if allow := args.pop(ALLOW, None):
-            await deps.link.call("allow_app", allow)
+            allowed = await deps.link.call("allow_app", allow)
+            if not allowed.get("ok"):
+                raise GateFailure(explain(allowed, deps.polite))
+        if action.tool == TASK:
+            return await _begin(deps, PcApp(args["id"], args["app"], ()), args["goal"])
         ok, message = await _perform(deps, action.tool, args)
         if not ok:
             raise GateFailure(message)
@@ -194,8 +219,65 @@ def make_pc_executor(deps: PcDeps) -> Executor:
     return execute
 
 
-def _schema(apps: list[PcApp]) -> dict:
-    lines = [DESCRIPTION]
+async def _begin(deps: PcDeps, app: PcApp, goal: str) -> str:
+    if deps.tasks.running:
+        await deps.tasks.stop()
+    deps.tasks.start(app, goal)
+    return STARTED
+
+
+async def _stop_task(deps: PcDeps) -> str:
+    await deps.events.tool_call("pc_stop_task", "running")
+    stopped = await deps.tasks.stop()
+    await deps.events.tool_call("pc_stop_task", "done")
+    return deps.polite(STOPPED if stopped else NO_TASK)
+
+
+async def _start_task(deps: PcDeps, args: dict) -> str:
+    """Never waits for the task itself."""
+    heard = _text(args, "app", "ยังไม่รู้ว่าแอปไหน ให้ถามผู้ใช้")
+    goal = _text(args, "goal", "ยังไม่รู้ว่าให้ทำอะไร ให้ถามผู้ใช้")
+    if len(goal) > MAX_GOAL:
+        raise ToolError(f"goal ยาวเกิน {MAX_GOAL} ตัวอักษร สรุปให้สั้นลง")
+    try:
+        found = await deps.link.call("find_app", {"app": heard, "use": "task"})
+    except McpUnavailable as exc:
+        raise ToolError(deps.polite(MESSAGES["offline"])) from exc
+    new = found.get("code") == "needs_ok"
+    if not new and not found.get("ok"):
+        raise ToolError(explain(found, deps.polite))
+    if deps.tasks.running and not args.get("replace"):
+        return f'มีงาน "{deps.tasks.goal}" ทำอยู่ ถามผู้ใช้ว่าจะหยุดแล้วเริ่มงานใหม่ไหม'
+    app = PcApp(found["id"], found["app"], ())
+    if not new and not deps.taint.active:
+        return await _begin(deps, app, goal)
+    action = deps.gate.propose(
+        server="pc", tool=TASK,
+        args={"app": app.name, "id": app.id, "goal": goal, **({ALLOW: {"id": app.id, "use": "task"}} if new else {})},
+        summary_th=f"ให้ Nano ทำงานในแอป {app.name}", details={"app": app.name, "goal": goal})
+    await deps.events.confirm(action)
+    return (f"รอการยืนยัน (action_id={action.id}): {action.summary_th} "
+            "ทวนสิ่งที่จะทำให้ผู้ใช้สั้นๆ แล้วถามว่าอนุญาตไหม")
+
+
+def _task_schema() -> dict:
+    return {
+        "name": TASK,
+        "description": TASK_DESCRIPTION,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string"},
+                "goal": {"type": "string", "description": "สิ่งที่ต้องได้เมื่อเสร็จ ครบทุกอย่างที่ผู้ใช้บอก"},
+                "replace": {"type": "boolean", "description": "หยุดงานที่ทำอยู่ก่อน ใช้เมื่อผู้ใช้ตกลงแล้วเท่านั้น"},
+            },
+            "required": ["app", "goal"],
+        },
+    }
+
+
+def _schema(apps: list[PcApp], *, tasks: bool) -> dict:
+    lines = [DESCRIPTION, *([STOP_DESCRIPTION] if tasks else [])]
     if apps:
         lines.append("คำเรียกภาษาไทย: " + ", ".join(f"{a.id} ({a.thai[0] if a.thai else a.name})" for a in apps))
     lines.append("แอปอื่นที่ติดตั้งในเครื่องก็ใช้ได้ ใส่ชื่อภาษาอังกฤษตามที่ Windows แสดง เช่น Notepad, Calculator "
@@ -206,7 +288,8 @@ def _schema(apps: list[PcApp]) -> dict:
         "parameters": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["open_app", "media", "volume", "type_text"]},
+                "action": {"type": "string", "enum": [
+                    "open_app", "media", "volume", "type_text", *(["stop_task"] if tasks else [])]},
                 # not an enum: forced to choose, a model opens VS Code when asked for Notepad
                 "app": {"type": "string", "description": "แอปที่ผู้ใช้บอก ชื่อในรายการข้างบน หรือชื่อภาษาอังกฤษของแอปอื่น"},
                 "command": {"type": "string", "enum": [*MEDIA_COMMANDS, *VOLUME_COMMANDS]},
@@ -222,6 +305,8 @@ def build_pc_tools(deps: PcDeps) -> list[RawFunctionTool]:
     names = {a.id: a.name for a in deps.link.apps}
 
     async def pc_quick(raw_arguments: dict, ctx: RunContext) -> str:
+        if raw_arguments.get("action") == "stop_task" and deps.tasks:
+            return await _stop_task(deps)
         tool, args = _to_call(raw_arguments)
         if tool == "type_text" and deps.taint.active:
             app = names.get(args["app"], args["app"])
@@ -238,4 +323,10 @@ def build_pc_tools(deps: PcDeps) -> list[RawFunctionTool]:
         async with ctx.with_filler(deps.polite(FILLER), delay=FILLER_DELAY_S):
             return (await _perform(deps, tool, args))[1]
 
-    return [function_tool(pc_quick, raw_schema=_schema(deps.link.apps))]
+    async def pc_task(raw_arguments: dict, ctx: RunContext) -> str:
+        return await _start_task(deps, raw_arguments)
+
+    tools = [function_tool(pc_quick, raw_schema=_schema(deps.link.apps, tasks=deps.tasks is not None))]
+    if deps.tasks:
+        tools.append(function_tool(pc_task, raw_schema=_task_schema()))
+    return tools

@@ -191,3 +191,23 @@ async def test_holding_while_the_talk_key_is_down(tmp_path):
     await ctl.start_turn()
     await ctl.cancel_turn()
     assert not ctl.holding
+
+
+async def test_new_session_and_the_stop_button_stop_the_task(tmp_path):
+    ctl, session, gate, calls, _ = make(tmp_path)
+
+    async def stop():
+        calls.append("stop task")
+        return True
+
+    ctl.stop_task = stop
+    assert await ctl.stop_pc_task() == "ok" and calls == ["stop task"]
+    await ctl.new_session()
+    assert calls.count("stop task") == 2
+
+
+async def test_starting_a_task_by_button_is_not_called_done(tmp_path):
+    ctl, session, gate, *_ = make(tmp_path)
+    a = gate.propose(server="pc", tool="pc_task", args={}, summary_th="x", details={})
+    await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"}))
+    assert "ok-result" in session.replies[0] and "เรียบร้อย" not in session.replies[0]

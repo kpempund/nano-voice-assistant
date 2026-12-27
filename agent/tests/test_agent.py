@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from livekit.agents.llm import ChatContext, ChatMessage, StopResponse
 
@@ -84,7 +86,7 @@ async def test_tools_empty_when_google_down(tmp_path):
     cfg = make_cfg("http://127.0.0.1:9/mcp")
     settings = Settings(openai_api_key="x", paxa_api_key="y", workspace_mcp_url=cfg.url)
     log = SessionLog(tmp_path, config={})
-    tools, gate, client = await build_agent_tools(settings, cfg, events=UiEvents(sink), log=lambda: log)
+    tools, gate, client, _ = await build_agent_tools(settings, cfg, events=UiEvents(sink), log=lambda: log)
     assert sorted(get_raw_function_info(t).name for t in tools) == [
         "cancel_pending_action", "confirm_pending_action",
     ]
@@ -93,7 +95,8 @@ async def test_tools_empty_when_google_down(tmp_path):
     assert health and health[-1]["component"] == "google" and health[-1]["ok"] is False
 
 
-async def test_pc_control_works_without_google_and_mail_marks_the_turn(tmp_path):
+async def test_pc_control_works_without_google_and_mail_marks_the_turn(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
     from livekit.agents.llm.tool_context import get_raw_function_info
 
     from nano.config import Settings
@@ -110,20 +113,68 @@ async def test_pc_control_works_without_google_and_mail_marks_the_turn(tmp_path)
     cfg = make_cfg("http://127.0.0.1:9/mcp")
     log = SessionLog(tmp_path, config={})
     link = FakeLink()
-    tools, gate, _ = await build_agent_tools(
+    tools, gate, _, tasks = await build_agent_tools(
         Settings(openai_api_key="x", paxa_api_key="y"), cfg, events=UiEvents(sink), log=lambda: log,
         pc=link, taint=MailTaint())
     assert sorted(get_raw_function_info(t).name for t in tools) == [
         "cancel_pending_action", "confirm_pending_action", "pc_quick",
     ]
+    assert tasks is None
     action = gate.propose(server="pc", tool="media", args={"command": "pause"}, summary_th="", details={})
     gate.note_user_turn()
     assert (await gate.confirm(action.id, decided_by="ui")).ok
     assert link.calls == [("media", {"command": "pause"})]
 
 
-def test_google_tools_and_pc_quick_fit_the_flat_limit():
+async def test_tasks_are_offered_with_a_claude_sign_in(tmp_path, monkeypatch):
+    from livekit.agents.llm.tool_context import get_raw_function_info
+
+    from nano.config import Settings
+    from nano.main import build_agent_tools
+    from nano.mcp.eliciting import ElicitRequest
+    from nano.session_log import SessionLog
+    from nano.ui_events import UiEvents
+    from tests.test_mcp_client import make_cfg
+    from tests.test_pc_quick import FakeLink
+
+    async def sink(text):
+        pass
+
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
+    link, spoken = FakeLink(), []
+    log = SessionLog(tmp_path, config={})
+    tools, gate, _, tasks = await build_agent_tools(
+        Settings(openai_api_key="x", paxa_api_key="y"), make_cfg("http://127.0.0.1:9/mcp"), events=UiEvents(sink),
+        log=lambda: log, pc=link, say=lambda t: None, speak=lambda t, still: spoken.append((t, still())))
+    assert "pc_task" in [get_raw_function_info(t).name for t in tools] and tasks is not None and not tasks.running
+    question = asyncio.create_task(link.on_ask(ElicitRequest("pc", "กด x", None)))
+    while not gate.current:
+        await asyncio.sleep(0.01)
+    assert (await gate.confirm(gate.current.id, decided_by="ui")).ok
+    assert (await question).action == "accept" and spoken == [("กด x ให้ทำไหมครับ", True)]
+
+
+async def test_leaving_the_page_stops_the_task():
+    from nano.main import stop_when_the_page_leaves
+
+    class Room:
+        def on(self, event, handler):
+            self.event, self.handler = event, handler
+
+    stopped = asyncio.Event()
+
+    async def stop():
+        stopped.set()
+
+    room = Room()
+    stop_when_the_page_leaves(room, stop, asyncio.ensure_future)
+    assert room.event == "participant_disconnected"
+    room.handler(object())
+    await asyncio.wait_for(stopped.wait(), 1)
+
+
+def test_at_most_twelve_tools_plus_confirm():
     from nano.mcp.config import DEFAULT_CONFIG_PATH, MAX_FLAT_TOOLS, load_mcp_config
 
     [cfg] = load_mcp_config(DEFAULT_CONFIG_PATH, env={})
-    assert len(cfg.tools) + 1 <= MAX_FLAT_TOOLS
+    assert len(cfg.tools) + 2 <= MAX_FLAT_TOOLS

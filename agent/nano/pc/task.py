@@ -87,6 +87,7 @@ class PcTasks:
         self._max_s = max_s
         self._heartbeat_s = heartbeat_s
         self._task: asyncio.Task | None = None
+        self.goal = ""
         asker.on_waiting = self._on_waiting
 
     @property
@@ -96,7 +97,7 @@ class PcTasks:
     def start(self, app: PcApp, goal: str) -> None:
         if self.running:
             raise RuntimeError("a task is running")
-        self._app, self._goal, self._id = app.name, goal, uuid.uuid4().hex[:8]
+        self._app, self.goal, self._id = app.name, goal, uuid.uuid4().hex[:8]
         self._program_task = ""
         self._seen = 0
         self._names: dict[int, tuple[str, str]] = {}  # number -> kind, name
@@ -123,7 +124,7 @@ class PcTasks:
 
     async def _show(self, state: State, step: str = "") -> None:
         self._state, self._step = state, step
-        await self._events.pc_task(id=self._id, app=self._app, goal=self._goal, state=state, step=step,
+        await self._events.pc_task(id=self._id, app=self._app, goal=self.goal, state=state, step=step,
                                    steps_done=len(self._actions))
 
     async def _on_waiting(self, waiting: bool) -> None:
@@ -156,7 +157,7 @@ class PcTasks:
         await self._close(state)
         self._log().add_tool_call(
             server="pc", tool="pc_task", result_chars=len(summary), ms=round((time.monotonic() - started) * 1000),
-            args={"app": self._app, "goal": self._goal, "outcome": why, "actions": self._actions})
+            args={"app": self._app, "goal": self.goal, "outcome": why, "actions": self._actions})
         log.info("pc_task %s after %d actions", why, len(self._actions))
         await self._show(state)
         if why != "stopped":  # stopped by you: you know
@@ -194,7 +195,7 @@ class PcTasks:
     async def _drive(self, first: View) -> tuple[str, str]:
         beat = asyncio.create_task(self._heartbeat())
         await self._show("running", "Looking")
-        worker = asyncio.create_task(self._work(app=self._app, goal=self._goal, first=first, act=self._act))
+        worker = asyncio.create_task(self._work(app=self._app, goal=self.goal, first=first, act=self._act))
         try:
             await asyncio.wait({worker, self._why}, return_when=asyncio.FIRST_COMPLETED)
             if self._why.done():

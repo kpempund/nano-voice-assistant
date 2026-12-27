@@ -39,6 +39,7 @@ class TurnController:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
         polite: Callable[[str], str] = lambda text: text,
+        stop_task: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._session = session
         self._gate = gate
@@ -51,6 +52,7 @@ class TurnController:
         self._sleep = sleep
         self._clock = clock
         self.polite = polite
+        self.stop_task = stop_task
         self._turn_started_at: float | None = None
         self._writing_down = False
         self.log: SessionLog = new_log()
@@ -109,17 +111,24 @@ class TurnController:
         if decision == "approve":
             outcome = await self._gate.confirm(action_id, decided_by="ui")
             if outcome.action is not None and outcome.action.server != PC_TASK:  # tell the user how it went (done or failed)
-                self._session.generate_reply(
-                    instructions=f"บอกผู้ใช้สั้นๆ ว่า {self.polite(outcome.message_th)}"
-                )
+                words = self.polite(outcome.message_th)
+                if outcome.ok and outcome.action.tool == "pc_task":  # it has only begun
+                    words = outcome.action.result
+                self._session.generate_reply(instructions=f"บอกผู้ใช้สั้นๆ ว่า {words}")
         elif decision == "cancel":
             outcome = self._gate.cancel(action_id, decided_by="ui")
         else:
             return BAD_PAYLOAD
         return "ok" if outcome.ok else f"error: {outcome.message_th}"
 
+    async def stop_pc_task(self) -> str:
+        if self.stop_task is not None:
+            await self.stop_task()
+        return "ok"
+
     async def new_session(self) -> str:
         self._session.interrupt()
+        await self.stop_pc_task()
         self._gate.cancel_current(decided_by="new_session")
         await self._session.current_agent.update_chat_ctx(ChatContext.empty())
         if self._on_new_session is not None:

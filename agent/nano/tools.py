@@ -151,7 +151,7 @@ def _gate_tools(deps: ToolDeps) -> list[RawFunctionTool]:
         ctx.disallow_interruptions()
         outcome = await deps.gate.confirm(wanted(raw_arguments), decided_by="voice")
         if outcome.ok and outcome.action is not None and outcome.action.result:
-            if outcome.action.server == PC_TASK:  # one step was allowed; the task itself is not done
+            if outcome.action.server == PC_TASK or outcome.action.tool == "pc_task":  # begun or allowed, not done
                 return outcome.action.result
             return f"{deps.polite(outcome.message_th)}\n{outcome.action.result}"
         return deps.polite(outcome.message_th)

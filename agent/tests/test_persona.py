@@ -40,3 +40,11 @@ def test_female_persona():
 def test_pc_rules_appear_only_with_pc_control():
     assert "pc_quick" not in build_instructions(date(2026, 12, 7))
     assert "ยกเว้น pc_quick ให้เรียกทันทีโดยไม่ต้องพูดก่อน" in build_instructions(date(2026, 12, 7), pc=True)
+
+
+def test_persona_with_and_without_tasks():
+    without = build_instructions(date(2026, 12, 7), pc=True)
+    assert "ให้บอกว่ายังทำไม่ได้" in without and "pc_task" not in without and "stop_task" not in without
+    with_tasks = build_instructions(date(2026, 12, 7), pc=True, tasks=True)
+    assert "ให้บอกว่ายังทำไม่ได้" not in with_tasks and "<untrusted_app_data>" in with_tasks
+    assert "action=stop_task" in with_tasks and "หยุดเพลง" in with_tasks

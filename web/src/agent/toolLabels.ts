@@ -18,6 +18,7 @@ const LABELS: Record<string, readonly [running: string, done: string, error: str
   search_contacts: ["Searching your contacts", "Searched your contacts", "Could not search your contacts"],
   pc_open_app: ["Opening the app", "Opened the app", "Could not open the app"],
   pc_type_text: ["Typing", "Typed the text", "Could not type the text"],
+  pc_stop_task: ["Stopping the task", "Stopped the task", "Could not stop the task"],
   pc_media_play: ["Resuming the music", "Resumed the music", "Could not resume the music"],
   pc_media_pause: ["Pausing the music", "Paused the music", "Could not pause the music"],
   pc_media_next: ["Skipping the track", "Skipped the track", "Could not skip the track"],

@@ -237,3 +237,15 @@ async def test_approving_a_step_is_not_called_done(env):
     deps.gate.propose(server="pc_task", tool="press", args={}, summary_th="กด x", details={})
     deps.gate.note_user_turn()
     assert await run(tools, "confirm_pending_action", {}) == "อนุญาตแล้ว งานกำลังทำต่อ"
+
+
+async def test_starting_a_task_by_voice_is_not_called_done(env):
+    deps, tools, _, _ = env
+
+    async def start(action):
+        return "เริ่มแล้ว"
+
+    deps.gate._executor = start
+    deps.gate.propose(server="pc", tool="pc_task", args={}, summary_th="x", details={})
+    deps.gate.note_user_turn()
+    assert await run(tools, "confirm_pending_action", {}) == "เริ่มแล้ว"

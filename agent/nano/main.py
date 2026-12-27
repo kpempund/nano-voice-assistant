@@ -9,7 +9,7 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -28,14 +28,19 @@ from livekit.agents import (
 )
 from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
+from nano.announce import Announcer
 from nano.api_client import UserSettings, fetch_user_settings
 from nano.config import Settings, load_settings
 from nano.gate import Gate, PendingAction, State
 from nano.mcp.client import McpClient, McpUnavailable
 from nano.mcp.config import DEFAULT_CONFIG_PATH, McpServerConfig, load_mcp_config
 from nano.metrics import TurnTimer
+from nano.pc.ask import SERVER as PC_TASK
+from nano.pc.ask import Asker
 from nano.pc.link import PcLink
 from nano.pc.quick import MailTaint, PcDeps, build_pc_tools, make_pc_executor
+from nano.pc.task import PcTasks
+from nano.pc.worker import claude_signed_in
 from nano.persona import build_instructions
 from nano.providers.llm_switch import SwitchableLLM, build_llm
 from nano.providers.tts_switch import SwitchableTTS, build_tts
@@ -56,10 +61,10 @@ STT_FLUSH_S = 0.2
 BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
-def persona(user_name: str, particle: str, *, pc: bool) -> str:
+def persona(user_name: str, particle: str, *, pc: bool, tasks: bool = False) -> str:
     # the container clock is UTC: "today" must be Bangkok's
     return build_instructions(
-        datetime.now(BANGKOK).date(), user_name=user_name, particle=particle, pc=pc
+        datetime.now(BANGKOK).date(), user_name=user_name, particle=particle, pc=pc, tasks=tasks
     )
 
 
@@ -71,10 +76,11 @@ class NanoAgent(Agent):
         user_name: str = "",
         particle: str = "ครับ",
         pc: bool = False,
+        tasks: bool = False,
         on_user_turn: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
-            instructions=persona(user_name, particle, pc=pc),
+            instructions=persona(user_name, particle, pc=pc, tasks=tasks),
             tools=tools or [],
         )
         self._on_user_turn = on_user_turn
@@ -134,8 +140,11 @@ async def build_agent_tools(
     pc: PcLink | None = None,
     taint: MailTaint | None = None,
     since_release: Callable[[], int | None] = lambda: None,
-) -> tuple[list[RawFunctionTool], Gate, McpClient]:
-    """Connect to workspace-mcp (down -> no Google tools) and build the gated tool set, with PC control if given."""
+    say: Callable[[str], None] = lambda instructions: None,
+    speak: Callable[..., None] = lambda text, still: None,
+) -> tuple[list[RawFunctionTool], Gate, McpClient, PcTasks | None]:
+    """Connect to workspace-mcp (down -> no Google tools) and build the gated tool set, with PC control if given.
+    PC tasks need a Claude sign-in: `say` and `speak` are how they reach the user (see Announcer)."""
     client = McpClient(cfg)
     try:
         await client.connect()
@@ -146,6 +155,7 @@ async def build_agent_tools(
     deps = ToolDeps(client=client, cfg=cfg, gate=None, events=events, log=log, polite=polite)  # type: ignore[arg-type]
     executors = {cfg.name: make_executor(deps)}
     pc_tools: list[RawFunctionTool] = []
+    tasks: PcTasks | None = None
     gate = Gate(route_executors(executors))
     deps.gate = gate
     if pc is not None:
@@ -154,8 +164,18 @@ async def build_agent_tools(
         pc_deps = PcDeps(
             link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release, polite=polite)
         executors["pc"] = make_pc_executor(pc_deps)
-        pc_tools = build_pc_tools(pc_deps)
-    return build_tools(deps) + pc_tools, gate, client
+        if claude_signed_in():
+            asker = Asker(gate, events, speak=lambda text: speak(polite(text), lambda: asker.waiting))
+            executors[PC_TASK] = asker.execute
+            pc.on_ask = asker
+            pc_deps.tasks = PcTasks(pc, asker, events, log=log, say=lambda text: say(polite(text)))
+        pc_tools, tasks = build_pc_tools(pc_deps), pc_deps.tasks
+    return build_tools(deps) + pc_tools, gate, client, tasks
+
+
+def stop_when_the_page_leaves(room, stop: Callable[[], Awaitable], spawn: Callable) -> None:
+    """Nobody could answer a question or press Stop any more."""
+    room.on("participant_disconnected", lambda _participant: spawn(stop()))
 
 
 def error_code(err) -> str | None:
@@ -236,9 +256,12 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         except asyncio.TimeoutError:
             logger.warning("pc-control did not answer within %s s", PC_CONNECT_S)
         spawn(pc.watch())
-    tools, gate, mcp_client = await build_agent_tools(
+    announcer: Announcer | None = None  # needs the session, which needs the tools
+
+    tools, gate, mcp_client, tasks = await build_agent_tools(
         s, cfg, events=events, log=lambda: current_log[0], polite=speak,
         pc=pc, taint=taint, since_release=lambda: timer.since("release"),
+        say=lambda text: announcer.say(text), speak=lambda text, still: announcer.speak(text, still=still),
     )
 
     def on_gate_change(action: PendingAction) -> None:
@@ -270,6 +293,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         user_name=user.display_name,
         particle=user.particle,
         pc=pc is not None,
+        tasks=tasks is not None,
         on_user_turn=on_user_turn,
     )
     active_llm = SwitchableLLM(
@@ -283,7 +307,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     async def apply_user_choice() -> None:
         nonlocal user
         user = await fetch_user_settings(s.api_url, user)
-        await agent.update_instructions(persona(user.display_name, user.particle, pc=pc is not None))
+        await agent.update_instructions(
+            persona(user.display_name, user.particle, pc=pc is not None, tasks=tasks is not None))
         active_llm.switch(user)  # builds from agent.instructions
         active_tts.switch(user)
 
@@ -297,7 +322,10 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     controller = TurnController(
         session, gate=gate, events=events, new_log=new_log, timer=timer,
         commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=apply_user_choice, polite=speak,
+        stop_task=tasks.stop if tasks else None,
     )
+    announcer = Announcer(session, holding=lambda: controller.holding)
+    stop_when_the_page_leaves(ctx.room, controller.stop_pc_task, spawn)
 
     @session.on("metrics_collected")
     def _on_metrics(ev: MetricsCollectedEvent) -> None:
@@ -352,6 +380,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             spawn(events.latency(**latency))
 
     async def shutdown() -> None:
+        await controller.stop_pc_task()
+        await announcer.aclose()
         ticker.cancel()
         for task in list(background):
             task.cancel()
@@ -388,6 +418,10 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     @rpc("confirm_decision")
     async def confirm_decision(data: rtc.RpcInvocationData) -> str:
         return await controller.confirm_decision(data.payload)
+
+    @rpc("stop_pc_task")
+    async def stop_pc_task(data: rtc.RpcInvocationData) -> str:
+        return await controller.stop_pc_task()
 
     @rpc("new_session")
     async def new_session(data: rtc.RpcInvocationData) -> str:
