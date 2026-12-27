@@ -51,6 +51,10 @@ class PendingAction:
     user_turn: int = 0
 
 
+class GateFailure(Exception):
+    """An approved action failed, and the executor knows why: its text goes to the user instead of FAILED_TH."""
+
+
 Executor = Callable[[PendingAction], Awaitable[str]]
 
 
@@ -153,8 +157,11 @@ class Gate:
             action.result = await self._executor(action)
         except BaseException as exc:
             interrupted = not isinstance(exc, Exception)  # e.g. CancelledError
+            explained = isinstance(exc, GateFailure)
             if interrupted:
                 action.error = "interrupted"
+            elif explained:
+                action.error = str(exc)
             else:
                 log.exception("gate executor failed for %s", action.tool)
                 action.error = f"{type(exc).__name__}: {exc}"
@@ -162,7 +169,7 @@ class Gate:
             self._notify(action)
             if interrupted:
                 raise
-            return GateOutcome(False, FAILED_TH, action)
+            return GateOutcome(False, str(exc) if explained else FAILED_TH, action)
         action.state = State.DONE
         self._notify(action)
         return GateOutcome(True, SUCCESS_TH, action)

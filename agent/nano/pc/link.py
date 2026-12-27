@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from livekit.agents.llm import ToolError
 
@@ -15,6 +16,7 @@ from nano.ui_events import UiEvents
 
 log = logging.getLogger(__name__)
 
+PROBE_S = 1.0
 ACTIONS = ("open_app", "media", "volume", "type_text")
 
 
@@ -30,6 +32,7 @@ class PcLink:
     def __init__(self, url: str, token: str, events: UiEvents) -> None:
         self.apps: list[PcApp] = []
         self._events = events
+        self._url = url
         self._online: bool | None = None
         self._client = McpClient(McpServerConfig(
             name="pc", url=url,
@@ -64,7 +67,19 @@ class PcLink:
 
     async def call(self, tool: str, args: dict) -> dict:
         """Raises McpUnavailable (nothing happened) or McpUncertain (it may have)."""
+        await self._check()
         return json.loads(await self._client.call(tool, args))
+
+    async def _check(self) -> None:
+        """Before an action, find out that the program was closed or restarted: a failed action is always
+        uncertain, a failed look is not. Takes a few milliseconds when all is well."""
+        address = urlsplit(self._url)
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(address.hostname, address.port), PROBE_S)
+        except (OSError, TimeoutError) as exc:
+            raise McpUnavailable("pc-control is not running") from exc
+        writer.close()
+        await self._client.call("list_apps", {})  # reconnects if the program is a new one
 
     async def aclose(self) -> None:
         await self._client.aclose()

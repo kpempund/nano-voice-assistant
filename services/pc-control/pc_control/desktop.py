@@ -173,6 +173,9 @@ class Desktop:
             time.sleep(0.01)
         return False
 
+    def front_window(self) -> int:
+        return user32.GetForegroundWindow() or 0
+
     def front_process(self) -> str:
         front = user32.GetForegroundWindow()
         return process_name(_pid(front)) if front else ""

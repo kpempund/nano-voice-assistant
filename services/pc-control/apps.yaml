@@ -1,4 +1,5 @@
 # The only apps Nano may touch. To add one, copy a block; `process` is its name in Task Manager.
+# `thai` is what people call it; the first one is shown, and full English names may follow.
 # `start` is either `aumid` (Store apps) or `exe`. `type: false` means open only.
 apps:
   spotify:
@@ -26,7 +27,7 @@ apps:
     type: true
   vscode:
     name: VS Code
-    thai: [วีเอสโค้ด, วีเอสโคด, วิชวลสตูดิโอโค้ด]
+    thai: [วีเอสโค้ด, วีเอสโคด, วิชวลสตูดิโอโค้ด, Visual Studio Code]
     process: Code.exe
     start:
       exe: '%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe'
@@ -47,14 +48,14 @@ apps:
     type: false
   chrome:
     name: Chrome
-    thai: [โครม, กูเกิลโครม]
+    thai: [โครม, กูเกิลโครม, Google Chrome]
     process: chrome.exe
     start:
       exe: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
     type: false
   edge:
     name: Edge
-    thai: [เอดจ์, เอจ]
+    thai: [เอดจ์, เอจ, Microsoft Edge]
     process: msedge.exe
     start:
       exe: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'

@@ -53,17 +53,21 @@ class Guard:
 
 
 def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int):
-    # One thread, so actions never overlap and COM objects stay where they were made.
-    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="actions", initializer=comtypes.CoInitializeEx,
-                                initargs=(comtypes.COINIT_MULTITHREADED,))
+    def one_thread(name: str) -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(max_workers=1, thread_name_prefix=name, initializer=comtypes.CoInitializeEx,
+                                  initargs=(comtypes.COINIT_MULTITHREADED,))
+
+    # One action at a time in each. Sound has its own: "pause" must not wait for a slow app to open.
+    windows, sound = one_thread("windows"), one_thread("sound")
     server = MCPServer("pc-control")
 
-    async def run(name: str, action: Callable[..., Result], *args) -> str:
+    async def run(worker: ThreadPoolExecutor, name: str, action: Callable[..., Result], *args) -> str:
         started = time.perf_counter()
         try:
             result = await asyncio.get_running_loop().run_in_executor(worker, action, *args)
         except asyncio.CancelledError:
-            actions.cancel()
+            if worker is windows:
+                actions.cancel()
             raise
         except Exception:
             log.exception("%s failed", name)
@@ -81,22 +85,22 @@ def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int
     @server.tool()
     async def open_app(app: str) -> str:
         """Start an app or bring it to the front."""
-        return await run("open_app", actions.open_app, app)
+        return await run(windows, "open_app", actions.open_app, app)
 
     @server.tool()
     async def media(command: str) -> str:
         """play, pause, next or previous."""
-        return await run(f"media {command}", actions.media, command)
+        return await run(sound, f"media {command}", actions.media, command)
 
     @server.tool()
     async def volume(command: str, level: int | None = None) -> str:
         """up, down, mute, unmute, or set with a level from 0 to 100."""
-        return await run(f"volume {command}", actions.volume, command, level)
+        return await run(sound, f"volume {command}", actions.volume, command, level)
 
     @server.tool()
     async def type_text(app: str, text: str) -> str:
         """Type text where the app's text cursor is."""
-        return await run("type_text", actions.type_text, app, text)
+        return await run(windows, "type_text", actions.type_text, app, text)
 
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,

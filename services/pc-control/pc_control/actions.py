@@ -119,6 +119,7 @@ class Actions:
         known = find_app(self._apps, app)
         if known is None:
             return refused("unknown_app")
+        self._stop.clear()
         windows = self._desktop.windows(known.process)
         started = not windows
         if started:
@@ -127,6 +128,8 @@ class Actions:
             except FileNotFoundError:
                 return refused("not_installed", app=known.name)
             windows = self._wait_for_window(known)
+            if self._stop.is_set():
+                return refused("stopped", app=known.name)
             if not windows:
                 return refused("open_timeout", app=known.name)
         if problem := self._to_front(known, windows[0].hwnd):
@@ -181,31 +184,37 @@ class Actions:
         self._stop.clear()
         if problem := self._to_front(known, windows[0].hwnd):
             return problem
-        if not self._wait(lambda: not self._keyboard.keys_held(), KEYS_WAIT_S):
-            return refused("keys_held", app=known.name)
-        self._wait(lambda: self._field_problem(known) != "no_text_field", FOCUS_WAIT_S)
+        window = self._desktop.front_window()
+        if not self._keys_free():
+            return refused("stopped" if self._stop.is_set() else "keys_held", app=known.name, typed=0)
+        self._wait(lambda: self._field_problem(known, window) != "no_text_field", FOCUS_WAIT_S)
 
-        if problem := self._field_problem(known):
+        if problem := self._field_problem(known, window):
             return refused(problem, app=known.name, typed=0)
         focus = self._desktop.focus()
         self._point(known, "กำลังพิมพ์", focus.rect if focus else (0, 0, 0, 0))
         try:
-            return self._type(known, text)
+            return self._type(known, window, text)
         finally:
             self._show("done")
 
-    def _type(self, known: App, text: str) -> Result:
+    def _type(self, known: App, window: int, text: str) -> Result:
         for typed in range(0, len(text), CHUNK):
-            problem = "stopped" if self._stop.is_set() else self._field_problem(known)
+            held = not self._keys_free()  # first: it may wait, and the field must be checked last
+            problem = "stopped" if self._stop.is_set() else "keys_held" if held else self._field_problem(known, window)
             if not problem and not self._keyboard.send(text[typed:typed + CHUNK]):
                 problem = "failed"
             if problem:
                 return refused(problem, app=known.name, typed=typed)
         return Result(True, data={"app": known.name, "typed": len(text)})
 
-    def _field_problem(self, app: App) -> str | None:
-        """Checked before every chunk: you may click somewhere else while Nano types."""
-        if self._desktop.front_process().lower() != app.process.lower():
+    def _keys_free(self) -> bool:
+        """Ctrl or the like held down would turn the letters into shortcuts."""
+        return self._wait(lambda: not self._keyboard.keys_held(), KEYS_WAIT_S)
+
+    def _field_problem(self, app: App, window: int) -> str | None:
+        """Checked before every chunk: you may click somewhere else, even another window of the same app."""
+        if self._desktop.front_window() != window or self._desktop.front_process().lower() != app.process.lower():
             return "window_changed"
         focus = self._desktop.focus()
         if focus is not None and focus.password:
@@ -215,9 +224,10 @@ class Actions:
         return None
 
     def _wait(self, done: Callable[[], bool], seconds: float) -> bool:
+        """False when time ran out or the user stopped it."""
         deadline = self._clock() + seconds
         while not done():
-            if self._clock() >= deadline:
+            if self._stop.is_set() or self._clock() >= deadline:
                 return False
             self._sleep(POLL_S)
         return True

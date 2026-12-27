@@ -50,3 +50,25 @@ def test_unlisted_app_never_reaches_windows():
     d = FakeDesktop()
     assert actions(desktop=d).open_app("powershell").code == "unknown_app"
     assert d.calls == []
+
+
+def test_stop_ends_the_wait_for_a_slow_app():
+    d = FakeDesktop(appears_after=5, process="Spotify.exe")
+    a = actions(desktop=d)
+    sleep = d.clock.sleep
+
+    def sleep_then_stop(seconds):
+        sleep(seconds)
+        a.cancel()
+
+    a._sleep = sleep_then_stop
+    r = a.open_app("spotify")
+    assert (r.code, r.data, d.fronted) == ("stopped", {"app": "Spotify"}, [])
+    assert d.clock.now < 1
+
+
+def test_a_stop_from_before_does_not_block_opening():
+    d = FakeDesktop(appears_after=2, process="Spotify.exe")
+    a = actions(desktop=d)
+    a.cancel()
+    assert a.open_app("spotify").ok

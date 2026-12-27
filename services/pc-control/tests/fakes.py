@@ -69,6 +69,7 @@ class FakeDesktop:
                  refuses_front=False, admin=()):
         self.open = {name: list(ids) for name, ids in (windows or {}).items()}
         self.front = front
+        self.front_hwnd = 0
         self.missing, self.process, self.appears_after = missing, process, appears_after
         self.refuses_front, self.admin = refuses_front, set(admin)
         self.clock = FakeClock()
@@ -94,11 +95,15 @@ class FakeDesktop:
         if self.refuses_front:
             return False
         self.fronted.append(hwnd)
+        self.front_hwnd = hwnd
         self.front = next(name for name, ids in self.open.items() if hwnd in ids)
         return True
 
     def front_process(self):
         return self.front
+
+    def front_window(self):
+        return self.front_hwnd
 
     def is_admin(self, hwnd):
         return hwnd in self.admin

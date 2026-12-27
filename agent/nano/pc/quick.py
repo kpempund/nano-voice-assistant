@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from livekit.agents import RunContext
 from livekit.agents.llm import RawFunctionTool, ToolError, function_tool
 
-from nano.gate import Executor, Gate, PendingAction
+from nano.gate import Executor, Gate, GateFailure, PendingAction
 from nano.mcp.client import McpUncertain, McpUnavailable
 from nano.pc.link import PcApp, PcLink
 from nano.session_log import SessionLog
@@ -45,9 +45,11 @@ MESSAGES = {
     "no_text_field": "ไม่เห็นช่องพิมพ์ใน {app} ให้ผู้ใช้คลิกช่องที่ต้องการก่อนครับ",
     "password_field": "ช่องนี้เป็นช่องรหัสผ่าน พิมพ์ให้ไม่ได้ครับ",
     "too_long": "ข้อความยาวเกินหนึ่งพันตัวอักษรครับ",
-    "window_changed": "หยุดพิมพ์กลางคัน พิมพ์ไปแล้ว {typed} ตัวอักษรครับ",
-    "stopped": "หยุดพิมพ์กลางคัน พิมพ์ไปแล้ว {typed} ตัวอักษรครับ",
+    "window_changed": "มีหน้าต่างอื่นขึ้นมาข้างหน้า เลยยังไม่ได้พิมพ์ครับ",
+    "keys_held": "มีปุ่มถูกกดค้างอยู่ ให้ผู้ใช้ปล่อยปุ่มก่อนครับ",
+    "stopped": "หยุดแล้วครับ",
 }
+PARTLY = "หยุดพิมพ์กลางคัน พิมพ์ไปแล้ว {typed} ตัวอักษรครับ ห้ามพิมพ์ซ้ำตั้งแต่ต้น"
 FAILED = "ทำไม่สำเร็จครับ"
 
 
@@ -144,7 +146,8 @@ async def _perform(deps: PcDeps, tool: str, args: dict) -> tuple[bool, str]:
         details = [f"{k}={v}" for k, v in result.items() if k not in ("ok", "code")]
         message = " ".join(["ทำแล้ว", *details])
     else:
-        message = MESSAGES.get(code, FAILED).format(app=result.get("app", "แอปนี้"), typed=result.get("typed", 0))
+        words = PARTLY if result.get("typed") else MESSAGES.get(code, FAILED)
+        message = words.format(app=result.get("app", "แอปนี้"), typed=result.get("typed"))
     deps.log().add_tool_call(
         server="pc", tool="pc_quick", args=_loggable(tool, args), result_chars=len(message), ms=ms)
     await deps.events.tool_call(step, "done" if ok else "error")
@@ -156,7 +159,7 @@ def make_pc_executor(deps: PcDeps) -> Executor:
         # Only reachable through Gate.confirm (PENDING -> EXECUTING).
         ok, message = await _perform(deps, action.tool, action.args)
         if not ok:
-            raise ToolError(message)
+            raise GateFailure(message)
         return message
 
     return execute

@@ -11,6 +11,7 @@ APPS = load_apps(Path(__file__).resolve().parents[1] / "apps.yaml")
     ("spotify", "spotify"), ("Spotify", "spotify"), ("สปอติฟาย", "spotify"),
     ("สปอตติฟายด์", "spotify"), ("วีเอส โค้ด", "vscode"), ("VS Code", "vscode"), ("vs-code", "vscode"),
     ("ไลน์", "line"), ("โครม", "chrome"),
+    ("Google Chrome", "chrome"), ("Microsoft Edge", "edge"), ("Visual Studio Code", "vscode"),
 ])
 def test_finds_the_app_from_what_was_heard(heard, app_id):
     assert find_app(APPS, heard).id == app_id

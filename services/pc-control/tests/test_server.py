@@ -90,3 +90,27 @@ def test_refuses_to_start_without_a_real_token(env):
 
 def test_accepts_a_long_token():
     assert read_token({"NANO_PC_TOKEN": f" {TOKEN} "}) == TOKEN
+
+
+async def test_pausing_does_not_wait_for_a_slow_app(open_session, fake_actions):
+    opening = threading.Event()
+    fake_actions.block, fake_actions.blocks = opening, "open_app"
+    async with open_session() as session:
+        call = asyncio.create_task(session.call_tool("open_app", {"app": "line"}))
+        while not fake_actions.calls:
+            await asyncio.sleep(0.02)
+        assert body(await asyncio.wait_for(session.call_tool("media", {"command": "pause"}), 3))["ok"]
+        opening.set()
+        assert body(await call)["ok"]
+
+
+async def test_giving_up_on_a_sound_command_leaves_typing_alone(open_session, fake_actions):
+    fake_actions.block, fake_actions.blocks = threading.Event(), "media"
+    async with open_session() as session:
+        call = asyncio.create_task(session.call_tool("media", {"command": "pause"}))
+        while not fake_actions.calls:
+            await asyncio.sleep(0.02)
+        call.cancel()
+        await asyncio.sleep(0.3)
+        assert not fake_actions.cancelled.is_set()
+        fake_actions.block.set()

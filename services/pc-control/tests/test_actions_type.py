@@ -115,3 +115,34 @@ def test_admin_windows_and_refused_fronts_get_nothing():
             setattr(d, name, value)
         assert actions(keyboard=k, desktop=d).type_text("vscode", "ก").code == code
         assert k.sent == []
+
+
+def test_stops_when_another_window_of_the_same_app_comes_forward():
+    k = FakeKeyboard()
+    d = ready("Code.exe", keyboard=k)
+    k.on_send = lambda: setattr(d, "front_hwnd", 9)
+    r = actions(keyboard=k, desktop=d).type_text("vscode", "ก" * 100)
+    assert (r.code, r.data["typed"], len(k.sent)) == ("window_changed", 20, 1)
+
+
+def test_a_key_pressed_midway_is_waited_for():
+    k = FakeKeyboard()
+    d = ready("Code.exe", keyboard=k)
+    held = []
+
+    def press():
+        if not held:
+            held.append(True)
+            k.released_after = d.clock.now + 0.4
+
+    k.on_send = press
+    r = actions(keyboard=k, desktop=d).type_text("vscode", "ก" * 60)
+    assert r.ok and d.clock.now >= 0.4
+
+
+def test_a_key_held_midway_stops_the_typing():
+    k = FakeKeyboard()
+    d = ready("Code.exe", keyboard=k)
+    k.on_send = lambda: setattr(k, "released_after", 99)
+    r = actions(keyboard=k, desktop=d).type_text("vscode", "ก" * 60)
+    assert (r.code, r.data["typed"], len(k.sent)) == ("keys_held", 20, 1)

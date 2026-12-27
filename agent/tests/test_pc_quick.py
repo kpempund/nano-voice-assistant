@@ -99,12 +99,17 @@ async def test_after_reading_mail_typing_waits_for_a_confirmation(env):
     assert env.link.calls == [("type_text", {"app": "vscode", "text": "สวัสดี"})]
 
 
-async def test_a_confirmed_action_that_fails_is_reported_as_failed(env):
+@pytest.mark.parametrize("answer,says", [
+    ({"ok": False, "code": "no_text_field", "app": "VS Code"}, "ไม่เห็นช่องพิมพ์"),
+    (McpUncertain("lost"), "ห้ามทำซ้ำเอง"),
+])
+async def test_a_confirmed_action_that_fails_says_why(env, answer, says):
     env.taint.mark()
     await run(env, action="type_text", app="vscode", text="ก")
-    env.link.answer = {"ok": False, "code": "no_text_field", "app": "VS Code"}
+    env.link.answer = answer
     env.gate.note_user_turn()
-    assert not (await env.gate.confirm(env.gate.current.id, decided_by="voice")).ok
+    outcome = await env.gate.confirm(env.gate.current.id, decided_by="voice")
+    assert not outcome.ok and says in outcome.message_th
 
 
 @pytest.mark.parametrize("args", [
@@ -151,6 +156,11 @@ async def test_the_time_since_the_key_was_released_is_logged(env, caplog):
     ({"ok": False, "code": "nothing_playing"}, "ไม่มีเพลง"),
     ({"ok": False, "code": "front_refused", "app": "VS Code"}, "VS Code"),
     ({"ok": False, "code": "stopped", "app": "VS Code", "typed": 40}, "40"),
+    ({"ok": False, "code": "no_text_field", "app": "VS Code", "typed": 40}, "พิมพ์ไปแล้ว 40"),
+    ({"ok": False, "code": "failed", "app": "VS Code", "typed": 40}, "ห้ามพิมพ์ซ้ำตั้งแต่ต้น"),
+    ({"ok": False, "code": "no_text_field", "app": "VS Code", "typed": 0}, "ไม่เห็นช่องพิมพ์"),
+    ({"ok": False, "code": "stopped", "app": "Spotify"}, "หยุดแล้ว"),
+    ({"ok": False, "code": "keys_held", "app": "VS Code"}, "ปล่อยปุ่ม"),
     ({"ok": False, "code": "never heard of it"}, "ทำไม่สำเร็จครับ"),
 ])
 async def test_what_went_wrong_reaches_the_model(env, answer, says):

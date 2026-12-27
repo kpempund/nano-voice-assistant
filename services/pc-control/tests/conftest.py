@@ -23,13 +23,14 @@ class FakeActions:
         self.calls = []
         self.error = None
         self.cancelled = threading.Event()
-        self.block = None  # threading.Event the next action waits on
+        self.block = None  # threading.Event an action waits on
+        self.blocks = None  # only this action, or every one
 
     def _do(self, *call):
         self.calls.append(call)
         if self.error:
             raise self.error
-        if self.block:
+        if self.block and self.blocks in (None, call[0]):
             self.block.wait(5)
         return Result(True)
 

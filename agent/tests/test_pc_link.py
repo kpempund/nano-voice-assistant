@@ -142,3 +142,23 @@ async def test_offline_before_sending_is_plain_unavailable(link):
     with pytest.raises(McpUnavailable) as exc:
         await link.call("media", {"command": "pause"})
     assert not isinstance(exc.value, McpUncertain)
+
+
+async def test_a_program_that_was_stopped_is_off_not_uncertain(host, link):
+    host.start()
+    await link.refresh()
+    host.stop()
+    started = time.monotonic()
+    with pytest.raises(McpUnavailable) as exc:
+        await link.call("media", {"command": "pause"})
+    assert not isinstance(exc.value, McpUncertain)
+    assert time.monotonic() - started < 3
+
+
+async def test_a_command_right_after_a_restart_works(host, link):
+    host.start()
+    await link.refresh()
+    host.stop()
+    host.start()
+    assert (await link.call("media", {"command": "pause"}))["ok"]
+    assert host.pc.calls == [("media", {"command": "pause"})]

@@ -19,10 +19,10 @@ machine only (`127.0.0.1:8091`).
    uv sync --project services/pc-control
    ```
 
-3. Recreate the agent so it gets the token:
+3. Rebuild the agent and the web page, so they have this feature and the token:
 
    ```powershell
-   docker compose --env-file .env -f infra/docker-compose.yml up -d agent
+   docker compose --env-file .env -f infra/docker-compose.yml up -d --build agent web
    ```
 
 ## Start and stop
@@ -44,7 +44,8 @@ Do not run it as administrator.
 
 ## Using it
 
-- **Press Esc twice within a second** to stop Nano typing. It works in every app.
+- **Press Esc twice within a second** to stop Nano typing or waiting for an app to open. It works in
+  every app.
 - Nano never presses Enter, so a chat message stays a draft until you send it.
 - Typing goes where the app's text cursor already is. It stops if another window comes to the front.
 - **Open Spotify through Nano if you want to type in it.** Spotify hides its text fields unless it
