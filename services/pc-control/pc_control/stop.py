@@ -21,9 +21,9 @@ def esc_down() -> bool:
 class EscWatcher:
     """Asks Windows about the Esc key only. No keyboard hook: this program never sees what you type."""
 
-    def __init__(self, stop: StopFlag, *, key_down: Callable[[], bool] = esc_down,
+    def __init__(self, *stops: StopFlag, key_down: Callable[[], bool] = esc_down,
                  clock: Callable[[], float] = time.monotonic) -> None:
-        self._stop = stop
+        self._stops = stops
         self._key_down = key_down
         self._clock = clock
         self._was_down = False
@@ -34,7 +34,8 @@ class EscWatcher:
         if down and not self._was_down:
             now = self._clock()
             if now - self._last_press <= TWICE_WITHIN_S:
-                self._stop.set()
+                for stop in self._stops:
+                    stop.set()
             self._last_press = now
         self._was_down = down
 

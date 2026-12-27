@@ -100,6 +100,8 @@ class Task:
         self._target: tuple[int, int] | None = None
         self._written: dict[str, str] = {}
         result = self._first_look()
+        if self.stop.is_set():
+            result = refused("stopped", app=known.name)
         if not result.ok:
             self._id = ""
             self._show("done")
@@ -129,6 +131,7 @@ class Task:
         if task != self._id or not task:
             return refused("no_task")
         self._id = ""
+        self.stop.set()  # an action may still be running
         self._show("done", ENDS.get(outcome, ENDS["failed"]))
         return Result(True)
 
@@ -142,7 +145,6 @@ class Task:
     def sweep(self) -> None:
         if self._id and self._clock() - self._last_call > SILENT_S:
             log.info("the agent went silent; the task ends")
-            self.stop.set()
             self.end(self._id, "stopped")
 
     # looking

@@ -458,6 +458,17 @@ def test_a_silent_agent_ends_the_task():
     assert rig.start().ok
 
 
+def test_ending_stops_what_still_runs_and_a_stop_while_opening_leaves_nothing_behind():
+    rig = started()
+    rig.task.end(rig.id, "stopped")
+    assert rig.task.stop.is_set()
+    rig.screen.home = lambda hwnd: rig.task.stop.set() or ""
+    rig.screen.shows.append(Item("link", "x", value="https://a"))
+    assert rig.start().code == "stopped"
+    rig.screen.home = lambda hwnd: ""
+    assert rig.start().ok
+
+
 @pytest.mark.parametrize("outcome,label", [("done", "เสร็จแล้ว"), ("failed", "ทำไม่สำเร็จ"), ("stopped", "หยุดแล้ว")])
 def test_the_end_is_shown(outcome, label):
     rig = started()

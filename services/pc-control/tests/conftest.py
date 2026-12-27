@@ -13,7 +13,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from pc_control import allowed
 from pc_control.apps import load_apps
-from pc_control.result import Result
+from pc_control.result import Result, refused
 from pc_control.server import build_app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,12 +73,80 @@ def fake_actions():
     return FakeActions()
 
 
+class FakeTask:
+    """Item 1 is harmless, 2 asks, 3 is never pressed. Fields: 4 a search, 5 needs a yes."""
+
+    def __init__(self):
+        self.stop = threading.Event()
+        self.calls = []
+        self.points = False
+        self.seen = 1
+
+    def _shown(self, code="ok", **data):
+        self.seen += 1
+        return Result(code == "ok", code, {"seen": self.seen, "list": "[1] button", "picture": {"jpeg_b64": "eA=="}, **data})
+
+    def start(self, app):
+        self.calls.append(("start", app))
+        return self._shown(task="t1", app="Spotify")
+
+    def look(self, task):
+        return self._shown()
+
+    def check_press(self, task, seen, n):
+        return {2: refused("ask", app="Spotify", name="ลบ"), 3: refused("never"),
+                6: refused("ask", app="Spotify", name="")}.get(n, Result(True))
+
+    def press(self, task, seen, n):
+        self.calls.append(("press", n))
+        return self._shown()
+
+    def check_point(self, task, seen, x, y, name):
+        if not self.points:
+            return refused("ask_points", app="Docker Desktop")
+        return refused("ask", app="Docker Desktop", name=name) if name == "Delete" else Result(True)
+
+    def point(self, task, seen, x, y, name):
+        self.calls.append(("point", x, y, name))
+        return self._shown()
+
+    def allow_points(self, task):
+        self.calls.append(("allow_points",))
+        self.points = True
+
+    def check_write(self, task, seen, n, text, enter):
+        return refused("ask", app="Notes", name="Title", enter=enter, replace=text == "over") if n == 5 else Result(True)
+
+    def write(self, task, seen, n, text, enter):
+        self.calls.append(("write", n, text, enter))
+        return self._shown()
+
+    def scroll(self, task, seen, down):
+        self.calls.append(("scroll", down))
+        return self._shown()
+
+    def waiting(self, task):
+        self.calls.append(("waiting",))
+
+    def end(self, task, outcome):
+        self.calls.append(("end", outcome))
+        return Result(True)
+
+    def alive(self, task):
+        return Result(True)
+
+
 @pytest.fixture
-def base_url(fake_actions):
+def fake_task():
+    return FakeTask()
+
+
+@pytest.fixture
+def base_url(fake_actions, fake_task):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    app = build_app(fake_actions, apps=load_apps(ROOT / "apps.yaml"), token=TOKEN, port=port)
+    app = build_app(fake_actions, apps=load_apps(ROOT / "apps.yaml"), token=TOKEN, port=port, task=fake_task)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -95,11 +163,11 @@ def base_url(fake_actions):
 def open_session(base_url):
     # A context manager, not a yielding fixture: anyio scopes must close in the task that opened them.
     @asynccontextmanager
-    async def opener():
+    async def opener(on_elicit=None):
         async with (
             httpx.AsyncClient(headers={"Authorization": f"Bearer {TOKEN}"}, timeout=10) as http,
             streamable_http_client(f"{base_url}/mcp", http_client=http) as streams,
-            ClientSession(streams[0], streams[1]) as session,
+            ClientSession(streams[0], streams[1], elicitation_callback=on_elicit) as session,
         ):
             await session.initialize()
             yield session

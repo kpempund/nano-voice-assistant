@@ -22,3 +22,11 @@ def test_esc_twice_within_a_second(presses, stopped):
 
 def test_holding_esc_is_one_press():
     assert watch([0], held=3) is False
+
+
+def test_escape_twice_sets_every_flag():
+    now, one, two = [0.0], StopFlag(), StopFlag()
+    watcher = EscWatcher(one, two, key_down=lambda: now[0] in (0.0, 0.4), clock=lambda: now[0])
+    for now[0] in (0.0, 0.2, 0.4):
+        watcher.poll()
+    assert one.is_set() and two.is_set()

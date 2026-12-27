@@ -17,9 +17,11 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from pc_control.apps import App
 from pc_control.result import Result, refused
+from pc_control.server_task import add_task_tools
 
 log = logging.getLogger("pc_control")
-logging.getLogger("mcp").setLevel(logging.WARNING)  # its debug lines include the text to type
+for _name in ("mcp", "sse_starlette"):
+    logging.getLogger(_name).setLevel(logging.WARNING)  # their debug lines include the text to type and the lists
 
 
 class ActionSet(Protocol):
@@ -54,7 +56,7 @@ class Guard:
         await send({"type": "http.response.body", "body": b""})
 
 
-def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int):
+def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int, task=None):
     def one_thread(name: str) -> ThreadPoolExecutor:
         return ThreadPoolExecutor(max_workers=1, thread_name_prefix=name, initializer=comtypes.CoInitializeEx,
                                   initargs=(comtypes.COINIT_MULTITHREADED,))
@@ -63,19 +65,34 @@ def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int
     windows, sound = one_thread("windows"), one_thread("sound")
     server = MCPServer("pc-control")
 
-    async def run(worker: ThreadPoolExecutor, name: str, action: Callable[..., Result], *args) -> str:
+    async def perform(worker: ThreadPoolExecutor, name: str, cancel: Callable[[], None] | None,
+                      action: Callable[..., Result | None], *args) -> Result:
         started = time.perf_counter()
         try:
-            result = await asyncio.get_running_loop().run_in_executor(worker, action, *args)
+            result = await asyncio.get_running_loop().run_in_executor(worker, action, *args) or Result(True)
         except asyncio.CancelledError:
-            if worker is windows:
-                actions.cancel()
+            if cancel:
+                cancel()
             raise
         except Exception:
             log.exception("%s failed", name)
             result = refused("failed")
         log.info("%s -> %s in %d ms", name, result.code, (time.perf_counter() - started) * 1000)
-        return result.to_json()
+        return result
+
+    async def run(worker: ThreadPoolExecutor, name: str, action: Callable[..., Result], *args) -> str:
+        cancel = actions.cancel if worker is windows else None
+        return (await perform(worker, name, cancel, action, *args)).to_json()
+
+    if task is not None:
+        def stop_task() -> None:
+            task.stop.set()
+            actions.cancel()  # it may be opening its app
+
+        async def run_in_task(name: str, action: Callable[..., Result | None], *args) -> Result:
+            return await perform(windows, name, stop_task, action, *args)
+
+        add_task_tools(server, task, run_in_task)
 
     @server.tool()
     def list_apps() -> str:
