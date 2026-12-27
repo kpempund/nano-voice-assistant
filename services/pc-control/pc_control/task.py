@@ -31,6 +31,7 @@ STILL_WAIT_S = 1.5
 BEHIND_WAIT_S = 60.0
 IDLE_S, IDLE_WAIT_S = 0.8, 10.0
 FIELD_WAIT_S = 1.5
+LANDED_S, LANDED_WAIT_S = 0.3, 1.0
 SILENT_S = 10.0
 LOGGED_NAME = 40  # longer names are rows with someone's message in them
 ENDS = {"done": "เสร็จแล้ว", "failed": "ทำไม่สำเร็จ", "stopped": "หยุดแล้ว"}
@@ -476,7 +477,16 @@ class Task:
                     return problem
                 if not self._screen.enter():
                     return "failed"
+            self._let_it_land(field, text, enter)
         return None
+
+    def _let_it_land(self, field: Item | None, text: str, enter: bool) -> None:
+        """Keys wait in line until the app takes them. Your window coming back too soon would get the last ones."""
+        now = self._screen.value(field) if field and text and not enter else None
+        if now is None:
+            self._sleep(LANDED_S)
+        else:
+            self._wait(lambda: _plain(text) in _plain(self._screen.value(field) or ""), LANDED_WAIT_S)
 
     def _focus_is_in(self, field: Item) -> bool:
         focus = self._desktop.focus()

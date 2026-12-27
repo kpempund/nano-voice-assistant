@@ -200,6 +200,14 @@ class Screen:
         except comtypes.COMError:
             return False
 
+    def value(self, item: Item) -> str | None:
+        """What the field holds now, or None when it does not tell."""
+        try:
+            p = _pattern(item, 10002, U.IUIAutomationValuePattern)
+            return p.CurrentValue or "" if p else None
+        except comtypes.COMError:
+            return None
+
     def scroll(self, hwnd: int, down: bool) -> bool:
         """One page, in the largest area that scrolls."""
         try:

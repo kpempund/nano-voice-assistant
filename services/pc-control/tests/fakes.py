@@ -211,6 +211,8 @@ class FakeScreen:
         self.clock = clock
         self.pressed, self.clicked, self.values, self.focused, self.scrolled = [], [], [], [], []
         self.entered = 0
+        self.takes_reads = 0  # how often its field is read before the letters are in it
+        self.holds = None  # what its field tells, None: nothing
         self.gone = []
         self.on_act = lambda: None
         self.reads = 0
@@ -247,6 +249,10 @@ class FakeScreen:
         self.values.append((item.name, text))
         self.on_act()
         return True
+
+    def value(self, item):
+        self.takes_reads -= 1
+        return self.holds if self.takes_reads < 0 or self.holds is None else ""
 
     def scroll(self, hwnd, down):
         self.scrolled.append(down)

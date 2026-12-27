@@ -1,4 +1,5 @@
 import logging
+from contextlib import contextmanager
 
 import pytest
 
@@ -485,3 +486,50 @@ def test_private_text_is_not_logged(caplog):
         rig.do("press", 3)
     assert "ความลับ" not in caplog.text and "เจอกัน" not in caplog.text
     assert "7 characters" in caplog.text and "Next" in caplog.text
+
+
+def landing(rig, *, enter=False):
+    """How long the app stays in front after the last key, and what its field held by then."""
+    sent, gave_back = [], []
+    send, borrow = rig.keyboard.send, rig.quiet.borrow
+
+    def noted(text):
+        sent.append(rig.clock())
+        return send(text)
+
+    @contextmanager
+    def watched(hwnd):
+        with borrow(hwnd) as came:
+            yield came
+            gave_back.append((rig.clock(), rig.screen.takes_reads))
+    rig.keyboard.send, rig.quiet.borrow = noted, watched
+    rig.do("write", 1, "เพลง", enter)
+    (at, reads), = gave_back
+    return at - sent[-1], reads
+
+
+def test_the_front_is_given_back_once_the_letters_are_in():
+    rig = started(box("ค้นหา"), covered=True)
+    rig.screen.holds, rig.screen.takes_reads = "เพลง", 3
+    waited, reads = landing(rig)
+    assert reads < 0 and 0 < waited <= 1.0
+
+
+def test_an_app_that_does_not_tell_gets_a_moment():
+    rig = started(box("ค้นหา"), covered=True)
+    waited, _ = landing(rig)
+    assert 0.2 <= waited <= 0.5
+
+
+def test_enter_gets_a_moment_too():
+    rig = started(box("ค้นหา"), covered=True)
+    rig.screen.holds = "เพลง"
+    waited, _ = landing(rig, enter=True)
+    assert waited >= 0.2
+
+
+def test_a_field_that_changes_the_text_is_not_waited_for_long():
+    rig = started(box("ค้นหา"), covered=True)
+    rig.screen.holds = "PLENG"
+    waited, _ = landing(rig)
+    assert waited <= 1.3

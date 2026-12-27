@@ -64,6 +64,10 @@ def test_a_task_behind_your_window(rig):
     r = task.write(tid, seen, n("field", "ข้อความ"), "น้ำตาล", False)
     assert r.ok and 'value="น้ำตาล"' in r.data["list"], r.code
     assert desktop.front_window() == mine.hwnd
+    for text in ("ก๊วยเตี๋ยว abc 123", "จบ"):  # to the last letter, and none of it in your window
+        r = task.write(tid, r.data["seen"], n("field", "ข้อความ"), text, False)
+        assert r.ok and f'value="{text}"' in r.data["list"], r.code
+    assert next(i.value for i in screen.items(mine.hwnd) if i.name == "ข้อความ") == ""
     seen = r.data["seen"]
     assert task.check_press(tid, seen, n("button", "ส่ง")).code == "never"
     assert task.check_press(tid, seen, n("button", "ลบ")).code == "ask"
