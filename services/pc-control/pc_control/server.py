@@ -54,7 +54,8 @@ class Guard:
 
 def build_app(actions: ActionSet, *, apps: dict[str, App], token: str, port: int):
     # One thread, so actions never overlap and COM objects stay where they were made.
-    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="actions", initializer=comtypes.CoInitializeEx)
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="actions", initializer=comtypes.CoInitializeEx,
+                                initargs=(comtypes.COINIT_MULTITHREADED,))
     server = MCPServer("pc-control")
 
     async def run(name: str, action: Callable[..., Result], *args) -> str:

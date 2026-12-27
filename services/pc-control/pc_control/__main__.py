@@ -2,8 +2,24 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Mapping
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
+import uvicorn
+from dotenv import dotenv_values
+
+from pc_control.actions import Actions
+from pc_control.apps import load_apps
+from pc_control.media import Media
+from pc_control.server import build_app
+from pc_control.volume import Volume
+
+HERE = Path(__file__).resolve().parents[1]
+REPO = HERE.parents[1]
+PORT = 8091
 MIN_TOKEN_CHARS = 32
 
 
@@ -15,3 +31,31 @@ def read_token(env: Mapping[str, str | None]) -> str:
             '  python -c "import secrets; print(secrets.token_urlsafe(32))"'
         )
     return token
+
+
+def serve(app, port: int) -> None:
+    # log_config=None: under pythonw there is no stdout and uvicorn's default config fails on it
+    uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
+
+
+def log_to_file() -> None:
+    path = REPO / "data" / "pc-control.log"
+    path.parent.mkdir(exist_ok=True)
+    handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
+
+
+def main() -> None:
+    log_to_file()
+    try:
+        token = read_token({**dotenv_values(REPO / ".env"), **os.environ})
+        apps = load_apps(HERE / "apps.yaml")
+        actions = Actions(apps=apps, media=Media(), volume=Volume())
+        serve(build_app(actions, apps=apps, token=token, port=PORT), PORT)
+    except BaseException:
+        logging.exception("pc-control stopped")  # pythonw shows nothing on screen
+        raise
+
+
+if __name__ == "__main__":
+    main()
