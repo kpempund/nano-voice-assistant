@@ -72,3 +72,25 @@ def test_a_stop_from_before_does_not_block_opening():
     a = actions(desktop=d)
     a.cancel()
     assert a.open_app("spotify").ok
+
+
+class Splash(FakeDesktop):
+    """Its first window makes way for the real one, as LINE's does when it comes from the tray."""
+
+    def bring_forward(self, hwnd):
+        if hwnd == 1:
+            self.open[self.process] = [2]
+            return False
+        return self.clock.now > self.appears_after + 0.5 and super().bring_forward(hwnd)
+
+
+def test_an_app_that_is_still_starting_gets_time_to_come_forward():
+    desktop = Splash(process="Spotify.exe", appears_after=1)
+    result = actions(desktop=desktop).open_app("spotify")
+    assert result.ok and desktop.front_hwnd == 2 and desktop.flashed == []
+
+
+def test_an_app_that_never_comes_forward_after_starting():
+    desktop = FakeDesktop(process="Spotify.exe", appears_after=1, refuses_front=True)
+    result = actions(desktop=desktop).open_app("spotify")
+    assert result.code == "front_refused" and desktop.flashed == [1] and desktop.clock.now < 6

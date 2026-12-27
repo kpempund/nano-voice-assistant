@@ -1,6 +1,8 @@
 """Real windows, using the test app only. Restores the window you had in front."""
 
 import ctypes
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -57,3 +59,35 @@ def test_a_missing_program_is_reported(desktop):
         desktop.start(Start(exe=r"C:\nowhere\nothing.exe"))
     with pytest.raises(FileNotFoundError):
         desktop.start(Start(aumid="No.Such_app!App"))
+
+
+@pytest.fixture(params=["ApplicationFrameWindow", "Windows.UI.Core.CoreWindow"])
+def store_window(request):
+    """A window like the two a Store app has, in this process."""
+    class WndClass(ctypes.Structure):
+        _fields_ = [("style", ctypes.c_uint), ("proc", ctypes.c_void_p), ("extra", ctypes.c_int * 2),
+                    ("instance", ctypes.c_void_p), ("icon", ctypes.c_void_p), ("cursor", ctypes.c_void_p),
+                    ("brush", ctypes.c_void_p), ("menu", ctypes.c_wchar_p), ("name", ctypes.c_wchar_p)]
+    lib = ctypes.WinDLL("user32")
+    lib.CreateWindowExW.restype = ctypes.c_void_p
+    lib.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, *[ctypes.c_int] * 4,
+                                    *[ctypes.c_void_p] * 4]
+    lib.DestroyWindow.argtypes = [ctypes.c_void_p]
+    kind = WndClass(proc=ctypes.cast(lib.DefWindowProcW, ctypes.c_void_p), name=request.param)
+    assert lib.RegisterClassW(ctypes.byref(kind))
+    hwnd = lib.CreateWindowExW(0x08000000, kind.name, "Nano test", 0x90000000, 0, 0, 300, 200, None, None, None, None)
+    yield hwnd
+    lib.DestroyWindow(hwnd)
+    lib.UnregisterClassW(kind.name, None)
+
+
+def test_a_store_app_that_was_closed_has_no_window(desktop, store_window):
+    """Windows keeps its windows, hidden, and refuses to bring it forward."""
+    mine = Path(sys.executable).name
+    # a venv's python starts another one
+    names = {mine, "python.exe"}
+    listed = lambda: any(w.hwnd == store_window for n in names for w in desktop.windows(n))  # noqa: E731
+    assert listed()
+    hide = ctypes.c_int(1)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(store_window), 13, ctypes.byref(hide), 4)
+    assert not listed()

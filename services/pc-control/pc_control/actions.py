@@ -16,6 +16,7 @@ from pc_control.typing import MAX_TEXT, Typer, clean_text
 
 VOLUME_STEP = 10
 OPEN_WAIT_S = 10.0
+SETTLE_WAIT_S = 3.0
 POLL_S = 0.1
 FOCUS_WAIT_S = 1.5  # an app built on a web engine needs a moment before it reports its fields
 MEDIA_COMMANDS = {"play": "เล่นเพลง", "pause": "หยุดเพลง", "next": "เพลงถัดไป", "previous": "เพลงก่อนหน้า"}
@@ -155,8 +156,12 @@ class Actions:
                 return refused("stopped", app=known.name)
             if not windows:
                 return refused("open_timeout", app=known.name)
-        if problem := self._to_front(known, windows[0].hwnd):
-            return problem
+            # its first window may be a start screen that is gone a moment later
+            self._wait(lambda: self._came_or_never_will(known), SETTLE_WAIT_S)
+            windows = self._desktop.windows_of(known) or windows
+        if not (started and self._desktop.front_window() == windows[0].hwnd):
+            if problem := self._to_front(known, windows[0].hwnd):
+                return problem
         self._point(known, f"เปิด {known.name}")
         self._show("done")
         return Result(True, data={"app": known.name, "started": started})
@@ -177,14 +182,20 @@ class Actions:
         self._wait(lambda: bool(self._desktop.windows_of(app)), OPEN_WAIT_S)
         return self._desktop.windows_of(app)
 
-    def _to_front(self, app: App, hwnd: int) -> Result | None:
+    def _came_or_never_will(self, app: App) -> bool:
+        windows = self._desktop.windows_of(app)
+        problem = self._to_front(app, windows[0].hwnd, flash=False) if windows else refused("front_refused")
+        return problem is None or problem.code != "front_refused"
+
+    def _to_front(self, app: App, hwnd: int, *, flash: bool = True) -> Result | None:
         """None when it worked."""
         if never(app, self._desktop.program(hwnd)):
             return refused("never_app", app=app.name)
         if self._desktop.is_admin(hwnd):
             return refused("admin_window", app=app.name)
         if not self._desktop.bring_forward(hwnd):
-            self._desktop.flash(hwnd)
+            if flash:
+                self._desktop.flash(hwnd)
             return refused("front_refused", app=app.name)
         return None
 

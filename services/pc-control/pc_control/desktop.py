@@ -55,6 +55,7 @@ shell32.SHGetPropertyStoreForWindow.argtypes = [wintypes.HWND, c_void_p, c_void_
 _APP_ID = PROPERTYKEY(GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"), 5)
 
 SW_RESTORE = 9
+STORE_WINDOWS = ("ApplicationFrameWindow", "Windows.UI.Core.CoreWindow")  # the frame and what is in it
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x80
 WS_EX_TRANSPARENT = 0x20
@@ -151,6 +152,20 @@ def frame(hwnd: int) -> tuple[int, int, int, int]:
     return r.left, r.top, r.right, r.bottom
 
 
+def _cloaked(hwnd: int) -> bool:
+    """Counts as visible for Windows, but you cannot see it."""
+    value = wintypes.DWORD()
+    dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(value), 4)
+    return bool(value.value)
+
+
+def _left_behind(hwnd: int) -> bool:
+    """What Windows keeps of a Store app that was closed. Other cloaked windows are on another desktop of yours."""
+    name = ctypes.create_unicode_buffer(32)
+    user32.GetClassNameW(hwnd, name, 32)
+    return name.value in STORE_WINDOWS and not user32.IsIconic(hwnd) and _cloaked(hwnd)
+
+
 def windows_above(hwnd: int) -> list[int]:
     """Every window you can see in front of this one. Click-through ones, such as Nano's cursor, do not count."""
     above: list[int] = []
@@ -158,9 +173,7 @@ def windows_above(hwnd: int) -> list[int]:
     def visit(other, _):
         if other == hwnd:
             return False
-        cloaked = wintypes.DWORD()
-        dwmapi.DwmGetWindowAttribute(other, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
-        if (user32.IsWindowVisible(other) and not user32.IsIconic(other) and not cloaked.value
+        if (user32.IsWindowVisible(other) and not user32.IsIconic(other) and not _cloaked(other)
                 and not user32.GetWindowLongW(other, GWL_EXSTYLE) & WS_EX_TRANSPARENT):
             above.append(other)
         return True
@@ -204,7 +217,7 @@ class Desktop:
             pid = _pid(hwnd)
             if pid not in paths:
                 paths[pid] = process_path(pid)
-            if wanted(paths[pid], hwnd):
+            if wanted(paths[pid], hwnd) and not _left_behind(hwnd):
                 found.append(Window(hwnd, (rect.left, rect.top, rect.right, rect.bottom), minimised))
             return True
 
