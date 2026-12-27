@@ -8,8 +8,9 @@ import time
 import unicodedata
 from collections.abc import Callable
 
-from pc_control.apps import App, find_app
+from pc_control.apps import App
 from pc_control.cursor import Cursor, NullCursor
+from pc_control.installed import Catalog
 from pc_control.result import Result, refused
 from pc_control.stop import StopFlag
 
@@ -17,6 +18,7 @@ VOLUME_STEP = 10
 OPEN_WAIT_S = 10.0
 POLL_S = 0.1
 MAX_TEXT = 1000
+STORE_APP_FRAME = "ApplicationFrameHost.exe"  # draws the windows of Store apps
 CHUNK = 20
 KEYS_WAIT_S = 1.0
 FOCUS_WAIT_S = 1.5  # an app built on a web engine needs a moment before it reports its fields
@@ -35,7 +37,7 @@ class Actions:
     def __init__(
         self,
         *,
-        apps: dict[str, App],
+        apps: Catalog,
         desktop=None,
         media=None,
         volume=None,
@@ -116,11 +118,11 @@ class Actions:
         return Result(True, data={"level": target, "muted": wants_mute})
 
     def open_app(self, app: str) -> Result:
-        known = find_app(self._apps, app)
+        known = self._apps.find(app)
         if known is None:
             return refused("unknown_app")
         self._stop.clear()
-        windows = self._desktop.windows(known.process)
+        windows = self._desktop.windows_of(known)
         started = not windows
         if started:
             try:
@@ -143,7 +145,7 @@ class Actions:
         left, top, right, bottom = field
         if right > left and bottom > top:
             x = left + min(60, (right - left) // 2)
-        elif windows := self._desktop.windows(app.process):
+        elif windows := self._desktop.windows_of(app):
             left, top, right, bottom = windows[0].rect
             x = (left + right) // 2
         else:
@@ -151,8 +153,8 @@ class Actions:
         self._show("point", x, (top + bottom) // 2, label)
 
     def _wait_for_window(self, app: App) -> list:
-        self._wait(lambda: bool(self._desktop.windows(app.process)), OPEN_WAIT_S)
-        return self._desktop.windows(app.process)
+        self._wait(lambda: bool(self._desktop.windows_of(app)), OPEN_WAIT_S)
+        return self._desktop.windows_of(app)
 
     def _to_front(self, app: App, hwnd: int) -> Result | None:
         """None when it worked."""
@@ -168,7 +170,7 @@ class Actions:
         self._stop.set()
 
     def type_text(self, app: str, text: str) -> Result:
-        known = find_app(self._apps, app)
+        known = self._apps.find(app)
         if known is None:
             return refused("unknown_app")
         if not known.can_type:
@@ -178,18 +180,18 @@ class Actions:
             return refused("empty")
         if len(text) > MAX_TEXT:
             return refused("too_long")
-        windows = self._desktop.windows(known.process)
+        windows = self._desktop.windows_of(known)
         if not windows:
             return refused("not_running", app=known.name)
         self._stop.clear()
         if problem := self._to_front(known, windows[0].hwnd):
             return problem
-        window = self._desktop.front_window()
+        window = self._desktop.front_window(), self._desktop.front_process()
         if not self._keys_free():
             return refused("stopped" if self._stop.is_set() else "keys_held", app=known.name, typed=0)
-        self._wait(lambda: self._field_problem(known, window) != "no_text_field", FOCUS_WAIT_S)
+        self._wait(lambda: self._field_problem(window) != "no_text_field", FOCUS_WAIT_S)
 
-        if problem := self._field_problem(known, window):
+        if problem := self._field_problem(window):
             return refused(problem, app=known.name, typed=0)
         focus = self._desktop.focus()
         self._point(known, "กำลังพิมพ์", focus.rect if focus else (0, 0, 0, 0))
@@ -198,10 +200,10 @@ class Actions:
         finally:
             self._show("done")
 
-    def _type(self, known: App, window: int, text: str) -> Result:
+    def _type(self, known: App, window: tuple[int, str], text: str) -> Result:
         for typed in range(0, len(text), CHUNK):
             held = not self._keys_free()  # first: it may wait, and the field must be checked last
-            problem = "stopped" if self._stop.is_set() else "keys_held" if held else self._field_problem(known, window)
+            problem = "stopped" if self._stop.is_set() else "keys_held" if held else self._field_problem(window)
             if not problem and not self._keyboard.send(text[typed:typed + CHUNK]):
                 problem = "failed"
             if problem:
@@ -212,14 +214,14 @@ class Actions:
         """Ctrl or the like held down would turn the letters into shortcuts."""
         return self._wait(lambda: not self._keyboard.keys_held(), KEYS_WAIT_S)
 
-    def _field_problem(self, app: App, window: int) -> str | None:
+    def _field_problem(self, window: tuple[int, str]) -> str | None:
         """Checked before every chunk: you may click somewhere else, even another window of the same app."""
-        if self._desktop.front_window() != window or self._desktop.front_process().lower() != app.process.lower():
+        if (self._desktop.front_window(), self._desktop.front_process()) != window:
             return "window_changed"
         focus = self._desktop.focus()
         if focus is not None and focus.password:
             return "password_field"
-        if focus is None or not focus.editable or focus.process.lower() != app.process.lower():
+        if focus is None or not focus.editable or window[1] not in (focus.process, STORE_APP_FRAME):
             return "no_text_field"
         return None
 

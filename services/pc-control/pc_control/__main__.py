@@ -14,6 +14,7 @@ from dotenv import dotenv_values
 from pc_control.actions import Actions
 from pc_control.apps import load_apps
 from pc_control.desktop import Desktop
+from pc_control.installed import Catalog, InstalledApps
 from pc_control.keyboard import Keyboard
 from pc_control.media import Media
 from pc_control.overlay import Overlay
@@ -53,14 +54,15 @@ def main() -> None:
     log_to_file()
     try:
         token = read_token({**dotenv_values(REPO / ".env"), **os.environ})
-        apps = load_apps(HERE / "apps.yaml")
+        known = load_apps(HERE / "apps.yaml")
+        apps = Catalog(known, InstalledApps())
         stop = StopFlag()
         EscWatcher(stop).start()
         actions = Actions(
             apps=apps, desktop=Desktop(), media=Media(), volume=Volume(), keyboard=Keyboard(),
             cursor=Overlay(), stop=stop,
         )
-        serve(build_app(actions, apps=apps, token=token, port=PORT), PORT)
+        serve(build_app(actions, apps=known, token=token, port=PORT), PORT)
     except BaseException:
         logging.exception("pc-control stopped")  # pythonw shows nothing on screen
         raise

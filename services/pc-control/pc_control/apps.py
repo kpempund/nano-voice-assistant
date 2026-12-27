@@ -1,4 +1,4 @@
-"""The list of apps Nano may touch (apps.yaml), and finding one from what was heard."""
+"""Spellings and hints for some apps (apps.yaml), and finding one of them from what was heard."""
 
 from __future__ import annotations
 
@@ -14,44 +14,46 @@ CLOSE_ENOUGH = 0.85  # speech recognition spells a name a little differently eac
 
 @dataclass(frozen=True)
 class Start:
-    aumid: str = ""  # Store apps
+    aumid: str = ""  # Store apps that need arguments
     exe: str = ""
     args: str = ""
+    shell: str = ""  # Windows' id for an installed app: what clicking it in the Start menu does
 
 
 @dataclass(frozen=True)
 class App:
     id: str
     name: str
-    thai: tuple[str, ...]
-    process: str
-    start: Start
-    can_type: bool
+    thai: tuple[str, ...] = ()
+    start: Start = Start()
+    # how its windows are recognised; see installed.owns
+    process: str = ""
+    exe: str = ""
+    folder: str = ""
+    aumid: str = ""
+    neighbours: frozenset[str] = frozenset()  # programs that belong to other apps
+    # hints; everything must work without them
+    can_type: bool = True
+    quiet: bool = False  # its fields take text while another window is in front
+    chat: bool = False
 
     @property
     def spellings(self) -> set[str]:
-        return {_key(s) for s in (self.id, self.name, *self.thai)}
+        return {key(s) for s in (self.id, self.name, *self.thai)}
 
 
-def _key(text: str) -> str:
+def key(text: str) -> str:
     return re.sub(r"[\s\-_]+", "", text).casefold()
 
 
 def _parse(app_id: str, raw: dict) -> App:
-    try:
-        app = App(
-            id=app_id,
-            name=str(raw["name"]),
-            thai=tuple(raw.get("thai") or ()),
-            process=str(raw["process"]),
-            start=Start(**(raw["start"] or {})),
-            can_type=bool(raw["type"]),
-        )
-    except KeyError as exc:
-        raise ValueError(f"apps.yaml: {app_id} is missing {exc.args[0]!r}") from exc
-    if not (app.start.aumid or app.start.exe):
-        raise ValueError(f"apps.yaml: {app_id} needs start.aumid or start.exe")
-    return app
+    if "name" not in raw:
+        raise ValueError(f"apps.yaml: {app_id} is missing 'name'")
+    return App(
+        id=app_id, name=str(raw["name"]), thai=tuple(raw.get("thai") or ()),
+        start=Start(**(raw.get("start") or {})), process=str(raw.get("process", "")),
+        can_type=bool(raw.get("type", True)), quiet=bool(raw.get("quiet")), chat=bool(raw.get("chat")),
+    )
 
 
 def load_apps(path: Path) -> dict[str, App]:
@@ -68,14 +70,14 @@ def load_apps(path: Path) -> dict[str, App]:
 
 def find_app(apps: dict[str, App], heard: str) -> App | None:
     """The app that was meant, or None when unsure: never guess between two."""
-    key = _key(heard)
-    if not key:
+    wanted = key(heard)
+    if not wanted:
         return None
     for app in apps.values():
-        if key in app.spellings:
+        if wanted in app.spellings:
             return app
     close = [
         app for app in apps.values()
-        if any(SequenceMatcher(None, key, s).ratio() >= CLOSE_ENOUGH for s in app.spellings)
+        if any(SequenceMatcher(None, wanted, s).ratio() >= CLOSE_ENOUGH for s in app.spellings)
     ]
     return close[0] if len(close) == 1 else None

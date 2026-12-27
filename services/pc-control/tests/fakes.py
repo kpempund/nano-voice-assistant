@@ -5,6 +5,7 @@ from pathlib import Path
 from pc_control.actions import Actions
 from pc_control.apps import load_apps
 from pc_control.desktop import Focus, Window
+from pc_control.installed import Catalog, InstalledApps
 from pc_control.media import MediaSession
 
 APPS = load_apps(Path(__file__).resolve().parents[1] / "apps.yaml")
@@ -48,7 +49,7 @@ class FakeVolume:
 
 def actions(**parts):
     clock = getattr(parts.get("desktop"), "clock", None) or FakeClock()
-    return Actions(apps=APPS, clock=clock, sleep=clock.sleep, **parts)
+    return Actions(apps=Catalog(APPS, installed()), clock=clock, sleep=clock.sleep, **parts)
 
 
 class FakeClock:
@@ -76,6 +77,9 @@ class FakeDesktop:
         self.started, self.fronted, self.flashed, self.calls = [], [], [], []
         self._started_at = None
         self._focus = None
+
+    def windows_of(self, app):
+        return self.windows(app.process or app.exe.rpartition("\\")[2])
 
     def windows(self, process):
         self.calls.append("windows")
@@ -168,3 +172,11 @@ class FakeCursor:
 
     def close(self):
         pass
+
+
+def installed(apps=()):
+    """Windows' app list, without Windows."""
+    clock = FakeClock()
+    source = InstalledApps(read=lambda: list(apps), clock=clock)
+    source.clock = clock
+    return source

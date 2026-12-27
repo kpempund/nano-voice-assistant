@@ -7,8 +7,10 @@ import pytest
 
 from pc_control.actions import Actions
 from pc_control.desktop import Desktop
+from pc_control.installed import Catalog
 from pc_control.keyboard import Keyboard
 from pc_control.stop import StopFlag
+from tests.fakes import installed
 from tests.desktop_helpers import TESTAPP, open_testapp, wait_for
 
 pytestmark = pytest.mark.desktop
@@ -25,7 +27,7 @@ PHRASES = [
 def act():
     desktop = Desktop()
     mine = ctypes.windll.user32.GetForegroundWindow()
-    yield Actions(apps={"testapp": TESTAPP}, desktop=desktop, keyboard=Keyboard(), stop=StopFlag())
+    yield Actions(apps=Catalog({"testapp": TESTAPP}, installed()), desktop=desktop, keyboard=Keyboard(), stop=StopFlag())
     desktop.bring_forward(mine)
 
 

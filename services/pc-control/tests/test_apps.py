@@ -35,14 +35,14 @@ def write(tmp_path, text):
 ONE = "  {id}:\n    name: {id}\n    thai: [{thai}]\n    process: {id}.exe\n    start: {{exe: 'c:/{id}.exe'}}\n    type: false\n"
 
 
-def test_a_missing_field_names_the_app_and_the_field(tmp_path):
-    with pytest.raises(ValueError, match="notes.*process"):
-        load_apps(write(tmp_path, "apps:\n  notes:\n    name: Notes\n    start: {exe: x}\n"))
+def test_a_missing_name_names_the_app_and_the_field(tmp_path):
+    with pytest.raises(ValueError, match="notes.*name"):
+        load_apps(write(tmp_path, "apps:\n  notes:\n    process: n.exe\n"))
 
 
-def test_an_app_needs_a_way_to_start(tmp_path):
-    with pytest.raises(ValueError, match="notes.*start"):
-        load_apps(write(tmp_path, "apps:\n  notes: {name: N, process: n.exe, start: {}, type: true}\n"))
+def test_only_hints_are_marked():
+    assert {a.id for a in APPS.values() if a.quiet} == {"spotify", "line"}
+    assert {a.id for a in APPS.values() if a.chat} == {"discord", "line"}
 
 
 def test_a_spelling_used_twice_is_an_error(tmp_path):

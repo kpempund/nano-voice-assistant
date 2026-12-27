@@ -7,6 +7,7 @@ import os
 import shlex
 import subprocess
 import time
+from collections.abc import Callable
 from ctypes import POINTER, c_int, c_void_p, c_wchar_p, wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,12 +15,15 @@ from pathlib import Path
 import comtypes
 import uiautomation as uia
 from comtypes import COMMETHOD, GUID, HRESULT
+from pycaw.api.mmdeviceapi import PROPERTYKEY, IPropertyStore
 
-from pc_control.apps import Start
+from pc_control.apps import App, Start
+from pc_control.installed import owns
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+shell32 = ctypes.OleDLL("shell32")
 
 user32.SetProcessDpiAwarenessContext.argtypes = [c_void_p]
 user32.SetProcessDpiAwarenessContext(c_void_p(-4))  # real pixels on every monitor
@@ -44,6 +48,9 @@ advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, POINTER(w
 advapi32.GetTokenInformation.argtypes = [
     wintypes.HANDLE, c_int, c_void_p, wintypes.DWORD, POINTER(wintypes.DWORD)]
 
+shell32.SHGetPropertyStoreForWindow.argtypes = [wintypes.HWND, c_void_p, c_void_p]
+_APP_ID = PROPERTYKEY(GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"), 5)
+
 SW_RESTORE = 9
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x80
@@ -52,6 +59,7 @@ TOKEN_QUERY = 0x8
 TOKEN_ELEVATION = 20
 MIN_WIDTH = 200  # smaller ones are tooltips and hidden helpers
 FRONT_WAIT_S = 0.3
+NOT_FOR_APPS = ("ELECTRON_RUN_AS_NODE", "NANO_PC_TOKEN")
 
 
 class _FlashInfo(ctypes.Structure):
@@ -100,6 +108,10 @@ def _pid(hwnd: int) -> int:
 
 
 def process_name(pid: int) -> str:
+    return Path(process_path(pid)).name
+
+
+def process_path(pid: int) -> str:
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return ""
@@ -107,16 +119,34 @@ def process_name(pid: int) -> str:
         size = wintypes.DWORD(1024)
         path = ctypes.create_unicode_buffer(size.value)
         ok = kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size))
-        return Path(path.value).name if ok else ""
+        return path.value if ok else ""
     finally:
         kernel32.CloseHandle(handle)
 
 
+def _window_id(hwnd: int) -> str:
+    """The app id a window carries. Store apps are drawn by another program, so this is all that tells them apart."""
+    try:
+        store = POINTER(IPropertyStore)()
+        shell32.SHGetPropertyStoreForWindow(hwnd, ctypes.byref(IPropertyStore._iid_), ctypes.byref(store))
+        return str(store.GetValue(ctypes.byref(_APP_ID)).GetValue() or "")
+    except (comtypes.COMError, OSError, ValueError):
+        return ""
+
+
 class Desktop:
     def windows(self, process: str) -> list[Window]:
-        """The app's windows, the one used last first."""
+        """A program's windows, the one used last first."""
+        return self._windows(lambda path, hwnd: Path(path).name.lower() == process.lower())
+
+    def windows_of(self, app: App) -> list[Window]:
+        """An app's windows, the one used last first."""
+        sure = self._windows(lambda path, hwnd: owns(app, path, "") == 2 or bool(app.aumid) and _window_id(hwnd) == app.aumid)
+        return sure or self._windows(lambda path, hwnd: owns(app, path, "") == 1)
+
+    def _windows(self, wanted: Callable[[str, int], bool]) -> list[Window]:
         found: list[Window] = []
-        names: dict[int, str] = {}
+        paths: dict[int, str] = {}
 
         def visit(hwnd, _):
             if not user32.IsWindowVisible(hwnd) or user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
@@ -127,9 +157,9 @@ class Desktop:
             if not minimised and rect.right - rect.left <= MIN_WIDTH:
                 return True
             pid = _pid(hwnd)
-            if pid not in names:
-                names[pid] = process_name(pid)
-            if names[pid].lower() == process.lower():
+            if pid not in paths:
+                paths[pid] = process_path(pid)
+            if wanted(paths[pid], hwnd):
                 found.append(Window(hwnd, (rect.left, rect.top, rect.right, rect.bottom), minimised))
             return True
 
@@ -137,6 +167,13 @@ class Desktop:
         return found
 
     def start(self, start: Start) -> None:
+        if not (start.shell or start.aumid or start.exe):
+            raise FileNotFoundError("not installed")
+        if start.shell:
+            for name in NOT_FOR_APPS:
+                os.environ.pop(name, None)  # Windows hands our own variables on
+            os.startfile(f"shell:AppsFolder\\{start.shell}")
+            return
         if start.aumid:
             try:
                 manager = comtypes.CoCreateInstance(_ACTIVATION_MANAGER, interface=_ActivationManager)
@@ -145,7 +182,7 @@ class Desktop:
                 raise FileNotFoundError(start.aumid) from exc
             return
         # an Electron app started with this variable runs as plain Node and shows no window
-        env = {k: v for k, v in os.environ.items() if k not in ("ELECTRON_RUN_AS_NODE", "NANO_PC_TOKEN")}
+        env = {k: v for k, v in os.environ.items() if k not in NOT_FOR_APPS}
         subprocess.Popen(
             [os.path.expandvars(start.exe), *shlex.split(start.args)], env=env, cwd=Path.home(),
             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,

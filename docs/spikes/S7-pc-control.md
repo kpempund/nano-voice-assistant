@@ -48,7 +48,32 @@ Synthetic Thai speech (Wayu) through the real path: LiveKit, speech recognition,
 
 Speech recognition is the weak part: it often misheard "พิมพ์ในไลน์ว่า" and app names from the synthetic voice, and once returned nothing. A person's voice was not tried.
 
+## Phase 2 spike, 2026-12-27
+
+What `pc_task` needs. Throwaway scripts; the worker ran through `claude-agent-sdk` on the Claude plan.
+
+| Question | Answer | Evidence |
+|---|---|---|
+| Worker model | `claude-sonnet-5-6`, effort `low` | Both models: 9 of 10 songs, 4–17 s. When a song was not found, Haiku played another and said it worked; Sonnet said it was not found. |
+| Pictures of the window | Sent with every list | Three songs that were found took 8.1–9.0 s with, 7.8–9.4 s without. 13–38% more tokens. The list alone was enough for them; the picture covers what the list cannot say. A song that was not found took longer to give up on (29.5 s against 20.4 s) |
+| Any app without setup? | Yes | Of 7 real apps open, 6 gave a full list at once (Chrome, Cursor, Discord, Spotify, T3 Code, VS Code). Docker Desktop gave nothing, but in a picture Sonnet pointed at 10 of 10 controls correctly (nothing was pressed) |
+| Find and open any app? | Through Windows' own app list | 382 entries in 1.6 s. It also brought LINE back from the tray in 7.4 s, where the id in `apps.yaml` did nothing |
+| Picture of a window from behind | `PrintWindow` works for visible Chromium windows, but gives an empty picture of Docker Desktop. A copy of the screen works when the app is in front | 1 of 1 each |
+| Spotify search from behind | A click posted to the window while Windows is told to keep the front window, then set the text | Results in 0.5 s, front unchanged, 2 of 2. Whole songs with another window in front: 3 of 4, 7.8–12.3 s; Spotify came forward once in about 9 actions |
+| Spotify fully covered by another window | Pressing works; searching does not | It pauses its page when nothing of it can be seen |
+| LINE | Press by posted click, write by setting the value: front unchanged, draft intact | 1 of 1 each, in Keep Memo; draft deleted |
+| Discord | Pressing works from behind. Writing needs the window in front for a moment | Letters sent from behind were lost, 2 of 2 |
+| Links in a chat | Some lead to outside web pages | Seen in the open Discord chat |
+
+Pictures and lists were compared on four songs each, so small differences mean little. The worker has not yet run a whole task in Discord or LINE, and nothing has been pressed by picture.
+
 ## Parts to reuse
+
+**Press or focus from behind without taking the front:** attach to the front window's input thread, `LockSetForegroundWindow(1)`, detach; post `WM_MOUSEMOVE`, `WM_LBUTTONDOWN`, `WM_LBUTTONUP` to the window (its `Chrome_RenderWidgetHostHWND` child if it has one); wait 0.3 s; unlock the same way. UI Automation's `SetFocus` brings the app forward even with the lock.
+
+**Read a window quickly:** `FindAllBuildCache` with a cache request: 0.1 s for Discord, 0.4–0.7 s for LINE. `IsOffscreen` is not reliable in LINE; compare with the window's rectangle.
+
+**Every installed app:** `Shell.Application`, `NameSpace("shell:AppsFolder").Items()`; `System.Link.TargetParsingPath` and `System.AppUserModel.PackageInstallPath` give the program or the Store folder. Open one with `os.startfile("shell:AppsFolder\\" + id)`.
 
 **Start a Store app with an argument:** `IApplicationActivationManager.ActivateApplication(aumid, args, 0)`, class `{45BA127D-10A8-46EA-8AB7-56EA9078943C}`, interface `{2e941141-7f97-4756-ba1d-9decde894a3d}`. Spotify's id is `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify`. The process id it returns may be gone a moment later; look the window up by process name.
 

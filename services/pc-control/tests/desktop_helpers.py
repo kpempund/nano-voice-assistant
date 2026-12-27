@@ -9,7 +9,7 @@ from pc_control.apps import App, Start
 from pc_control.desktop import Desktop
 
 PROCESS = "powershell.exe"
-TESTAPP = App("testapp", "Test app", (), PROCESS, Start(exe=PROCESS), True)
+TESTAPP = App("testapp", "Test app", start=Start(exe=PROCESS), process=PROCESS)
 TITLE = "Nano test app"
 
 
