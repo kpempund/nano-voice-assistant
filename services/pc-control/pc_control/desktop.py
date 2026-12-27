@@ -7,7 +7,8 @@ import os
 import shlex
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from ctypes import POINTER, c_int, c_void_p, c_wchar_p, wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -128,6 +129,20 @@ def process_path(pid: int) -> str:
         kernel32.CloseHandle(handle)
 
 
+@contextmanager
+def at_the_front() -> Iterator[None]:
+    """Windows lets only the front window's own thread decide about the front, so join it briefly."""
+    me = kernel32.GetCurrentThreadId()
+    front = user32.GetForegroundWindow()
+    owner = user32.GetWindowThreadProcessId(front, None) if front else 0
+    joined = bool(owner and owner != me and user32.AttachThreadInput(me, owner, True))
+    try:
+        yield
+    finally:
+        if joined:
+            user32.AttachThreadInput(me, owner, False)
+
+
 def frame(hwnd: int) -> tuple[int, int, int, int]:
     """The window as you see it: its rectangle without the invisible edges Windows adds for resizing."""
     r = wintypes.RECT()
@@ -221,17 +236,9 @@ class Desktop:
     def bring_forward(self, hwnd: int) -> bool:
         if user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, SW_RESTORE)
-        # Windows lets only the front window's own thread hand over the front, so join it briefly
-        me = kernel32.GetCurrentThreadId()
-        front = user32.GetForegroundWindow()
-        owner = user32.GetWindowThreadProcessId(front, None) if front else 0
-        joined = bool(owner and owner != me and user32.AttachThreadInput(me, owner, True))
-        try:
+        with at_the_front():
             user32.BringWindowToTop(hwnd)
             user32.SetForegroundWindow(hwnd)
-        finally:
-            if joined:
-                user32.AttachThreadInput(me, owner, False)
         deadline = time.monotonic() + FRONT_WAIT_S
         while time.monotonic() < deadline:
             front = user32.GetForegroundWindow()
