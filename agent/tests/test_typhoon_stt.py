@@ -62,7 +62,7 @@ async def test_stream_emits_interim_then_final():
         upd = srv.session_updates[0]["session"]
         assert upd["type"] == "transcription"
         assert upd["audio"]["input"]["format"] == {"type": "audio/pcm", "rate": 16000}
-        assert upd["typhoon"]["latency_ms"] == 480
+        assert set(upd) == {"type", "audio"}
         assert abs(srv.audio_bytes[0] - 16000 * 2 // 2) <= 16000 * 2 // 100  # 0.5 s ±10 ms
 
 
@@ -76,8 +76,7 @@ async def test_empty_commit_emits_empty_final():
 
 
 async def test_audio_is_batched_and_the_short_tail_is_not_lost():
-    # The server re-featurizes the whole utterance on every append, so 10 ms appends fall behind
-    # real time on a loaded machine.
+    # LiveKit delivers very short frames; they are grouped, and the last group must still be sent.
     async with FakeTyphoonServer(final_transcript="ok") as srv:
         await run_utterances(TyphoonSTT(ws_url=srv.url), [1.05, 0.05])
         assert srv.appends[0] <= 7
@@ -148,14 +147,19 @@ async def test_real_container_transcribes_fixture():
             samples = len(chunk) // 2
             frame = rtc.AudioFrame(chunk, rate, 1, samples)
             stream.push_frame(frame)
-        stream.flush()
-        stream.end_input()
+        stream.end_input()  # flushes; an extra flush() would add an empty final
         evs = await collect(stream)
     finally:
         await stream.aclose()
     finals = [e for e in evs if e.type == T.FINAL_TRANSCRIPT]
     assert finals, "no final transcript"
     assert common.cer(p1_text, finals[-1].alternatives[0].text) < 0.35
+
+
+def test_reports_the_model_and_that_there_are_no_interim_transcripts():
+    stt = TyphoonSTT(ws_url="ws://unused")
+    assert stt.model == "typhoon-asr-realtime"
+    assert stt.capabilities.interim_results is False
 
 
 def test_declares_manual_flush_so_manual_commits_flush_the_stream():

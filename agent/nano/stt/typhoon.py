@@ -1,8 +1,8 @@
-"""LiveKit STT plugin for the Typhoon ASR streaming server (warit-s/typhoon-asr-streaming).
+"""LiveKit STT plugin for the Typhoon ASR server (`services/asr`, typhoon-asr-realtime).
 
-The upstream server does not reset on `input_audio_buffer.commit`, so every utterance gets its
-own WebSocket connection: it is opened on the first audio frame and closed after the flush that
-finalizes the utterance.
+Audio goes to the server while the user speaks, and `input_audio_buffer.commit` asks for the
+transcript of the whole utterance. Every utterance gets its own WebSocket connection: it is
+opened on the first audio frame and closed after the flush that finalizes the utterance.
 """
 
 from __future__ import annotations
@@ -34,8 +34,7 @@ from websockets.asyncio.client import ClientConnection, connect
 logger = logging.getLogger("nano.stt.typhoon")
 _LANGUAGE = LanguageCode("th")
 _SUBPROTOCOL = "realtime"
-# The server re-featurizes the whole utterance on every append, so small appends cost it far more
-# CPU than the audio is worth and it falls behind real time when the machine is busy.
+# LiveKit delivers very short frames; sending them one by one is needless traffic.
 _BATCH_MS = 200
 _APPEND = "input_audio_buffer.append"
 _COMMIT = "input_audio_buffer.commit"
@@ -48,24 +47,22 @@ class TyphoonSTT(stt.STT):
         self,
         *,
         ws_url: str,
-        latency_ms: int = 480,
         sample_rate: int = 16000,
         commit_timeout: float = 3.0,
     ) -> None:
         super().__init__(
             # manual_flush: the stream finalizes only on flush, so manual turn commits must flush
             capabilities=stt.STTCapabilities(
-                streaming=True, interim_results=True, manual_flush=True
+                streaming=True, interim_results=False, manual_flush=True
             )
         )
         self._ws_url = ws_url
-        self._latency_ms = latency_ms
         self._sample_rate = sample_rate
         self._commit_timeout = commit_timeout
 
     @property
     def model(self) -> str:
-        return "typhoon-asr-streaming-115m"
+        return "typhoon-asr-realtime"
 
     @property
     def provider(self) -> str:
@@ -94,7 +91,6 @@ class TyphoonSTT(stt.STT):
                                             }
                                         }
                                     },
-                                    "typhoon": {"latency_ms": self._latency_ms},
                                 },
                             }
                         )
@@ -203,7 +199,7 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                         completed.set_result(str(event.get("transcript", "")))
                 elif kind == "error":
                     raise _status_error(event)
-                # session.created/updated, input_audio_buffer.committed, typhoon.metrics: ignored
+                # session.created/updated, input_audio_buffer.committed: ignored
 
         def raise_if_reader_failed() -> None:
             if reader is not None and reader.done() and not reader.cancelled():

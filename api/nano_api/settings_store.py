@@ -27,10 +27,14 @@ DEFAULTS: dict[str, Any] = {
     "openai_model": "gpt-6-luna",
     "claude_model": "claude-haiku-5-5",
     "efforts": dict.fromkeys(EFFORTS, "low"),  # reasoning effort, remembered per model
+    "tts_provider": "paxa",  # wayu is the local server in services/wayu-tts
+    "particle": "ครับ",  # how Nano ends polite sentences
 }
 
 CHOICES: dict[str, tuple[str, ...]] = {
     "llm_provider": ("openai", "claude_code"),
+    "tts_provider": ("paxa", "wayu"),
+    "particle": ("ครับ", "ค่ะ"),
     "openai_model": ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"),
     "claude_model": ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"),
 }

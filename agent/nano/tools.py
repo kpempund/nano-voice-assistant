@@ -36,6 +36,7 @@ class ToolDeps:
     gate: Gate
     events: UiEvents
     log: Callable[[], SessionLog]  # current log (new_session swaps it); call at use time
+    polite: Callable[[str], str] = lambda text: text  # our fixed Thai lines, in the chosen particle
 
 
 async def _call_mcp(deps: ToolDeps, name: str, args: dict) -> str:
@@ -48,10 +49,10 @@ async def _call_mcp(deps: ToolDeps, name: str, args: dict) -> str:
         raw = str(exc)
     except McpUnavailable as exc:
         await deps.events.health("google", False, str(exc)[:200])
-        raise ToolError(GOOGLE_UNAVAILABLE_TH) from exc
+        raise ToolError(deps.polite(GOOGLE_UNAVAILABLE_TH)) from exc
     if is_auth_required(raw):
         await deps.events.health("google", False, "authorization required")
-        raise ToolError(GOOGLE_UNAVAILABLE_TH)
+        raise ToolError(deps.polite(GOOGLE_UNAVAILABLE_TH))
     return raw
 
 
@@ -85,7 +86,7 @@ def _read_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
         await deps.events.tool_call(name, "running")
         try:
             started = time.monotonic()
-            async with ctx.with_filler(FALLBACK_FILLER, delay=FALLBACK_FILLER_DELAY_S):
+            async with ctx.with_filler(deps.polite(FALLBACK_FILLER), delay=FALLBACK_FILLER_DELAY_S):
                 raw = await _call_mcp(deps, name, args)
             ms = round((time.monotonic() - started) * 1000)
             shaped = _shape(deps, name, raw)
@@ -108,9 +109,9 @@ def _write_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
         try:
             summary_th, details = summarize(name, args)
         except MissingDetails as exc:
-            raise ToolError(str(exc)) from exc
+            raise ToolError(deps.polite(str(exc))) from exc
         except UnsupportedAction as exc:
-            raise ToolError(UNSUPPORTED_TH) from exc
+            raise ToolError(deps.polite(UNSUPPORTED_TH)) from exc
         action = deps.gate.propose(
             server=deps.cfg.name, tool=name, args=args, summary_th=summary_th, details=details
         )
@@ -134,11 +135,12 @@ def _gate_tools(deps: ToolDeps) -> list[RawFunctionTool]:
         ctx.disallow_interruptions()
         outcome = await deps.gate.confirm(str(raw_arguments.get("action_id", "")), decided_by="voice")
         if outcome.ok and outcome.action is not None and outcome.action.result:
-            return f"{outcome.message_th}\n{outcome.action.result}"
-        return outcome.message_th
+            return f"{deps.polite(outcome.message_th)}\n{outcome.action.result}"
+        return deps.polite(outcome.message_th)
 
     async def cancel(raw_arguments: dict, ctx: RunContext) -> str:
-        return deps.gate.cancel(str(raw_arguments.get("action_id", "")), decided_by="voice").message_th
+        outcome = deps.gate.cancel(str(raw_arguments.get("action_id", "")), decided_by="voice")
+        return deps.polite(outcome.message_th)
 
     return [
         function_tool(confirm, raw_schema={

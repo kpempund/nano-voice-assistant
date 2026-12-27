@@ -36,7 +36,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D3 | Agent runtime | Python, LiveKit Agents ≥ 1.9 (`uv`). |
 | D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
-| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-streaming-115m`** as a separate GPU service (upstream WS server pinned in `services/asr`) plus a thin custom LiveKit STT plugin, at `latency_ms=1040` (S4). |
+| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-realtime`** as a separate GPU service (`services/asr`, our own small WS server) plus a thin custom LiveKit STT plugin. The whole utterance is transcribed on release. Replaced `typhoon-asr-streaming-115m` on 2026-12-27: it was much less accurate, and push-to-talk does not need its interim text. |
 | D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). **Selectable since 2026-12-27:** Settings picks OpenAI or Claude Code, and the model (§5.3.1); `gpt-6-luna` stays the default. |
 | D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
@@ -75,7 +75,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
                                                         ▼                       ▼
                          workspace-mcp (Gmail / Calendar / Contacts;    ┌──────────────┐
                          owns Google OAuth, :8001)                        │ services/asr │
-                                                                         │ Typhoon 115M │
+                                                                         │ Typhoon ASR  │
                          OpenAI (LLM) · Paxa (TTS)                       │ GPU, NeMo    │
                                                                          └──────────────┘
 ```
@@ -87,7 +87,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | `web/` | The UI (§10). Gets a LiveKit token from `api`, joins the room, publishes the mic track, and calls PTT RPCs. Renders transcriptions, state, and cards from agent text streams. Sends confirm decisions. |
 | `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google connection status and consent link (the sign-in itself belongs to `workspace-mcp`, §8), health aggregation, session-history listing and reading. SQLite for connections and settings. |
 | `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
-| `services/asr/` | Typhoon streaming-115M in a CUDA container. Vendored `warit-s/typhoon-asr-streaming` realtime WS server pinned to a commit. fp32. |
+| `services/asr/` | `typhoon-asr-realtime` on NeMo in a CUDA container, behind `serve.py` (WebSocket). Model revision pinned. |
 | `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
 
 ## 5. Voice pipeline
@@ -100,7 +100,7 @@ user holds PTT ──► RPC start_turn
                      session.clear_user_turn()
                      stt stream reset (new utterance)
                      session.input.set_audio_enabled(True)
-   (audio frames → TyphoonSTT → interim transcripts → UI live text)
+   (audio frames → TyphoonSTT → ASR service)
 user releases  ──► RPC end_turn
                      session.input.set_audio_enabled(False)
                      await session.commit_user_turn(transcript_timeout=…, stt_flush_duration=small)
@@ -113,15 +113,18 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - The STT plugin **must declare `manual_flush=True`**. Otherwise `commit_user_turn` pushes silence instead of flushing and every commit times out (S5).
 - **Filler before tool calls (decided 2026-12-07, S3c):** the persona tells the model to say one short Thai phrase (such as `ขอเช็คให้สักครู่ครับ`, saying only that it is checking) before any tool call. LiveKit speaks that text, runs the tool while it plays, then asks the model again with the result and speaks the answer (up to `max_tool_steps`). Measured: 27/27 with the instruction against 0/27 without; the first spoken word comes at ~0.5 s instead of ≥ 1.6 s + tool time; tool choice is not worse (50 vs 45 exact matches of 54); cost +22 % (about $0.03 per 1,000 tool turns). A code-side fixed filler for tool calls slower than ~1 s stays as a fallback if the model skips it.
 
-### 5.2 STT — Typhoon streaming-115M
+### 5.2 STT — Typhoon ASR Realtime
 
-- **Model:** `typhoon-ai/typhoon-asr-streaming-115m`. Cache-aware FastConformer-RNNT, Thai, CC-BY-4.0. Streaming CER ≈ 19.4% on TVSpeech and 10.4% on GigaSpeech2 at 1040 ms chunks. **Chunk size: 1040 ms** (S4: median CER 0 % on our six phrases, against 10 % at 480 ms and unusable at 80 ms; finalize after `commit` costs the same at every size).
-- **Service:** upstream `server/realtime_asr_server.py` (FastAPI WS `/v1/realtime`, OpenAI-Realtime-style events: `input_audio_buffer.append` (base64 PCM16) / `commit` → `…transcription.delta` / `.completed`). It is a preview server with one stream per worker, which is acceptable for a single user. NeMo is installed from source at the pinned commit. Linux container with GPU passthrough via Docker Desktop/WSL2.
-- **Plugin (`agent/nano/stt/typhoon.py`):** a `stt.STT` with `streaming=True, interim_results=True`. It opens **one WS per utterance** (the server doesn't reset on `commit`) and closes it after the final. Clients must disable WS keepalive pings (`ping_interval=None`), because the first connection after a container start blocks the server while it loads the model. The agent should open a throwaway connection at worker start to warm it. Frames are sent as PCM16; the server resamples to 16 kHz. Interim deltas map to `INTERIM_TRANSCRIPT`. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`. The commit timeout is 2.5 s; live finalize was 0.08–0.84 s (S5), about 0.8 s for short utterances.
+- **Model:** `typhoon-ai/typhoon-asr-realtime`. FastConformer-Transducer, 114M, Thai, CC-BY-4.0, model card CER ≈ 9.8%. Despite the name it is used as a whole-utterance model: push-to-talk hands it everything at once on release.
+- **Why not the streaming 115M:** on the same six TTS phrases (2026-12-27) mean CER was 1.2% against 7.6%, 6.9% against 10.9% with a quiet mic, and 6.9% against 9.2% with room noise. It also writes English words in Latin script more often.
+- **Cost (RTX 4050 Laptop):** about 1 GB of VRAM; 51 ms for 2 s of audio, 74 ms for 20 s. CPU with 4 threads also works (0.15–0.8 s).
+- **Service (`services/asr/serve.py`):** a subset of the OpenAI Realtime transcription events: `input_audio_buffer.append` (base64 PCM16, 16 kHz) / `commit` → `…transcription.completed`. No interim deltas. Several connections may be open; one utterance is transcribed at a time. The model loads before the port opens.
+- **Plugin (`agent/nano/stt/typhoon.py`):** a `stt.STT` with `streaming=True, interim_results=False`. It opens **one WS per utterance** and closes it after the final. Audio goes up in 200 ms groups while the button is held. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`. The commit timeout is 2.5 s. The agent sends a silent warm-up utterance at worker start.
 - **Known limits:**
-  - English words come out in Thai script, and numbers come out as Thai words. The LLM prompt says so explicitly.
+  - No live text while the user is speaking.
+  - Numbers come out as Thai words, and English words are sometimes misspelled or written in Thai. The LLM prompt says so explicitly.
   - Recipients and app names are resolved by lookup, never by spelling (D13).
-- **Upgrade paths:** `typhoon-asr-streaming-nemotron-0.6b` (CER ≈ 14.1% on TVSpeech), or a VAD-segmented offline `typhoon-asr-realtime` (≈ 10% CER). Both sit behind the same plugin interface.
+  - Losing the first 200 ms of speech drops the first word. The agent only takes audio once `start_turn` arrives, so speaking the instant the button goes down may clip it (not yet measured).
 
 ### 5.3 LLM — OpenAI `gpt-6-luna`
 
@@ -208,6 +211,7 @@ Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; median
   - Enforce a max chunk of ~80 chars, falling back to a PyThaiNLP word boundary.
 - Paxa `language` stays at `auto`, so English words in Thai keep their English reading.
 - **Free-tier limits (account in use):** 10 requests/min, 1 concurrent, 100 credits. Every clause is one request, so a 2–3 clause reply uses 2–3 of the 10. In S5, the 5th–6th replies in a minute hit `rate_limited`, and one reply stopped mid-sentence. A paid plan lifts both limits; v1 should also speak a short apology on a 429 and avoid splitting short replies into many clauses.
+- **Local alternative (2026-12-27):** Settings → Voice can swap Paxa for `wayu` (`services/wayu-tts`, Wayu-Paxa-TTS-Edge, voice `f_young_warm`, CC-BY-NC weights). It does not stream, so `WayuTTS` sits behind `tts.StreamAdapter` with the same Thai splitter. `SwitchableTTS` applies the choice at **New session**. On the RTX 4050 the model alone took about 0.2 s for a 3.5 s sentence.
 - **Pending:** how `kaprao` pronounces mixed Thai/English (`p6.wav`) hasn't been listened to yet.
 - **Fallback:** the earlier TokenMe path (`nano/providers/tokenme.py`, `wav` via `audio.speech` behind a `StreamAdapter`) still exists and is tested, but isn't wired in.
 
@@ -301,7 +305,7 @@ PendingAction { id, server, tool, args, summary_th, details(ui), created_at, exp
 | UI → agent | RPC `start_turn` / `end_turn` / `cancel_turn` | — |
 | UI → agent | RPC `confirm_decision` | `{action_id, decision: "approve"\|"cancel"}` |
 | UI → agent | RPC `new_session` | resets chat context and starts a new session log |
-| agent → UI | LiveKit transcriptions | user interim/final text, agent text synced to speech |
+| agent → UI | LiveKit transcriptions | user final text, agent text synced to speech |
 | agent → UI | agent state attribute | `listening / thinking / speaking / idle` (drives the orb) |
 | agent → UI | text stream topic `nano.events` | JSON: `tool_call {name,status}`, `card {card: events\|emails, items}` (the key is `card`, not `type`, since `type` is the envelope), `confirm {action}` / `confirm_update {id,state}`, `latency {asr_ms, llm_ttft_ms, tts_first_ms, total_ms}`, `health {component, ok, detail}`, `error {code, message}` |
 
@@ -329,7 +333,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 
 - **PTT:** hold the button or hold **Ctrl+Space** (window focused, not in a text field). Releasing either key ends the turn, and **Esc** while holding cancels. Pressing while Nano speaks barges in. The button fills and shows the mic level while held. The key is configurable in Settings. A global hotkey arrives with the desktop app.
 - **Orb** (`web/src/orb/`): 2,100 linked nodes in plain WebGL. Listening shrinks it and pulls waves in with the mic level, thinking spins and twists it, speaking pushes waves out with Nano's voice, waiting for approval turns the core amber. Without hardware WebGL it is a still glow.
-- **Conversation:** live user partials then final text, agent text, tool steps in plain words, event and email lists, past approvals, and an optional latency row. Only the messages scroll; **Latest** appears when scrolled up.
+- **Conversation:** the user's final text, agent text, tool steps in plain words, event and email lists, past approvals, and an optional latency row. Only the messages scroll; **Latest** appears when scrolled up.
 - **Approval:** the action waiting for a decision sits at the top of the right column. Once decided or expired it moves into the conversation.
 - **Side panels** fold to a one-line summary and remember it (`localStorage`).
   - *System:* CPU, RAM, GPU, VRAM and uptime from `GET /system`, polled every 2.5 s. CPU and RAM are the whole Windows machine's, from `services/host-stats` (a small process on Windows, port 8090); without it the panel leaves them out. Speed is the last turn's release-to-first-audio time.
@@ -353,9 +357,9 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 ```json
 {
   "v": 1, "session_id": "…", "user_id": "me", "started_at": "…", "ended_at": "…",
-  "config": {"llm": "gpt-6-luna", "tts_voice": "kaprao", "stt": "typhoon-asr-streaming-115m"},
+  "config": {"llm": "gpt-6-luna", "tts_voice": "kaprao", "stt": "typhoon-asr-realtime"},
   "turns": [
-    {"idx": 0, "user": {"final": "…", "interims": 7, "cancelled": false},
+    {"idx": 0, "user": {"final": "…", "interims": 0, "cancelled": false},
      "tool_calls": [{"server": "google_calendar", "tool": "list_events", "args": {}, "result_chars": 812, "ms": 640}],
      "pending_actions": [{"id": "…", "tool": "send_message", "state": "DONE", "decided_by": "voice|ui|timeout"}],
      "agent": {"text": "…", "interrupted": false},
@@ -422,14 +426,14 @@ Details are in `docs/spikes/`.
   - **The gate invariant:** writes never execute without confirm, and they expire, cancel, and replace correctly.
   - Recipient lookup is used instead of dictated addresses.
   - Replies are short Thai ending with ครับ (LLM judge).
-- **Unit tests:** Thai splitter (boundaries, min/max, mixed English), Typhoon plugin against a fake WS server (interim/final, flush, reconnect), MCP loader (allowed tools, result trimming, write wrapping), session-log writer.
+- **Unit tests:** Thai splitter (boundaries, min/max, mixed English), Typhoon plugin against a fake WS server (interim/final, flush, reconnect), ASR server protocol with a stand-in model, MCP loader (allowed tools, result trimming, write wrapping), session-log writer.
 - **Manual:** voice smoke checklist per release, and the latency overlay checked against §5.5.
 
 ## 15. Risks
 
 | Risk | Mitigation |
 |---|---|
-| Streaming ASR accuracy (~19% CER on TVSpeech) causes misunderstandings | Short confirm readbacks, lookup-based entities, an upgrade path to 0.6B or offline 114M |
+| ASR errors cause misunderstandings | Short confirm readbacks, lookup-based entities |
 | Google's official MCP hides received mail for a personal account (S1) | Resolved: `workspace-mcp` is used instead (S1b). New risks: it is a community package with frequent releases (pin the version), it has no authentication in single-user mode (localhost only), and it applies no data-protection filter (mail text is untrusted input) |
 | Google REST policy change (Feb 1, 2027) for direct-REST agents | **Now live:** `workspace-mcp` calls the Gmail/Calendar/People REST APIs on your own OAuth client. Mitigation: single user within standard quotas; pinned `workspace-mcp` version. Unverified whether the Feb 2027 policy applies to a personal Desktop OAuth client |
 | The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
@@ -447,7 +451,7 @@ Details are in `docs/spikes/`.
 
 ## 17. References
 
-- Typhoon ASR: https://docs.opentyphoon.ai/en/asr/ · https://huggingface.co/typhoon-ai/typhoon-asr-streaming-115m · https://github.com/warit-s/typhoon-asr-streaming
+- Typhoon ASR: https://docs.opentyphoon.ai/en/asr/ · https://huggingface.co/typhoon-ai/typhoon-asr-realtime
 - OpenAI models: https://platform.openai.com/docs/models
 - Paxa TTS voices and API: https://paxalabs.com/docs/text-to-speech
 - LiveKit manual turns: https://docs.livekit.io/agents/logic/turns/ · turn detector languages (no Thai): https://docs.livekit.io/agents/logic/turns/turn-detector/ · MCP: https://docs.livekit.io/agents/logic/tools/mcp/ · Agents UI: https://docs.livekit.io/frontends/agents-ui/

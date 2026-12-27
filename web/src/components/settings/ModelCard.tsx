@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PROVIDERS } from "./llmOptions"
 
-function Choice(props: {
+export function Choice(props: {
   id: string
   label: string
   value: string

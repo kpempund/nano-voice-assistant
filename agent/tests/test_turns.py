@@ -164,3 +164,11 @@ async def test_hold_past_minimum_behaves_as_before(tmp_path):
     assert await ctl.end_turn() == "สวัสดีครับ"
     assert calls == [("sleep", RELEASE_TAIL_S), ("audio", False), ("commit", 2.5, 0.2)]
     assert MIN_HOLD_S == 0.3
+
+
+async def test_ui_decision_is_reported_with_the_chosen_particle(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path)
+    ctl.polite = lambda text: text.replace("ครับ", "ค่ะ")
+    a = propose(gate)
+    await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"}))
+    assert "เรียบร้อยแล้วค่ะ" in session.replies[0]

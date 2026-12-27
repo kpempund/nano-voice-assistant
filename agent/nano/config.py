@@ -28,7 +28,7 @@ class Settings:
     livekit_api_key: str = "devkey"
     livekit_api_secret: str = field(default="secret", repr=False)
     asr_ws_url: str = "ws://localhost:8000/v1/realtime"
-    asr_latency_ms: int = 1040
+    wayu_url: str = "http://127.0.0.1:8002"
     workspace_mcp_url: str = "http://127.0.0.1:8001/mcp"
     api_url: str = "http://127.0.0.1:8080"
     sessions_dir: str = str(_REPO_ROOT / "data" / "sessions")
@@ -37,7 +37,7 @@ class Settings:
 
 _OPTIONAL_STR = (
     "tokenme_base_url", "livekit_url", "livekit_api_key", "livekit_api_secret", "asr_ws_url",
-    "workspace_mcp_url", "api_url", "sessions_dir", "user_display_name",
+    "wayu_url", "workspace_mcp_url", "api_url", "sessions_dir", "user_display_name",
 )
 
 
@@ -56,11 +56,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     overrides: dict[str, object] = {
         name: env[name.upper()] for name in _OPTIONAL_STR if env.get(name.upper())
     }
-    if latency := env.get("ASR_LATENCY_MS"):
-        try:
-            overrides["asr_latency_ms"] = int(latency)
-        except ValueError as e:
-            raise ConfigError(f"ASR_LATENCY_MS must be an integer, got {latency!r}") from e
 
     return Settings(
         openai_api_key=required["OPENAI_API_KEY"],

@@ -23,6 +23,26 @@ services:
               count: 1
               capabilities: [gpu]
 
+  wayu-tts:
+    build: ../services/wayu-tts
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8002:8002"
+    environment:
+      - WAYU_VOICE=f_young_warm
+      - WAYU_SPEED=1.0
+      - WAYU_PAUSE=0
+      - WAYU_SEED=0
+    volumes:
+      - wayu-models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
   workspace-mcp:
     build: ../services/workspace-mcp
     ports:
@@ -46,6 +66,7 @@ services:
     environment:
       - LIVEKIT_URL=ws://127.0.0.1:7880
       - ASR_WS_URL=ws://asr:8000/v1/realtime
+      - WAYU_URL=http://wayu-tts:8002
       - WORKSPACE_MCP_URL=http://workspace-mcp:8001/mcp
       - API_URL=http://api:8080
       - SESSIONS_DIR=/data/sessions
@@ -101,4 +122,5 @@ services:
 
 volumes:
   asr-models:
+  wayu-models:
   google-creds:

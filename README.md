@@ -1,10 +1,10 @@
 # Nano (นาโน)
 
-Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon Streaming ASR, OpenAI Responses or Claude Code, Paxa TTS, and `workspace-mcp`.
+Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon ASR, OpenAI Responses or Claude Code, Paxa or local Wayu TTS, and `workspace-mcp`.
 
 ## Run with docker compose
 
-Start all 6 services (`livekit`, `asr`, `workspace-mcp`, `agent`, `api`, `web`) with one command:
+Start all 7 services (`livekit`, `asr`, `wayu-tts`, `workspace-mcp`, `agent`, `api`, `web`) with one command:
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build
@@ -27,6 +27,12 @@ Claude Code runs the official Claude Code CLI inside the `agent` container on yo
 
 The `api` container does not receive `.env` (`OPENAI_API_KEY` / `PAXA_API_KEY` stay isolated to `agent`).
 
+### Voice: Paxa or Wayu
+
+Settings → **Voice** picks the TTS engine; press **New session** to apply it. Paxa (the default) is a paid cloud voice. Wayu runs on your GPU (`services/wayu-tts/README.md`); its weights are for non-commercial use only.
+
+Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It changes how Nano refers to itself and ends sentences, not the voice, so match it to the voice you chose. Press **New session** to apply it.
+
 ### First-time Google consent
 
 Open the Connections screen (once the web app is running) or query the API directly:
@@ -44,6 +50,7 @@ All published ports are bound to `127.0.0.1` only:
 - `127.0.0.1:7880`, `7881`, `7882/udp` — LiveKit server
 - `127.0.0.1:8000` — Typhoon ASR
 - `127.0.0.1:8001` — `workspace-mcp`
+- `127.0.0.1:8002` — Wayu TTS
 - `127.0.0.1:8080` — `nano-api`
 - `127.0.0.1:5173` — web UI (nginx)
 

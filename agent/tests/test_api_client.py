@@ -74,3 +74,9 @@ async def test_llm_choice_from_api(serve_app):
     assert (user.model, user.effort) == ("claude-opus-5-6", "high")
     assert replace(user, claude_model="claude-haiku-5-5").effort == "low"
     assert user.openai_model == FALLBACK.openai_model  # a bad value is ignored
+
+
+async def test_particle_comes_from_the_settings(serve_app):
+    base_url = serve_app(_make_settings_app({"particle": "ค่ะ"})).removesuffix("/mcp")
+    assert (await fetch_user_settings(base_url, FALLBACK)).particle == "ค่ะ"
+    assert FALLBACK.particle == "ครับ"

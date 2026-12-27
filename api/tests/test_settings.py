@@ -102,3 +102,19 @@ def test_rejects_unsupported_effort(client):
     ]:
         assert client.put("/settings", json={"efforts": bad}).status_code == 422, bad
     assert client.get("/settings").json() == DEFAULTS
+
+
+def test_tts_choice_persists(client, settings):
+    assert client.get("/settings").json()["tts_provider"] == "paxa"
+    assert client.put("/settings", json={"tts_provider": "wayu"}).status_code == 200
+    assert TestClient(create_app(settings)).get("/settings").json()["tts_provider"] == "wayu"
+    for bad in ("piper", "", None, 1):
+        assert client.put("/settings", json={"tts_provider": bad}).status_code == 422, bad
+
+
+def test_particle_choice_persists(client, settings):
+    assert client.get("/settings").json()["particle"] == "ครับ"
+    assert client.put("/settings", json={"particle": "ค่ะ"}).status_code == 200
+    assert TestClient(create_app(settings)).get("/settings").json()["particle"] == "ค่ะ"
+    for bad in ("คะ", "", None):
+        assert client.put("/settings", json={"particle": bad}).status_code == 422, bad

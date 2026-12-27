@@ -175,3 +175,31 @@ async def test_card_parser_failure_does_not_discard_result(env, monkeypatch):
     assert ("tool_call", "done") in kinds and ("tool_call", "error") not in kinds
     assert not any(e["type"] == "card" for e in sent)
     assert len(log._turn()["tool_calls"]) == 1
+
+
+async def test_fixed_lines_follow_the_chosen_particle(env):
+    from nano.speech_style import polite
+
+    deps, _, _, _ = env
+    deps.polite = lambda text: polite(text, "ค่ะ")
+    tools = {get_raw_function_info(t).name: t for t in build_tools(deps)}
+    fillers: list[str] = []
+
+    class FillerCtx(StubCtx):
+        @asynccontextmanager
+        async def with_filler(self, source, *, delay=0):
+            fillers.append(source)
+            yield
+
+    await run(tools, "search_gmail_messages", {"query": "in:inbox"}, FillerCtx())
+    assert fillers == ["ขอเช็คให้สักครู่ค่ะ"]
+    with pytest.raises(ToolError, match="ค่ะ"):
+        await run(tools, "search_contacts", {"query": "AUTH"})
+    with pytest.raises(ToolError, match="ฉันยังทำให้ไม่ได้ค่ะ"):
+        await run(tools, "manage_event", {"action": "move", "event_id": "e1"})
+    with pytest.raises(ToolError, match="ก่อนค่ะ"):
+        await run(tools, "manage_event", {"action": "create", "summary": "x"})
+    await run(tools, "send_gmail_message", SEND)
+    deps.gate.note_user_turn()
+    out = await run(tools, "cancel_pending_action", {"action_id": deps.gate.current.id})
+    assert out == "ยกเลิกแล้วค่ะ"

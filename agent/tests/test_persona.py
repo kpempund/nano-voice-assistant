@@ -28,3 +28,10 @@ def test_instructions_contain_each_rule():
 def test_user_name_is_included_only_when_given():
     assert "ผู้ใช้ชื่อ ต้น" in build_instructions(date(2026, 12, 7), user_name="ต้น")
     assert "ผู้ใช้ชื่อ" not in build_instructions(date(2026, 12, 7))
+
+
+def test_female_persona():
+    s = build_instructions(date(2026, 12, 7), particle="ค่ะ")
+    assert "เป็นผู้หญิง แทนตัวเองว่า ฉัน ลงท้ายประโยคสุภาพด้วย ค่ะ เสมอ" in s
+    assert "ขอเช็คให้สักครู่ค่ะ" in s
+    assert "ครับ" not in s and "ผู้ชาย" not in s

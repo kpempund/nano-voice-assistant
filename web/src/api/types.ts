@@ -43,6 +43,8 @@ export interface Settings {
   claude_model: string
   /** Reasoning effort per model. */
   efforts: Record<string, string>
+  tts_provider: "paxa" | "wayu"
+  particle: "ครับ" | "ค่ะ"
 }
 
 export interface SessionSummary {

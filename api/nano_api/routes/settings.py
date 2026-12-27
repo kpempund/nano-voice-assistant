@@ -22,6 +22,8 @@ class SettingsPatch(BaseModel):
     openai_model: str | None = None
     claude_model: str | None = None
     efforts: dict[str, str] | None = None
+    tts_provider: str | None = None
+    particle: str | None = None
 
     @field_validator(*CHOICES, "efforts")
     @classmethod

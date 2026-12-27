@@ -8,7 +8,7 @@ import { parseCombo } from "@/ptt/keys"
 
 type Q = { data?: unknown; error: unknown }
 let settings: Q
-const LLM = { llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
+const LLM = { particle: "ครับ", tts_provider: "paxa", llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
 const update = vi.fn()
 let updateError: unknown = null
 const setActive = vi.fn()
@@ -45,7 +45,7 @@ test("renders selects, persona and note", () => {
   expect(screen.getByText("Speaker")).toBeInTheDocument()
   expect(screen.getByText("Nano (นาโน)")).toBeInTheDocument()
   expect(screen.getByText("kaprao")).toBeInTheDocument()
-  expect(screen.getByText("ครับ")).toBeInTheDocument()
+  expect(screen.getByRole("combobox", { name: "Particle" })).toHaveTextContent("ครับ")
   expect(screen.getByText("Used from the next session")).toBeInTheDocument()
 })
 
@@ -162,4 +162,35 @@ test.each([
   await user.keyboard("{Enter}")
   await user.click(screen.getByRole("option", { name: option }))
   expect(update).toHaveBeenCalledWith(patch)
+})
+
+test("the persona shows the voice of the chosen engine", () => {
+  settings = { data: { ...(settings.data as object), tts_provider: "wayu" }, error: null }
+  render(<SettingsPage />)
+  expect(screen.getByRole("combobox", { name: "Voice engine" })).toHaveTextContent("Wayu")
+  expect(screen.getByText("f_young_warm")).toBeInTheDocument()
+})
+
+test("choosing a voice engine saves it", async () => {
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.scrollIntoView ??= () => {}
+  render(<SettingsPage />)
+  screen.getByRole("combobox", { name: "Voice engine" }).focus()
+  const user = userEvent.setup()
+  await user.keyboard("{Enter}")
+  await user.click(screen.getByRole("option", { name: /Wayu/ }))
+  expect(update).toHaveBeenCalledWith({ tts_provider: "wayu" })
+})
+
+test("choosing the polite particle saves it", async () => {
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.scrollIntoView ??= () => {}
+  render(<SettingsPage />)
+  const field = screen.getByRole("combobox", { name: "Particle" })
+  expect(field).toHaveTextContent("ครับ")
+  field.focus()
+  const user = userEvent.setup()
+  await user.keyboard("{Enter}")
+  await user.click(screen.getByRole("option", { name: /ค่ะ/ }))
+  expect(update).toHaveBeenCalledWith({ particle: "ค่ะ" })
 })

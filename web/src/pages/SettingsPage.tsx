@@ -3,20 +3,20 @@ import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { DevicesCard } from "@/components/settings/DevicesCard"
 import { DisplayNameField } from "@/components/settings/DisplayNameField"
 import { ModelCard } from "@/components/settings/ModelCard"
+import { ParticleField } from "@/components/settings/ParticleField"
 import { PttKeyField } from "@/components/settings/PttKeyField"
+import { VOICE_ENGINES, VoiceCard } from "@/components/settings/VoiceCard"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 
-const PERSONA = [
-  ["Name", "Nano (นาโน)"],
-  ["Voice", "kaprao"],
-  ["Particle", "ครับ"],
-] as const
-
 export default function SettingsPage() {
   const { data, error } = useSettings()
   const update = useUpdateSettings()
+  const persona = [
+    ["Name", "Nano (นาโน)"],
+    ["Voice", VOICE_ENGINES[data?.tts_provider ?? "paxa"].voice],
+  ]
 
   return (
     <main className="mx-auto w-full max-w-3xl space-y-4 p-6">
@@ -24,6 +24,7 @@ export default function SettingsPage() {
       <DevicesCard />
       {error ? <ApiErrorNotice error={error} /> : null}
       {data ? <ModelCard settings={data} /> : null}
+      {data ? <VoiceCard settings={data} /> : null}
       {data ? (
         <Card>
           <CardHeader>
@@ -48,15 +49,16 @@ export default function SettingsPage() {
         <CardHeader>
           <CardTitle>Persona</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           <dl className="grid grid-cols-[6rem_1fr] gap-y-1 text-sm">
-            {PERSONA.map(([k, v]) => (
+            {persona.map(([k, v]) => (
               <div key={k} className="contents">
                 <dt className="text-muted-foreground">{k}</dt>
                 <dd>{v}</dd>
               </div>
             ))}
           </dl>
+          {data ? <ParticleField value={data.particle} /> : null}
         </CardContent>
       </Card>
     </main>

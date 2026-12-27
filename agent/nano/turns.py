@@ -18,7 +18,7 @@ from nano.ui_events import UiEvents
 logger = logging.getLogger(__name__)
 
 RELEASE_TAIL_S = 0.2  # keep the mic open briefly after release so the last word is not clipped
-MIN_HOLD_S = 0.3  # a shorter press is a tap: Typhoon emits no final for near-silence
+MIN_HOLD_S = 0.3  # a shorter press is a tap, not something to transcribe
 APOLOGY_TH = "ขออภัยครับ ระบบมีปัญหาชั่วคราว ลองพูดใหม่อีกครั้งนะครับ"
 BAD_PAYLOAD = "error: bad payload"
 
@@ -37,6 +37,7 @@ class TurnController:
         stt_flush_s: float = 0.2,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
+        polite: Callable[[str], str] = lambda text: text,
     ) -> None:
         self._session = session
         self._gate = gate
@@ -48,6 +49,7 @@ class TurnController:
         self._stt_flush_s = stt_flush_s
         self._sleep = sleep
         self._clock = clock
+        self.polite = polite
         self._turn_started_at: float | None = None
         self.log: SessionLog = new_log()
 
@@ -93,7 +95,7 @@ class TurnController:
             outcome = await self._gate.confirm(action_id, decided_by="ui")
             if outcome.action is not None:  # tell the user how it went (done or failed)
                 self._session.generate_reply(
-                    instructions=f"บอกผู้ใช้สั้นๆ ว่า {outcome.message_th}"
+                    instructions=f"บอกผู้ใช้สั้นๆ ว่า {self.polite(outcome.message_th)}"
                 )
         elif decision == "cancel":
             outcome = self._gate.cancel(action_id, decided_by="ui")

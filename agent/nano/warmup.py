@@ -9,7 +9,6 @@ import json
 from websockets.asyncio.client import connect
 
 _SAMPLE_RATE = 16000
-_LATENCY_MS = 480
 _SILENCE_S = 0.5
 _CHUNK_S = 0.1
 _COMPLETED = "conversation.item.input_audio_transcription.completed"
@@ -61,7 +60,6 @@ async def _warm_once(
                             "audio": {
                                 "input": {"format": {"type": "audio/pcm", "rate": _SAMPLE_RATE}}
                             },
-                            "typhoon": {"latency_ms": _LATENCY_MS},
                         },
                     }
                 )

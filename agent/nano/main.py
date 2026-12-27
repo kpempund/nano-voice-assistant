@@ -36,8 +36,9 @@ from nano.mcp.config import DEFAULT_CONFIG_PATH, McpServerConfig, load_mcp_confi
 from nano.metrics import TurnTimer
 from nano.persona import build_instructions
 from nano.providers.llm_switch import SwitchableLLM, build_llm
-from nano.providers.paxa import make_tts
+from nano.providers.tts_switch import SwitchableTTS, build_tts
 from nano.session_log import SessionLog
+from nano.speech_style import polite
 from nano.stt.typhoon import TyphoonSTT
 from nano.tools import ToolDeps, build_tools, make_executor
 from nano.tts.thai_tokenizer import split_thai_sentences
@@ -53,17 +54,24 @@ STT_FLUSH_S = 0.2
 BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
+def persona(user_name: str, particle: str) -> str:
+    # the container clock is UTC: "today" must be Bangkok's
+    return build_instructions(
+        datetime.now(BANGKOK).date(), user_name=user_name, particle=particle
+    )
+
+
 class NanoAgent(Agent):
     def __init__(
         self,
         *,
         tools: list[RawFunctionTool] | None = None,
         user_name: str = "",
+        particle: str = "ครับ",
         on_user_turn: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
-            # the container clock is UTC: "today" must be Bangkok's
-            instructions=build_instructions(datetime.now(BANGKOK).date(), user_name=user_name),
+            instructions=persona(user_name, particle),
             tools=tools or [],
         )
         self._on_user_turn = on_user_turn
@@ -118,6 +126,7 @@ async def build_agent_tools(
     *,
     events: UiEvents,
     log: Callable[[], SessionLog],
+    polite: Callable[[str], str] = lambda text: text,
 ) -> tuple[list[RawFunctionTool], Gate, McpClient]:
     """Connect to workspace-mcp (down -> only the gate tools) and build the gated tool set."""
     client = McpClient(cfg)
@@ -127,7 +136,7 @@ async def build_agent_tools(
     except McpUnavailable as exc:
         logger.warning("workspace-mcp unavailable: %s", exc)
         await events.health("google", False, str(exc)[:200])
-    deps = ToolDeps(client=client, cfg=cfg, gate=None, events=events, log=log)  # type: ignore[arg-type]
+    deps = ToolDeps(client=client, cfg=cfg, gate=None, events=events, log=log, polite=polite)  # type: ignore[arg-type]
     gate = Gate(make_executor(deps))
     deps.gate = gate
     return build_tools(deps), gate, client
@@ -177,15 +186,19 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
     user = await fetch_user_settings(s.api_url, UserSettings(display_name=s.user_display_name))
 
+    def speak(text: str) -> str:  # `user` is re-read on New session
+        return polite(text, user.particle)
+
     current_log: list[SessionLog] = []  # shared with the tools; TurnController.new_session swaps it
 
     def new_log() -> SessionLog:
         log = SessionLog(
             Path(s.sessions_dir),
             config={
-                "asr_latency_ms": s.asr_latency_ms,
+                "stt": "typhoon-asr-realtime",
                 "mcp": cfg.name,
                 "llm": f"{active_llm.provider}/{active_llm.model}/{user.effort}",
+                "tts": f"{active_tts.provider}/{active_tts.model}",
             },
             now=lambda: datetime.now(BANGKOK),
         )
@@ -199,7 +212,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             logger.warning("session log write failed", exc_info=True)
 
     tools, gate, mcp_client = await build_agent_tools(
-        s, cfg, events=events, log=lambda: current_log[0]
+        s, cfg, events=events, log=lambda: current_log[0], polite=speak
     )
 
     def on_gate_change(action: PendingAction) -> None:
@@ -223,26 +236,37 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         if turn["tts_first_ms"] is None:
             turn["tts_first_ms"] = ms
 
-    agent = NanoAgent(tools=tools, user_name=user.display_name, on_user_turn=gate.note_user_turn)
+    agent = NanoAgent(
+        tools=tools,
+        user_name=user.display_name,
+        particle=user.particle,
+        on_user_turn=gate.note_user_turn,
+    )
     active_llm = SwitchableLLM(
         lambda u: build_llm(s, u, instructions=agent.instructions, tools=tools), user
     )
 
-    async def apply_llm_choice() -> None:
+    active_tts = SwitchableTTS(
+        lambda u: build_tts(s, u, on_first_audio=on_first_audio), user
+    )
+
+    async def apply_user_choice() -> None:
         nonlocal user
         user = await fetch_user_settings(s.api_url, user)
-        active_llm.switch(user)
+        await agent.update_instructions(persona(user.display_name, user.particle))
+        active_llm.switch(user)  # builds from agent.instructions
+        active_tts.switch(user)
 
     session = AgentSession(
-        stt=TyphoonSTT(ws_url=s.asr_ws_url, latency_ms=s.asr_latency_ms, commit_timeout=COMMIT_TIMEOUT_S),
+        stt=TyphoonSTT(ws_url=s.asr_ws_url, commit_timeout=COMMIT_TIMEOUT_S),
         llm=active_llm,
-        tts=make_tts(s, on_first_audio=on_first_audio),
+        tts=active_tts,
         turn_handling=TurnHandlingOptions(turn_detection="manual"),
         conn_options=session_connect_options(),
     )
     controller = TurnController(
         session, gate=gate, events=events, new_log=new_log, timer=timer,
-        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=apply_llm_choice,
+        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=apply_user_choice, polite=speak,
     )
 
     @session.on("metrics_collected")
@@ -269,7 +293,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             and now - last_apology[0] >= APOLOGY_MIN_GAP_S
         ):
             last_apology[0] = now
-            session.say(APOLOGY_TH)
+            session.say(speak(APOLOGY_TH))
 
     @session.on("conversation_item_added")
     def _on_item(ev) -> None:
@@ -304,6 +328,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         safe_log(controller.log.close)
         await mcp_client.aclose()
         await active_llm.aclose()
+        await active_tts.aclose()
 
     ctx.add_shutdown_callback(shutdown)
 
