@@ -44,6 +44,45 @@ _ERROR_STATUS = {"authentication_failed": 401, "billing_error": 402, "rate_limit
                  "invalid_request": 400}
 
 
+def locked_options(
+    *, model: str, effort: str, instructions: str, server_name: str, server: Server, tool_names: Sequence[str],
+    max_turns: int, partial: bool = False,
+) -> ClaudeAgentOptions:
+    """A Claude that can call the given tools and nothing else."""
+    return ClaudeAgentOptions(
+        model=model,
+        effort=effort,
+        system_prompt=instructions,
+        tools=[],  # no built-in tools: no shell, no files, no web
+        allowed_tools=[f"mcp__{server_name}__{name}" for name in tool_names],
+        permission_mode="dontAsk",  # anything not allowed above is denied
+        mcp_servers={server_name: {"type": "sdk", "name": server_name, "instance": server}},
+        strict_mcp_config=True,
+        setting_sources=[],  # no CLAUDE.md, hooks or user settings
+        include_partial_messages=partial,
+        max_turns=max_turns,
+        cwd=tempfile.gettempdir(),
+        # conversations hold mail, calendar and app content: don't write them to disk
+        extra_args={"no-session-persistence": None, "no-chrome": None},
+        env={
+            # an API key in the environment would win over the Claude plan and be billed
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_AUTH_TOKEN": "",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "ENABLE_TOOL_SEARCH": "false",
+            "TZ": "Asia/Bangkok",  # the CLI tells the model today's date itself
+        },
+    )
+
+
+def unexpected_tools(message, allowed: set[str]) -> set[str]:
+    """Mail and app text are untrusted input: refuse to run if the CLI offers anything but our tools
+    (a host config can add some, e.g. browser control)."""
+    if isinstance(message, SystemMessage) and message.subtype == "init":
+        return set(message.data.get("tools") or []) - allowed
+    return set()
+
+
 def _system_text(item: llm.ChatMessage) -> bool:
     return item.role in ("system", "developer")
 
@@ -104,15 +143,9 @@ class _Process:
         if isinstance(message, BaseException):
             self._messages.put_nowait(message)  # every later read fails the same way
             raise message
-        if isinstance(message, SystemMessage) and message.subtype == "init":
-            # Mail is untrusted input: refuse to run if the CLI offers anything but Nano's tools
-            # (a host config can add some, e.g. browser control).
-            extra = set(message.data.get("tools") or []) - self._allowed
-            if extra:
-                raise APIStatusError(
-                    f"Claude Code exposes unexpected tools: {sorted(extra)[:5]}",
-                    status_code=400, retryable=False,
-                )
+        if extra := unexpected_tools(message, self._allowed):
+            raise APIStatusError(
+                f"Claude Code exposes unexpected tools: {sorted(extra)[:5]}", status_code=400, retryable=False)
         return message
 
     async def close(self) -> None:
@@ -173,31 +206,10 @@ class ClaudeCodeLLM(llm.LLM):
     # --- process -----------------------------------------------------------------------------
 
     def _options(self) -> ClaudeAgentOptions:
-        names = [f"{TOOL_PREFIX}{s['name']}" for s in self._schemas]
-        return ClaudeAgentOptions(
-            model=self._model,
-            effort=self._effort,
-            system_prompt=self._instructions,
-            tools=[],  # no built-in tools: no shell, no files, no web
-            allowed_tools=names,
-            permission_mode="dontAsk",  # anything not allowed above is denied
-            mcp_servers={SERVER_NAME: {
-                "type": "sdk", "name": SERVER_NAME, "instance": self._tool_server()}},
-            strict_mcp_config=True,
-            setting_sources=[],  # no CLAUDE.md, hooks or user settings
-            include_partial_messages=True,
-            max_turns=MAX_CLI_TURNS,
-            cwd=tempfile.gettempdir(),
-            # conversations hold mail and calendar content: don't write them to disk
-            extra_args={"no-session-persistence": None, "no-chrome": None},
-            env={
-                # an API key in the environment would win over the Claude plan and be billed
-                "ANTHROPIC_API_KEY": "",
-                "ANTHROPIC_AUTH_TOKEN": "",
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-                "ENABLE_TOOL_SEARCH": "false",
-                "TZ": "Asia/Bangkok",  # the CLI tells the model today's date itself
-            },
+        return locked_options(
+            model=self._model, effort=self._effort, instructions=self._instructions,
+            server_name=SERVER_NAME, server=self._tool_server(), tool_names=[s["name"] for s in self._schemas],
+            max_turns=MAX_CLI_TURNS, partial=True,
         )
 
     def _tool_server(self) -> Server:
