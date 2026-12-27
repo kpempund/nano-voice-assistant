@@ -1,6 +1,6 @@
 # S7: Operating Windows apps with a separate cursor
 
-**Status: PASS for Spotify and the cursor. Discord, LINE, VS Code and Cursor are not tested yet.** Run 2026-12-27 on Windows 11 (build 26300), three 1920×1080 monitors at 100 % scaling, Python 3.12, `uiautomation` 2.0.29, `winrt-Windows.Media.Control`, Pillow. The scripts were throwaway and are not kept; the parts worth reusing are below.
+**Status: PASS.** Spotify and the cursor first; the other apps in the live try below. Run 2026-12-27 on Windows 11 (build 26300), three 1920×1080 monitors at 100 % scaling, Python 3.12, `uiautomation` 2.0.29, `winrt-Windows.Media.Control`, Pillow. The scripts were throwaway and are not kept; the parts worth reusing are below.
 
 ## Results
 
@@ -18,7 +18,7 @@
 | Thai text in the cursor label | **pass** | Pillow with `LeelawUI.ttf` places vowels and tone marks correctly |
 | Capture of an app behind another window | works for Spotify when started with the flag | Without the flag the image was blank |
 
-**Not tested:** any app except Spotify; monitors with different scaling; which Claude model suits the worker.
+**Not tested in the spike:** any app except Spotify; monitors with different scaling; which Claude model suits the worker.
 
 ## Settled since, with `services/pc-control`
 
@@ -30,6 +30,23 @@ Its desktop tests use a small test window, not your apps.
 | 20 Thai phrases in a row | 20 of 20 intact, plus one long text. 1,000 characters take about 4 s. |
 | Password field, or a button in focus | Refused; nothing typed |
 | Windows media sessions in a single-threaded COM apartment | Fails with 0x8001010e. The program runs COM multithreaded. |
+
+## Live try, 2026-12-27
+
+Synthetic Thai speech (Wayu) through the real path: LiveKit, speech recognition, Claude Code, then this PC. Sonnet 5.6 `medium` unless noted.
+
+| Check | Result |
+|---|---|
+| "หยุดเพลง", key release to music stopped | Haiku 5.5 `low`: median 1.1 s, worst 1.5 s (10 runs). Sonnet: median 1.5 s, worst 2.0 s (10 runs) |
+| Open 8 apps by voice | 7 of 8. "เอดจ์" was misheard in all 4 tries and Nano asked instead; Edge opens by direct command. Cursor took over two minutes to start the first time that week, so it was first reported as not open; the second try worked |
+| Dictation | What Nano heard arrived intact: VS Code 5, Cursor 3, Discord 4, LINE 3, Spotify's search 2. When the app's name was misheard, Nano asked and typed nothing |
+| Discord and LINE | Drafts only, deleted afterwards. Nothing was sent |
+| Volume | Set and unmute worked. "เบาเสียงหน่อย" and "ปิดเสียง" were misheard; Nano asked |
+| Esc twice during a long text | Stopped at 540 characters |
+| "หยุดเพลง" while Nano speaks | Spotify paused; Nano's page is not a media session |
+| Program stopped, then started again | Nano said it was off; the first command after the start worked |
+
+Speech recognition is the weak part: it often misheard "พิมพ์ในไลน์ว่า" and app names from the synthetic voice, and once returned nothing. A person's voice was not tried.
 
 ## Parts to reuse
 

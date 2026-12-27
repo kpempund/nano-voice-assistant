@@ -240,7 +240,12 @@ Checks on this PC, 2026-12-27. Spotify was operated for real; the others were on
 | Agent container to the program | App list works with the token; 401 without or with a wrong one; 403 with a web page's Origin |
 | Docker reaching a Windows program on this machine only | Already used by `host-stats` (`host.docker.internal:8090`) |
 
-**Not tested:** Discord, LINE, VS Code and Cursor beyond reading; opening the real apps with the finished program; commands by voice, and so the 2 s target; the worker's model.
+| "หยุดเพลง" by voice, key release to music stopped | Haiku 5.5 `low`: median 1.1 s (10 runs, 1.0–1.5 s). Sonnet 5.6 `medium`: median 1.5 s (10 runs, 1.3–2.0 s) |
+| Real apps by voice | Opened 7 of 8; Edge only by direct command. Dictation intact in all five typing apps |
+
+The voice runs used synthetic speech, not a person. Details in S7.
+
+**Not tested:** a person's voice; the worker's model.
 
 ## 10. Order of work
 

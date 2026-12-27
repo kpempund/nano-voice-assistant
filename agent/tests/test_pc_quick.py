@@ -156,6 +156,7 @@ async def test_the_time_since_the_key_was_released_is_logged(env, caplog):
     (McpUncertain("lost"), "ห้ามทำซ้ำเอง"),
     ({"ok": False, "code": "nothing_playing"}, "ไม่มีเพลง"),
     ({"ok": False, "code": "front_refused", "app": "VS Code"}, "VS Code"),
+    ({"ok": False, "code": "open_timeout", "app": "Cursor"}, "สั่งเปิด Cursor แล้ว แต่ยังไม่ขึ้นมา"),
     ({"ok": False, "code": "stopped", "app": "VS Code", "typed": 40}, "40"),
     ({"ok": False, "code": "no_text_field", "app": "VS Code", "typed": 40}, "พิมพ์ไปแล้ว 40"),
     ({"ok": False, "code": "failed", "app": "VS Code", "typed": 40}, "ห้ามพิมพ์ซ้ำตั้งแต่ต้น"),
