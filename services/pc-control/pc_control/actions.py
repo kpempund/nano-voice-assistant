@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
-from pc_control.apps import App
+import time
+from collections.abc import Callable
+
+from pc_control.apps import App, find_app
 from pc_control.result import Result, refused
 
 VOLUME_STEP = 10
+OPEN_WAIT_S = 10.0
+POLL_S = 0.1
 MEDIA_COMMANDS = ("play", "pause", "next", "previous")
 
 
 class Actions:
-    def __init__(self, *, apps: dict[str, App], media=None, volume=None) -> None:
+    def __init__(
+        self,
+        *,
+        apps: dict[str, App],
+        desktop=None,
+        media=None,
+        volume=None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._apps = apps
+        self._desktop = desktop
+        self._clock = clock
+        self._sleep = sleep
         self._media = media
         self._volume = volume
         self._paused_by_nano: list[str] = []
@@ -60,3 +77,36 @@ class Actions:
         if wants_mute != muted:
             self._volume.set_muted(wants_mute)
         return Result(True, data={"level": target, "muted": wants_mute})
+
+    def open_app(self, app: str) -> Result:
+        known = find_app(self._apps, app)
+        if known is None:
+            return refused("unknown_app")
+        windows = self._desktop.windows(known.process)
+        started = not windows
+        if started:
+            try:
+                self._desktop.start(known.start)
+            except FileNotFoundError:
+                return refused("not_installed", app=known.name)
+            windows = self._wait_for_window(known)
+            if not windows:
+                return refused("open_timeout", app=known.name)
+        return self._to_front(known, windows[0].hwnd) or Result(True, data={"app": known.name, "started": started})
+
+    def _wait_for_window(self, app: App) -> list:
+        deadline = self._clock() + OPEN_WAIT_S
+        while self._clock() < deadline:
+            self._sleep(POLL_S)
+            if windows := self._desktop.windows(app.process):
+                return windows
+        return []
+
+    def _to_front(self, app: App, hwnd: int) -> Result | None:
+        """None when it worked."""
+        if self._desktop.is_admin(hwnd):
+            return refused("admin_window", app=app.name)
+        if not self._desktop.bring_forward(hwnd):
+            self._desktop.flash(hwnd)
+            return refused("front_refused", app=app.name)
+        return None
