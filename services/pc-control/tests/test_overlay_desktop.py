@@ -61,3 +61,34 @@ def test_calls_return_at_once(overlay):
         overlay.point(100 + i * 10, 100, "ก")
         overlay.toast("เสียง 40%")
     assert time.perf_counter() - started < 0.05
+
+
+def test_ripple_does_not_take_focus_or_clicks(overlay):
+    left, top, right, bottom = monitors()[0]
+    x, y = (left + right) // 2, (top + bottom) // 2
+    front = user32.GetForegroundWindow()
+    overlay.point(x, y, "กด Next")
+    time.sleep(0.4)
+    overlay.tap()
+    time.sleep(0.1)
+    assert overlay.rippling
+    assert user32.WindowFromPoint(wintypes.POINT(x - 10, y)) not in (overlay.hwnd, overlay.ripple_hwnd)
+    assert user32.GetForegroundWindow() == front
+    time.sleep(0.5)
+    assert not overlay.rippling and overlay.visible
+
+
+def test_done_can_leave_a_label(overlay):
+    overlay.point(500, 500, "ก")
+    time.sleep(0.4)
+    overlay.done("เสร็จแล้ว")
+    time.sleep(0.5)
+    assert overlay.visible and overlay.position == (500, 500)
+    time.sleep(1.9)
+    assert not overlay.visible
+
+
+def test_waiting_stays(overlay):
+    overlay.point(500, 500, "รอยืนยันที่หน้า Nano", waiting=True)
+    time.sleep(0.5)
+    assert overlay.visible

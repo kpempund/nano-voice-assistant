@@ -10,7 +10,7 @@ import threading
 import time
 from ctypes import POINTER, c_int, c_void_p, wintypes
 
-from pc_control.cursor import MARGIN, Point, glide, render
+from pc_control.cursor import GLIDE_S, MARGIN, RIPPLE_S, Point, glide, pulse, render, render_ripple
 
 log = logging.getLogger("pc_control")
 
@@ -62,7 +62,8 @@ SPI_GETWORKAREA, SPI_GETCLIENTAREAANIMATION = 0x30, 0x1042
 FADE_IN_S = 0.12
 HOLD_S = 1.0  # after an action is done
 FADE_OUT_S = 1.0
-MAX_SHOWN_S = 30.0  # in case done() never comes
+MAX_SHOWN_S = 75.0  # in case done() never comes; a question may wait a minute
+RIPPLE_STEPS = 12
 REMEMBER_S = 10.0  # glide from the last place if it was shown this recently
 TOAST_ABOVE_TASKBAR = 60
 
@@ -142,7 +143,9 @@ class _Surface:
 class Overlay:
     def __init__(self) -> None:
         self.hwnd: int | None = None
+        self.ripple_hwnd: int | None = None
         self.visible = False
+        self.rippling = False
         self.position: Point | None = None  # where the tip is
         self._commands: queue.SimpleQueue = queue.SimpleQueue()
         self._ready = threading.Event()
@@ -150,14 +153,17 @@ class Overlay:
         self._thread.start()
         self._ready.wait(5)
 
-    def point(self, x: int, y: int, label: str) -> None:
-        self._commands.put(("point", x, y, label))
+    def point(self, x: int, y: int, label: str, *, waiting: bool = False) -> None:
+        self._commands.put(("point", x, y, label, waiting))
+
+    def tap(self) -> None:
+        self._commands.put(("tap",))
 
     def toast(self, label: str) -> None:
         self._commands.put(("toast", label))
 
-    def done(self) -> None:
-        self._commands.put(("done",))
+    def done(self, label: str = "") -> None:
+        self._commands.put(("done", label))
 
     def close(self) -> None:
         self._commands.put(("close",))
@@ -165,14 +171,14 @@ class Overlay:
 
     def _run(self) -> None:
         try:
-            surface = _Surface()
+            surface, ripple = _Surface(), _Surface()
         except OSError:
             log.exception("no cursor window; carrying on without it")
             self._ready.set()
             return
-        self.hwnd = surface.hwnd
+        self.hwnd, self.ripple_hwnd = surface.hwnd, ripple.hwnd
         self._ready.set()
-        show = _Show(self, surface)
+        show = _Show(self, surface, ripple)
         message = wintypes.MSG()
         try:
             while True:
@@ -192,16 +198,21 @@ class Overlay:
         except Exception:
             log.exception("the cursor stopped; actions carry on without it")
         finally:
-            self.visible = False
+            self.visible = self.rippling = False
             surface.close()
+            ripple.close()
 
 
 class _Show:
     """What is on screen now. Runs on the cursor's thread."""
 
-    def __init__(self, overlay: Overlay, surface: _Surface) -> None:
+    def __init__(self, overlay: Overlay, surface: _Surface, ripple: _Surface) -> None:
         self._overlay = overlay
         self._surface = surface
+        self._ripple = ripple
+        self._ripple_began = 0.0
+        self._pointer = self._waiting = self._moves = False
+        self._scale = 1.0
         self._from: Point = (0, 0)
         self._to: Point = (0, 0)
         self._inset = (0, 0)  # from the picture's corner to the point it marks
@@ -211,13 +222,14 @@ class _Show:
         self._last_seen = float("-inf")
         self._has_place = False
 
-    def point(self, x: int, y: int, label: str) -> None:
+    def point(self, x: int, y: int, label: str, waiting: bool) -> None:
         now = time.monotonic()
         scale = _scale_at(x, y)
         known = self._has_place and now - self._last_seen < REMEMBER_S
         start = self._overlay.position if known else (x + round(60 * scale), y + round(45 * scale))
         inset = round(MARGIN * scale)
-        self._begin(start, (x, y), (inset, inset), label, scale, pointer=True, ends=now + MAX_SHOWN_S)
+        self._begin(start, (x, y), (inset, inset), label, scale, pointer=True, waiting=waiting,
+                    ends=now + MAX_SHOWN_S)
         self._has_place = True
 
     def toast(self, label: str) -> None:
@@ -230,14 +242,38 @@ class _Show:
                     ends=time.monotonic() + HOLD_S)
         self._has_place = False
 
-    def done(self) -> None:
+    def tap(self) -> None:
+        if self._overlay.visible and self._pointer and _animations_on():
+            self._ripple_began = time.monotonic()
+            self._overlay.rippling = True
+            self._draw_ripple()
+            self._ripple.show()
+
+    def _draw_ripple(self) -> None:
+        progress = (time.monotonic() - self._ripple_began) / RIPPLE_S
+        if progress >= 1:
+            self._ripple.hide()
+            self._overlay.rippling = False
+            return
+        pixels, side, _ = render_ripple(int(progress * RIPPLE_STEPS) / RIPPLE_STEPS, scale=self._scale,
+                                        waiting=self._waiting)
+        self._ripple.load(pixels, side, side)
+        self._ripple.put(self._to[0] - side // 2, self._to[1] - side // 2, 1)
+
+    def done(self, label: str = "") -> None:
+        if label and not (self._overlay.visible and self._pointer):
+            self.toast(label)
+        elif label:
+            self.point(*self._to, label, False)
         if self._overlay.visible:
             self._ends = min(self._ends, max(time.monotonic(), self._began) + HOLD_S)
 
-    def _begin(self, start, end, inset, label, scale, *, pointer: bool, ends: float) -> None:
-        self._surface.load(*render(label, scale=scale, pointer=pointer))
+    def _begin(self, start, end, inset, label, scale, *, pointer: bool, ends: float,
+               waiting: bool = False) -> None:
+        self._surface.load(*render(label, scale=scale, pointer=pointer, waiting=waiting))
+        self._pointer, self._waiting, self._scale, self._moves = pointer, waiting, scale, _animations_on()
         now = time.monotonic()
-        self._from, self._to, self._inset = start if _animations_on() else end, end, inset
+        self._from, self._to, self._inset = start if self._moves else end, end, inset
         self._began, self._ends = now, ends
         if not self._overlay.visible:
             self._appeared = now
@@ -249,9 +285,14 @@ class _Show:
         now = time.monotonic()
         if now >= self._ends + FADE_OUT_S:
             self._surface.hide()
-            self._overlay.visible = False
+            self._ripple.hide()
+            self._overlay.visible = self._overlay.rippling = False
             return
         opacity = min(1.0, (now - self._appeared) / FADE_IN_S, 1 - (now - self._ends) / FADE_OUT_S)
+        if self._pointer and self._moves and now < self._ends:
+            opacity = min(opacity, pulse(now - self._began - GLIDE_S))
+        if self._overlay.rippling:
+            self._draw_ripple()
         x, y = self._overlay.position = glide(self._from, self._to, now - self._began)
         self._surface.put(x - self._inset[0], y - self._inset[1], opacity)
         self._last_seen = now

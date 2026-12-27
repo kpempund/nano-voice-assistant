@@ -1,7 +1,7 @@
 import pytest
 from PIL import Image
 
-from pc_control.cursor import TEAL, glide, render
+from pc_control.cursor import AMBER, TEAL, glide, pulse, render, render_ripple
 from tests.fakes import FakeCursor, FakeDesktop, FakeKeyboard, FakeMedia, FakeVolume, actions, ready
 
 
@@ -34,12 +34,39 @@ def picture(**kw):
     return Image.frombuffer("RGBA", (w, h), data, "raw", "BGRA", 0, 1)
 
 
-def test_only_the_pointer_is_teal():
-    def count(im):
-        return sum(1 for p in im.get_flattened_data() if p[3] > 250 and all(abs(a - b) < 7 for a, b in zip(p, TEAL)))
+def count(im, colour):
+    return sum(1 for p in im.get_flattened_data() if p[3] > 250 and all(abs(a - b) < 7 for a, b in zip(p, colour)))
 
-    assert count(picture(pointer=True)) > 50
-    assert count(picture(pointer=False)) == 0
+
+def test_only_the_pointer_is_teal():
+    assert count(picture(pointer=True), TEAL) > 50
+    assert count(picture(pointer=False), TEAL) == 0
+
+
+def test_waiting_is_amber():
+    im = picture(pointer=True, waiting=True)
+    assert im.getpixel((12, 14))[:3] == AMBER == (0xFF, 0xB4, 0x54)
+    assert count(im, TEAL) == 0
+    edge = im.crop((40, 26, im.width - 20, 30)).get_flattened_data()
+    assert sum(1 for r, g, b, a in edge if r > 150 and b < 110 and r > g > b) > 5  # the label's edge
+
+
+def test_ripple_grows_and_fades_out():
+    def look(progress):
+        data, w, h = render_ripple(progress, scale=1.0, waiting=False)
+        alpha = Image.frombuffer("RGBA", (w, h), data, "raw", "BGRA", 0, 1).getchannel("A")
+        box = alpha.getbbox()
+        return max(alpha.get_flattened_data()), box[2] - box[0] if box else 0
+
+    (early, small), (late, big) = look(0.1), look(0.8)
+    assert early > late > 0 and small < big
+    assert look(1.0)[0] == 0
+
+
+def test_pulse_is_soft_and_starts_late():
+    assert pulse(0) == pulse(0.6) == 1
+    assert pulse(0.6 + 0.8) == pytest.approx(0.75)
+    assert pulse(0.6 + 1.6) == pytest.approx(1)
 
 
 def test_the_arrow_has_no_dark_edge():
