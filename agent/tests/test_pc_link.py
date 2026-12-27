@@ -8,6 +8,7 @@ import pytest
 import uvicorn
 
 from nano.mcp.client import McpUncertain, McpUnavailable
+from nano.mcp.eliciting import ElicitDecision
 from nano.pc.link import PcLink
 from nano.ui_events import UiEvents
 from tests.fakes.pc_control_server import FakePc
@@ -162,3 +163,64 @@ async def test_a_command_right_after_a_restart_works(host, link):
     host.start()
     assert (await link.call("media", {"command": "pause"}))["ok"]
     assert host.pc.calls == [("media", {"command": "pause"})]
+
+
+async def test_a_task_question_reaches_the_handler(host, link):
+    host.start()
+    await link.refresh()
+    asked, answers = [], [ElicitDecision("accept", {"ok": True}), ElicitDecision("decline")]
+
+    async def on_ask(request):
+        asked.append(request.message)
+        return answers.pop(0)
+
+    link.on_ask = on_ask
+    press = {"task": "t", "seen": 1, "n": 2}
+    assert (await link.task_call("task_press", press))["ok"]
+    assert (await link.task_call("task_press", press))["code"] == "declined"
+    assert asked == ['กด "2"', 'กด "2"'] and host.pc.calls == [("task_press", {"n": 2})]
+
+
+async def test_nobody_to_ask_is_a_no(host, link):
+    host.start()
+    await link.refresh()
+    assert (await link.task_call("task_press", {"task": "t", "seen": 1, "n": 2}))["code"] == "declined"
+
+
+async def test_task_connection_waits_longer_than_a_question_and_sound_still_works(host, link):
+    assert link._tasks._timeout_s > 120 > link._client._timeout_s
+    host.start()
+    await link.refresh()
+    answer = asyncio.Event()
+
+    async def on_ask(request):
+        await answer.wait()
+        return ElicitDecision("accept", {"ok": True})
+
+    link.on_ask = on_ask
+    press = asyncio.create_task(link.task_call("task_press", {"task": "t", "seen": 1, "n": 2}))
+    await asyncio.sleep(0.3)
+    assert (await link.task_call("task_alive", {"task": "t"}))["ok"]
+    assert (await link.call("media", {"command": "pause"}))["ok"] and not press.done()
+    answer.set()
+    assert (await press)["ok"]
+
+
+async def test_a_lost_task_connection_is_not_replayed(host, link):
+    host.start()
+    await link.refresh()
+
+    async def die():
+        host._server.should_exit = host._server.force_exit = True
+        await asyncio.sleep(5)
+
+    host.pc.on_call = die
+    with pytest.raises(McpUncertain):
+        await asyncio.wait_for(link.task_call("task_start", {"app": "x"}), 15)
+    assert len(host.pc.calls) == 1
+
+
+async def test_a_task_while_the_program_is_off(link):
+    with pytest.raises(McpUnavailable) as exc:
+        await link.task_call("task_start", {"app": "x"})
+    assert not isinstance(exc.value, McpUncertain)

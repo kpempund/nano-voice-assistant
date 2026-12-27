@@ -16,6 +16,7 @@ from nano.mcp.client import McpClient, McpUnavailable
 from nano.mcp.config import McpServerConfig
 from nano.mcp.schemas import call_args, model_schema
 from nano.mcp.shaping import is_auth_required, parse_email_items, parse_event_items, shape_result
+from nano.pc.ask import SERVER as PC_TASK
 from nano.session_log import SessionLog
 from nano.ui_events import UiEvents
 
@@ -139,19 +140,24 @@ def _write_tool(deps: ToolDeps, name: str, schema: dict) -> RawFunctionTool:
 def _gate_tools(deps: ToolDeps) -> list[RawFunctionTool]:
     id_schema = {
         "type": "object",
-        "properties": {"action_id": {"type": "string"}},
-        "required": ["action_id"],
+        "properties": {"action_id": {"type": "string", "description": "ไม่ใส่ = รายการที่รออยู่ตอนนี้"}},
     }
+
+    def wanted(raw_arguments: dict) -> str:
+        current = deps.gate.current
+        return str(raw_arguments.get("action_id") or (current.id if current else ""))
 
     async def confirm(raw_arguments: dict, ctx: RunContext) -> str:
         ctx.disallow_interruptions()
-        outcome = await deps.gate.confirm(str(raw_arguments.get("action_id", "")), decided_by="voice")
+        outcome = await deps.gate.confirm(wanted(raw_arguments), decided_by="voice")
         if outcome.ok and outcome.action is not None and outcome.action.result:
+            if outcome.action.server == PC_TASK:  # one step was allowed; the task itself is not done
+                return outcome.action.result
             return f"{deps.polite(outcome.message_th)}\n{outcome.action.result}"
         return deps.polite(outcome.message_th)
 
     async def cancel(raw_arguments: dict, ctx: RunContext) -> str:
-        outcome = deps.gate.cancel(str(raw_arguments.get("action_id", "")), decided_by="voice")
+        outcome = deps.gate.cancel(wanted(raw_arguments), decided_by="voice")
         return deps.polite(outcome.message_th)
 
     return [

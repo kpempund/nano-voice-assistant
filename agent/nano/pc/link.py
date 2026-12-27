@@ -12,11 +12,15 @@ from livekit.agents.llm import ToolError
 
 from nano.mcp.client import McpClient, McpUnavailable
 from nano.mcp.config import McpServerConfig
+from nano.mcp.eliciting import ElicitationHandler, ElicitDecision, ElicitRequest
 from nano.ui_events import UiEvents
 
 log = logging.getLogger(__name__)
 
 PROBE_S = 1.0
+TASK_WAIT_S = 150.0  # a question may wait a minute for another one to end, then a minute for you
+TASK_ACTIONS = ("task_start", "task_look", "task_press", "task_point", "task_write", "task_scroll")
+TASK_CONTROL = ("task_alive", "task_end")  # must get through while an action waits
 ACTIONS = ("open_app", "media", "volume", "type_text", "allow_app")
 
 
@@ -35,13 +39,16 @@ class PcLink:
         self._events = events
         self._url = url
         self._online: bool | None = None
-        self._client = McpClient(McpServerConfig(
-            name="pc", url=url,
-            tools=dict.fromkeys(("list_apps", "find_app", *ACTIONS), "pc"),
-            write_tools=frozenset(ACTIONS),  # never sent twice
-            result_max_chars={"pc": 600}, ui_cards={},
-            headers={"Authorization": f"Bearer {token}"},
-        ))
+        self.on_ask: ElicitationHandler | None = None  # answers a task's questions
+
+        def config(reads: tuple[str, ...], actions: tuple[str, ...]) -> McpServerConfig:
+            return McpServerConfig(
+                name="pc", url=url, tools=dict.fromkeys((*reads, *actions), "pc"),
+                write_tools=frozenset(actions),  # never sent twice
+                result_max_chars={"pc": 600}, ui_cards={}, headers={"Authorization": f"Bearer {token}"})
+
+        self._client = McpClient(config(("list_apps", "find_app", *TASK_CONTROL), ACTIONS))
+        self._tasks = McpClient(config((), TASK_ACTIONS), timeout_s=TASK_WAIT_S, on_elicit=self._ask)
 
     async def refresh(self) -> bool:
         """Read the app list. Also notices when the program starts, stops or restarts."""
@@ -71,6 +78,16 @@ class PcLink:
         await self._check()
         return json.loads(await self._client.call(tool, args))
 
+    async def task_call(self, tool: str, args: dict) -> dict:
+        """One step of a task. Raises like `call`."""
+        if tool in TASK_CONTROL:
+            return json.loads(await self._client.call(tool, args))
+        await self._check()
+        return json.loads(await self._tasks.call(tool, args))
+
+    async def _ask(self, request: ElicitRequest) -> ElicitDecision:
+        return await self.on_ask(request) if self.on_ask else ElicitDecision("decline")
+
     async def _check(self) -> None:
         """Before an action, find out that the program was closed or restarted: a failed action is always
         uncertain, a failed look is not. Takes a few milliseconds when all is well."""
@@ -83,4 +100,5 @@ class PcLink:
         await self._client.call("list_apps", {})  # reconnects if the program is a new one
 
     async def aclose(self) -> None:
+        await self._tasks.aclose()
         await self._client.aclose()

@@ -12,6 +12,7 @@ from livekit.agents.llm import ChatContext
 
 from nano.gate import Gate
 from nano.metrics import TurnTimer
+from nano.pc.ask import SERVER as PC_TASK
 from nano.session_log import SessionLog
 from nano.ui_events import UiEvents
 
@@ -53,6 +54,11 @@ class TurnController:
         self._turn_started_at: float | None = None
         self.log: SessionLog = new_log()
 
+    @property
+    def holding(self) -> bool:
+        """The talk key is down."""
+        return self._turn_started_at is not None
+
     async def start_turn(self) -> str:
         self._session.interrupt()
         self._session.clear_user_turn()
@@ -80,6 +86,7 @@ class TurnController:
         return transcript
 
     async def cancel_turn(self) -> str:
+        self._turn_started_at = None
         self._session.input.set_audio_enabled(False)
         self._session.clear_user_turn()
         self.log.start_turn("", cancelled=True)
@@ -93,7 +100,7 @@ class TurnController:
             return BAD_PAYLOAD
         if decision == "approve":
             outcome = await self._gate.confirm(action_id, decided_by="ui")
-            if outcome.action is not None:  # tell the user how it went (done or failed)
+            if outcome.action is not None and outcome.action.server != PC_TASK:  # tell the user how it went (done or failed)
                 self._session.generate_reply(
                     instructions=f"บอกผู้ใช้สั้นๆ ว่า {self.polite(outcome.message_th)}"
                 )

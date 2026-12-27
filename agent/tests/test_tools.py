@@ -213,3 +213,27 @@ async def test_reading_mail_is_reported_and_reading_the_calendar_is_not(env):
     assert seen == []
     await run(tools, "search_gmail_messages", {"query": "in:inbox"})
     assert seen == ["mail"]
+
+
+async def test_confirm_without_an_id_takes_the_open_one(env):
+    deps, tools, _, _ = env
+    await run(tools, "send_gmail_message", SEND)
+    deps.gate.note_user_turn()
+    assert (await run(tools, "confirm_pending_action", {})).startswith("เรียบร้อยแล้วครับ")
+    assert await run(tools, "confirm_pending_action", {}) == "ไม่พบรายการที่รอยืนยันครับ"
+    await run(tools, "send_gmail_message", SEND)
+    assert await run(tools, "cancel_pending_action", {"action_id": ""}) == "ยกเลิกแล้วครับ"
+    for name in ("confirm_pending_action", "cancel_pending_action"):
+        assert get_raw_function_info(tools[name]).raw_schema["parameters"].get("required", []) == []
+
+
+async def test_approving_a_step_is_not_called_done(env):
+    deps, tools, _, _ = env
+
+    async def step(action):
+        return "อนุญาตแล้ว งานกำลังทำต่อ"
+
+    deps.gate._executor = step
+    deps.gate.propose(server="pc_task", tool="press", args={}, summary_th="กด x", details={})
+    deps.gate.note_user_turn()
+    assert await run(tools, "confirm_pending_action", {}) == "อนุญาตแล้ว งานกำลังทำต่อ"

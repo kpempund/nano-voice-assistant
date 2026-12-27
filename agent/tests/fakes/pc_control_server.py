@@ -2,12 +2,17 @@
 
 import json
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from pydantic import BaseModel
 
 APPS = [
     {"id": "spotify", "name": "Spotify", "thai": ["สปอติฟาย"]},
     {"id": "chrome", "name": "Chrome", "thai": ["โครม"]},
 ]
+
+
+class Approve(BaseModel):
+    ok: bool
 
 
 class FakePc:
@@ -32,6 +37,21 @@ class FakePc:
         @mcp.tool()
         async def media(command: str) -> str:
             return await record("media", command=command)
+
+        @mcp.tool()
+        async def task_start(app: str) -> str:
+            return await record("task_start", app=app)
+
+        @mcp.tool()
+        async def task_press(task: str, seen: int, n: int, ctx: Context) -> str:
+            answer = await ctx.elicit(f'กด "{n}"', Approve)
+            if answer.action != "accept" or not answer.data.ok:
+                return json.dumps({"ok": False, "code": "declined"})
+            return await record("task_press", n=n)
+
+        @mcp.tool()
+        async def task_alive(task: str) -> str:
+            return await record("task_alive", task=task)
 
         inner = mcp.streamable_http_app()
 

@@ -30,7 +30,7 @@ class State(StrEnum):
     CANCELLED = "CANCELLED"
 
 
-Decider = Literal["voice", "ui", "timeout", "replaced", "new_session"]
+Decider = Literal["voice", "ui", "timeout", "replaced", "new_session", "stopped"]
 
 
 @dataclass

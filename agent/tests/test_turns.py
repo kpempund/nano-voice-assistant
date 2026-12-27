@@ -172,3 +172,22 @@ async def test_ui_decision_is_reported_with_the_chosen_particle(tmp_path):
     a = propose(gate)
     await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"}))
     assert "เรียบร้อยแล้วค่ะ" in session.replies[0]
+
+
+async def test_a_step_of_a_pc_task_approved_by_button_says_nothing(tmp_path):
+    ctl, session, gate, *_ = make(tmp_path)
+    a = gate.propose(server="pc_task", tool="press", args={}, summary_th="กด x", details={})
+    assert await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"})) == "ok"
+    assert a.state == State.DONE and session.replies == []
+
+
+async def test_holding_while_the_talk_key_is_down(tmp_path):
+    ctl, *_ = make(tmp_path)
+    assert not ctl.holding
+    await ctl.start_turn()
+    assert ctl.holding
+    await ctl.end_turn()
+    assert not ctl.holding
+    await ctl.start_turn()
+    await ctl.cancel_turn()
+    assert not ctl.holding

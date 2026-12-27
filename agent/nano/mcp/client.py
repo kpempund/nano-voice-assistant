@@ -10,6 +10,7 @@ from livekit.agents.llm.mcp import MCPToolResultContext, MCPServerHTTP
 from livekit.agents.llm.tool_context import get_raw_function_info
 
 from nano.mcp.config import McpServerConfig
+from nano.mcp.eliciting import ElicitationHandler, ElicitingMCPServerHTTP
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +28,10 @@ def _join_text(ctx: MCPToolResultContext) -> str:
 
 
 class McpClient:
-    def __init__(self, cfg: McpServerConfig, *, timeout_s: float = 20.0) -> None:
+    def __init__(self, cfg: McpServerConfig, *, timeout_s: float = 20.0,
+                 on_elicit: ElicitationHandler | None = None) -> None:
         self._cfg = cfg
+        self._on_elicit = on_elicit  # answers questions the server asks during a call
         self._timeout_s = timeout_s
         self._server: MCPServerHTTP | None = None
         self._tools: dict[str, object] = {}
@@ -39,14 +42,17 @@ class McpClient:
         self.last_error: str | None = None
 
     def _new_server(self) -> MCPServerHTTP:
-        return MCPServerHTTP(
-            url=self._cfg.url,
+        options = dict(
             headers=self._cfg.headers or None,
             transport_type="streamable_http",
             client_session_timeout_seconds=self._timeout_s,
             timeout=min(self._timeout_s, 5.0),
             tool_result_resolver=_join_text,
         )
+        if self._on_elicit is None:
+            return MCPServerHTTP(url=self._cfg.url, **options)
+        return ElicitingMCPServerHTTP(
+            self._cfg.url, server_id=self._cfg.name, on_elicit=self._on_elicit, elicit_timeout=self._timeout_s, **options)
 
     async def connect(self) -> None:
         async with self._lock:
