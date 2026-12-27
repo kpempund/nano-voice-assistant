@@ -24,6 +24,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 shell32 = ctypes.OleDLL("shell32")
+dwmapi = ctypes.WinDLL("dwmapi")
 
 user32.SetProcessDpiAwarenessContext.argtypes = [c_void_p]
 user32.SetProcessDpiAwarenessContext(c_void_p(-4))  # real pixels on every monitor
@@ -39,6 +40,7 @@ user32.GetWindowLongW.argtypes = [wintypes.HWND, c_int]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, c_void_p, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -54,6 +56,8 @@ _APP_ID = PROPERTYKEY(GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"), 5)
 SW_RESTORE = 9
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x80
+WS_EX_TRANSPARENT = 0x20
+DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TOKEN_QUERY = 0x8
 TOKEN_ELEVATION = 20
@@ -122,6 +126,32 @@ def process_path(pid: int) -> str:
         return path.value if ok else ""
     finally:
         kernel32.CloseHandle(handle)
+
+
+def frame(hwnd: int) -> tuple[int, int, int, int]:
+    """The window as you see it: its rectangle without the invisible edges Windows adds for resizing."""
+    r = wintypes.RECT()
+    if dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)):
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def windows_above(hwnd: int) -> list[int]:
+    """Every window you can see in front of this one. Click-through ones, such as Nano's cursor, do not count."""
+    above: list[int] = []
+
+    def visit(other, _):
+        if other == hwnd:
+            return False
+        cloaked = wintypes.DWORD()
+        dwmapi.DwmGetWindowAttribute(other, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+        if (user32.IsWindowVisible(other) and not user32.IsIconic(other) and not cloaked.value
+                and not user32.GetWindowLongW(other, GWL_EXSTYLE) & WS_EX_TRANSPARENT):
+            above.append(other)
+        return True
+
+    user32.EnumWindows(_EnumProc(visit), 0)
+    return above
 
 
 def _window_id(hwnd: int) -> str:

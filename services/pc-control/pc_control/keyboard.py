@@ -9,6 +9,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x2
+VK_RETURN = 0x0D
 KEYEVENTF_UNICODE = 0x4
 # Shift, Ctrl, Alt, both Win keys, and Space: Ctrl+Space is the talk key
 HELD_KEYS = (0x10, 0x11, 0x12, 0x5B, 0x5C, 0x20)
@@ -38,6 +39,13 @@ class Keyboard:
                 events[i + j].type = INPUT_KEYBOARD
                 events[i + j].u.key = _KeyInput(0, unit, flags, 0, 0)
         return user32.SendInput(len(events), events, ctypes.sizeof(_Input)) == len(events)
+
+    def enter(self) -> bool:
+        events = (_Input * 2)()
+        for event, flags in zip(events, (0, KEYEVENTF_KEYUP)):
+            event.type = INPUT_KEYBOARD
+            event.u.key = _KeyInput(VK_RETURN, 0, flags, 0, 0)
+        return user32.SendInput(2, events, ctypes.sizeof(_Input)) == 2
 
     def keys_held(self) -> bool:
         return any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in HELD_KEYS)
