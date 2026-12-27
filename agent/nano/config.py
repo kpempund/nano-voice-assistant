@@ -33,11 +33,13 @@ class Settings:
     api_url: str = "http://127.0.0.1:8080"
     sessions_dir: str = str(_REPO_ROOT / "data" / "sessions")
     user_display_name: str = ""
+    nano_pc_url: str = "http://127.0.0.1:8091/mcp"  # services/pc-control
+    nano_pc_token: str = field(default="", repr=False)  # empty: PC control is off
 
 
 _OPTIONAL_STR = (
     "tokenme_base_url", "livekit_url", "livekit_api_key", "livekit_api_secret", "asr_ws_url",
-    "wayu_url", "workspace_mcp_url", "api_url", "sessions_dir", "user_display_name",
+    "wayu_url", "workspace_mcp_url", "api_url", "sessions_dir", "user_display_name", "nano_pc_url",
 )
 
 
@@ -61,5 +63,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         openai_api_key=required["OPENAI_API_KEY"],
         paxa_api_key=required["PAXA_API_KEY"],
         tokenme_api_key=env.get("TOKENME_API_KEY", "").strip(),
+        nano_pc_token=env.get("NANO_PC_TOKEN", "").strip(),
         **overrides,
     )  # type: ignore[arg-type]

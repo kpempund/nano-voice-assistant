@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -25,6 +25,7 @@ class McpServerConfig:
     write_tools: frozenset[str]
     result_max_chars: dict[str, int]  # domain -> limit
     ui_cards: dict[str, str]  # tool name -> card kind
+    headers: dict[str, str] = field(default_factory=dict, repr=False)  # may hold a token
 
     def max_chars(self, tool: str) -> int:
         return self.result_max_chars[self.tools[tool]]

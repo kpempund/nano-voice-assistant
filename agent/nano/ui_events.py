@@ -62,7 +62,7 @@ class UiEvents:
         await self.emit("latency", asr_ms=asr_ms, llm_ttft_ms=llm_ttft_ms,
                         tts_first_ms=tts_first_ms, total_ms=total_ms)
 
-    async def health(self, component: Literal["asr", "google", "llm", "tts"], ok: bool,
+    async def health(self, component: Literal["asr", "google", "llm", "tts", "pc"], ok: bool,
                      detail: str = "") -> None:
         self.last_health[component] = {"component": component, "ok": ok, "detail": detail}
         await self.emit("health", component=component, ok=ok, detail=detail)

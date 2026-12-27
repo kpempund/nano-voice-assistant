@@ -18,6 +18,10 @@ class McpUnavailable(Exception):
     """The MCP server could not be reached (connect or transport failure)."""
 
 
+class McpUncertain(McpUnavailable):
+    """The connection broke during a write: it may or may not have happened."""
+
+
 def _join_text(ctx: MCPToolResultContext) -> str:
     return "\n".join(part.text for part in ctx.result.content if hasattr(part, "text"))
 
@@ -37,6 +41,7 @@ class McpClient:
     def _new_server(self) -> MCPServerHTTP:
         return MCPServerHTTP(
             url=self._cfg.url,
+            headers=self._cfg.headers or None,
             transport_type="streamable_http",
             client_session_timeout_seconds=self._timeout_s,
             timeout=min(self._timeout_s, 5.0),
@@ -102,10 +107,14 @@ class McpClient:
         except Exception as exc:
             self._fail(exc)
             log.warning("MCP call %s failed (%s); reconnecting", name, self.last_error)
-        await self._reconnect(generation)  # raises McpUnavailable if still down
         if name in self._cfg.write_tools:
             # The first attempt may have reached the server; never replay a write.
-            raise McpUnavailable(f"connection lost during {name}; not retried")
+            try:
+                await self._reconnect(generation)  # for the next call
+            except McpUnavailable:
+                pass
+            raise McpUncertain(f"connection lost during {name}; not retried")
+        await self._reconnect(generation)  # raises McpUnavailable if still down
         try:
             return await self._invoke(name, args)
         except ToolError:

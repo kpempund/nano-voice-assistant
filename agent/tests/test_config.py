@@ -58,3 +58,12 @@ def test_api_url_setting():
 
     overridden = load_settings({"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p", "API_URL": "http://api:8080"})
     assert overridden.api_url == "http://api:8080"
+
+
+def test_pc_control_settings_and_hidden_token():
+    env = {"OPENAI_API_KEY": "k", "PAXA_API_KEY": "p"}
+    assert load_settings(env).nano_pc_token == ""
+    assert load_settings(env).nano_pc_url == "http://127.0.0.1:8091/mcp"
+    s = load_settings({**env, "NANO_PC_TOKEN": " s3cret ", "NANO_PC_URL": "http://pc:1/mcp"})
+    assert (s.nano_pc_token, s.nano_pc_url) == ("s3cret", "http://pc:1/mcp")
+    assert "s3cret" not in repr(s)
