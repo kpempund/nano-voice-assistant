@@ -151,7 +151,8 @@ async def build_agent_tools(
     if pc is not None:
         taint = taint or MailTaint()
         deps.on_mail_read = taint.mark
-        pc_deps = PcDeps(link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release)
+        pc_deps = PcDeps(
+            link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release, polite=polite)
         executors["pc"] = make_pc_executor(pc_deps)
         pc_tools = build_pc_tools(pc_deps)
     return build_tools(deps) + pc_tools, gate, client

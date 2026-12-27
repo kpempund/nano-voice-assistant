@@ -74,6 +74,7 @@ class PcDeps:
     log: Callable[[], SessionLog]
     taint: MailTaint
     since_release: Callable[[], int | None]  # ms since the talk key was let go
+    polite: Callable[[str], str] = lambda text: text  # our fixed Thai lines, in the chosen particle
 
 
 def _text(args: dict, name: str, missing: str) -> str:
@@ -147,7 +148,7 @@ async def _perform(deps: PcDeps, tool: str, args: dict) -> tuple[bool, str]:
         message = " ".join(["ทำแล้ว", *details])
     else:
         words = PARTLY if result.get("typed") else MESSAGES.get(code, FAILED)
-        message = words.format(app=result.get("app", "แอปนี้"), typed=result.get("typed"))
+        message = deps.polite(words).format(app=result.get("app", "แอปนี้"), typed=result.get("typed"))
     deps.log().add_tool_call(
         server="pc", tool="pc_quick", args=_loggable(tool, args), result_chars=len(message), ms=ms)
     await deps.events.tool_call(step, "done" if ok else "error")
@@ -202,7 +203,7 @@ def build_pc_tools(deps: PcDeps) -> list[RawFunctionTool]:
             await deps.events.confirm(action)
             return (f"รอการยืนยัน (action_id={action.id}): {action.summary_th} "
                     "ทวนข้อความให้ผู้ใช้สั้นๆ แล้วถามว่ายืนยันไหม")
-        async with ctx.with_filler(FILLER, delay=FILLER_DELAY_S):
+        async with ctx.with_filler(deps.polite(FILLER), delay=FILLER_DELAY_S):
             return (await _perform(deps, tool, args))[1]
 
     return [function_tool(pc_quick, raw_schema=_schema(deps.link.apps))]

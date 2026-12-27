@@ -11,6 +11,7 @@ from nano.mcp.client import McpUncertain, McpUnavailable
 from nano.pc.link import PcApp
 from nano.pc.quick import MailTaint, PcDeps, build_pc_tools, make_pc_executor
 from nano.session_log import SessionLog
+from nano.speech_style import polite
 from nano.tools import route_executors
 from nano.ui_events import UiEvents
 
@@ -194,3 +195,19 @@ def test_without_an_app_list_the_tool_is_still_there(env):
     env.deps.link.apps = []
     schema = get_raw_function_info(build_pc_tools(env.deps)[0]).raw_schema
     assert "แอปที่ใช้ได้" not in schema["description"]
+
+
+async def test_fixed_lines_follow_the_chosen_particle(env):
+    env.deps.polite = lambda text: polite(text, "ค่ะ")
+    fillers = []
+
+    class FillerCtx:
+        @asynccontextmanager
+        async def with_filler(self, source, *, delay=0):
+            fillers.append(source)
+            yield
+
+    env.link.answer = {"ok": False, "code": "no_text_field", "app": "ครับแอป"}
+    out = await env.tool(raw_arguments={"action": "open_app", "app": "vscode"}, ctx=FillerCtx())
+    assert fillers == ["สักครู่ค่ะ"]
+    assert out.endswith("ก่อนค่ะ") and "ครับแอป" in out  # our words only, not the app's name
