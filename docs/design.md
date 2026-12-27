@@ -52,7 +52,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D19 | Repo | Monorepo: `agent/`, `api/`, `web/`, `services/asr/`, `infra/`. |
 | D20 | Testing | pytest text-mode agent tests (MCP mocked) plus unit tests. Manual voice testing on top. |
 | D21 | Session history | One JSON file per session on disk, served by the API. |
-| D22 | PC control | `services/pc-control`, a small Windows program, opens apps, controls music and volume, and types dictated text, on a fixed list of apps (§6.3). Multi-step work inside an app (`pc_task`) is phase 2. |
+| D22 | PC control | `services/pc-control`, a small Windows program, opens apps, controls music and volume, types dictated text, and does multi-step work inside one app through a second Claude (`pc_task`). Any installed app, allowed by you on first use (§6.3). |
 
 ## 4. Architecture
 
@@ -89,7 +89,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google connection status and consent link (the sign-in itself belongs to `workspace-mcp`, §8), health aggregation, session-history listing and reading. SQLite for connections and settings. |
 | `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
 | `services/asr/` | `typhoon-asr-realtime` on NeMo in a CUDA container, behind `serve.py` (WebSocket). Model revision pinned. |
-| `services/pc-control/` | Runs on Windows, not in Docker. MCP server on `127.0.0.1:8091`; the only part that touches Windows apps. Enforces the app list and draws Nano's cursor (§6.3). Optional. |
+| `services/pc-control/` | Runs on Windows, not in Docker. MCP server on `127.0.0.1:8091`; the only part that touches Windows apps. Enforces what may be touched and draws Nano's cursor (§6.3). Optional. |
 | `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
 
 ## 5. Voice pipeline
@@ -157,6 +157,8 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - **Locked down:** no built-in tools, user settings, CLAUDE.md, browser or saved sessions. It refuses to run if the CLI lists a tool that is not Nano's (a host config was seen adding browser control).
 - **Switching:** `SwitchableLLM` re-reads the settings on connect and on New session. Error codes `llm_auth` and `llm_limit` tell the user to fix the sign-in or switch provider.
 - Measured through these classes (5 warm turns per model, median): time to first output Luna 0.62 s, GPT-6.2 Sol 0.86 s, GPT-6.1 Terra 1.11 s, Haiku 5.5 0.94 s, Sonnet 5.6 0.89 s, Opus 5.6 1.27 s; answer after tools 1.23, 2.25, 3.11, 2.45, 3.17, 4.64 s. The live behaviour tests pass 9/9 on Luna and the three Claude models.
+
+- **The same lockdown runs the worker of `pc_task`** (§6.3): `locked_options` is shared, with the worker's six tools instead of Nano's.
 
 #### 5.3.2 Reasoning effort per model (S6, 2026-12-27)
 
@@ -270,11 +272,15 @@ Notes from S1b that the loader and gate must handle:
 
 ### 6.3 PC control (`services/pc-control`, `agent/nano/pc/`)
 
-Full design: [2026-12-27-computer-use-design.md](superpowers/specs/2026-12-27-computer-use-design.md). Phase 1 is built.
+Full design: [2026-12-27-computer-use-design.md](superpowers/specs/2026-12-27-computer-use-design.md). Both phases are built. Results on real apps: [S7](spikes/S7-pc-control.md).
 
-- **One tool, `pc_quick`:** `open_app`, `media` (play, pause, next, previous), `volume`, `type_text`. It is offered only when `NANO_PC_TOKEN` is set. The app list and its Thai spellings come from the Windows program (`apps.yaml`).
+- **`pc_quick`:** one action known from what was said: `open_app`, `media` (play, pause, next, previous), `volume`, `type_text`, `stop_task`. Offered only when `NANO_PC_TOKEN` is set.
+- **`pc_task`:** a goal inside one app. It returns at once; a worker (Claude Sonnet 5.6, `low`, a separate Claude Code process) looks, acts and looks again, and Nano speaks the result when nobody is talking. Offered only with a Claude sign-in. At most 25 actions and 3 minutes, one task at a time. "หยุด", Stop, Esc twice, New session and closing the page all stop it.
+- **The worker sees** a numbered list of the window's controls and a picture of it. It presses by number, or by a place in the picture when the list lacks something. Every press names the view it was chosen from; one from an old view is refused.
+- **Any installed app works without setup.** Nano asks on first use and remembers it in `data/pc-apps.json`. `apps.yaml` only adds Thai spellings and hints.
+- **Questions during a task** are MCP elicitations from the Windows program, answered through the gate (§7). Names that sound risky (delete, buy, …) ask each time; the first press by picture asks once per task.
 - **Low-risk commands run at once.** Typing asks first, through the gate (§7), if Nano has read mail in the same turn, because mail can carry hidden instructions.
-- **The Windows program enforces the rules,** not the model: apps outside the list, password fields and administrator windows are refused; Enter is never pressed; typing stops if another window comes forward. Esc twice stops typing in any app.
+- **The Windows program enforces the rules,** not the model: terminals, password managers, password fields and administrator windows are refused; sending is refused where there is a message box; Enter is pressed only for a search; typing stops if another window comes forward. Esc twice stops it in any app.
 - **Access:** this machine only, a token of at least 32 characters, and no requests from web pages (Origin and Host checks).
 - **A lost connection is never retried.** Nano says it is not sure the action happened.
 - **Cursor:** a separate teal arrow with a small label. It never takes focus or moves your mouse, and screen captures leave it out.
@@ -284,7 +290,7 @@ Full design: [2026-12-27-computer-use-design.md](superpowers/specs/2026-12-27-co
 The gate is the single mechanism for every side effect. It has two entry points:
 
 1. **Wrapped write tool** (servers that don't elicit). The LLM calls `send_message(...)`. The wrapper **does not call MCP**. Instead it creates a `PendingAction` and returns a readback, such as `"รอการยืนยัน: ส่งอีเมลถึง <name> <addr> เรื่อง <subject>"`.
-2. **Elicitation** (an MCP server that asks for approval during the call; reserved, **unused by both Google layers** since neither `workspace-mcp` nor the official servers elicit). The callback creates a `PendingAction` that carries the elicitation future.
+2. **Elicitation** (an MCP server that asks for approval during the call; used by `pc_task`, **unused by both Google layers** since neither `workspace-mcp` nor the official servers elicit). The callback creates a `PendingAction` that carries the elicitation future.
 
 ```
 PendingAction { id, server, tool, args, summary_th, details(ui), created_at, expires_at(+60s), source: wrapper|elicitation }

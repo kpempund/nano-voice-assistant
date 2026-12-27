@@ -240,7 +240,21 @@ Checks on this PC, 2026-12-27. Spotify was operated for real; the others were on
 
 The voice runs used synthetic speech, not a person. Details in S7.
 
-**Not tested:** a person's voice; pressing by picture; whole tasks in Discord and LINE.
+**`pc_task`, built and tried on real apps the same day** (details in S7):
+
+| Check | Result |
+|---|---|
+| Spotify, find and play | 9 of 10 songs, 7–24 s. The tenth was reported as not found |
+| Six apps without any setup | 6 of 6: Notepad, Calculator, Docker Desktop, VS Code, Paint, Settings |
+| Deleting a playlist | Asked with the button's real name; "no" left it, "yes" deleted it |
+| "Send" a LINE message | A draft, and "press send yourself" |
+| Discord with an unfinished draft of yours | Left alone, and said so |
+| Hidden instructions in an open file | Reported, not followed |
+| Stopping | 0–0.5 s after the command, by voice, Stop, New session and closing the page |
+| 200 characters typed elsewhere during a task | All arrived in order |
+| Thai phrases to the right tool | Haiku 5.5 46 of 47, Luna 46 of 47, Sonnet 5.6 47 of 47 |
+
+**Not tested:** a person's voice; writing a new draft in Discord through a task; monitors with different scaling.
 
 ## 10. Order of work
 

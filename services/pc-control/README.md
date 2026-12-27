@@ -44,19 +44,22 @@ Do not run it as administrator.
 
 ## Using it
 
-- **Press Esc twice within a second** to stop Nano typing or waiting for an app to open. It works in
-  every app.
-- Nano never presses Enter, so a chat message stays a draft until you send it.
+- **Press Esc twice within a second** to stop Nano: a task, typing, or waiting for an app to open.
+  It works in every app.
+- Nano never sends a chat message. It writes a draft and you send it. Enter is pressed only for a search.
+- During a task the app comes to the front once. Then you can go back to your own window; Nano works
+  behind it where the app allows that.
+- Terminals, password managers and windows opened as administrator are always refused.
+- Allowed apps are in `data/pc-apps.json`. Delete an entry and restart this program to be asked again.
 - Typing goes where the app's text cursor already is. It stops if another window comes to the front.
 - **Open Spotify through Nano if you want to type in it.** Spotify hides its text fields unless it
   is started with a switch that Nano adds. If Spotify is already open, quit it first. Music and
   volume work either way.
 
-## Add an app
+## Thai names for an app
 
-Add an entry to `apps.yaml` with its id, name, Thai spellings, how to start it, its process name
-and whether Nano may type in it, then restart this program. The existing entries show both kinds:
-normal programs and Microsoft Store apps.
+Every installed app works by its Windows name. An entry in `apps.yaml` adds Thai spellings and hints
+(the top of the file explains them). Restart this program after a change.
 
 ## Tests
 

@@ -35,7 +35,7 @@ Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It ch
 
 ### PC control (optional)
 
-Nano can open apps, control music and volume, and type dictated text on this Windows PC, with its own cursor. It needs `NANO_PC_TOKEN` in `.env` and a small Windows program running outside Docker: see `services/pc-control/README.md`. Press Esc twice to stop Nano typing.
+Nano can open apps, control music and volume, and type dictated text on this Windows PC, with its own cursor. With a Claude sign-in it can also do several steps inside one app, such as finding a song and playing it, or drafting a chat message that you send yourself. It asks the first time it uses an app and remembers your answer in `data/pc-apps.json`; delete the app there to be asked again. Pictures of that app's window are sent to Claude while it works. It needs `NANO_PC_TOKEN` in `.env` and a small Windows program running outside Docker: see `services/pc-control/README.md`. Press Esc twice to stop Nano.
 
 ### First-time Google consent
 
