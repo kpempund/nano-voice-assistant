@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Orb } from "@/components/Orb"
-import { Wave } from "@/components/PttButton"
+import { Wave } from "@/components/Wave"
 import { ConfirmCard } from "@/components/transcript/ConfirmCard"
 import type { PopupAction, PopupView } from "@/desktop/popupView"
 import { call, emitTo, listen } from "@/desktop/tauri"
@@ -19,6 +19,7 @@ export function Popup() {
   // Replaced by the real limit for the monitor once the window is placed.
   const [tallest, setTallest] = useState(() => Math.round(window.screen.availHeight * 0.7))
   const card = useRef<HTMLDivElement>(null)
+  const unanswered = useRef(new Map<string, () => void>())
   const laidOut = useRef("")
 
   useEffect(() => {
@@ -33,7 +34,9 @@ export function Popup() {
       () => emitTo("main", "popup-ready", null),
     )
     const stopLevel = listen<number>("popup-level", setLevel)
+    const stopAnswer = listen<{ id: string }>("popup-answer", ({ id }) => unanswered.current.get(id)?.())
     return () => {
+      stopAnswer()
       stopView()
       stopLevel()
     }
@@ -82,17 +85,32 @@ export function Popup() {
     return () => watch.disconnect()
   }, [shown, tallest])
 
+  // The card keeps its buttons disabled until this settles.
+  const decide = (type: "approve" | "cancel", id: string) =>
+    new Promise<string>((resolve) => {
+      unanswered.current.set(id, () => resolve("ok"))
+      act({ type, id })
+    })
+
   if (!shown) return null
   return (
     <main className={`hud popup ${leaving ? "leaving" : ""}`}>
       <div ref={card} style={{ "--tallest": `${tallest}px` } as React.CSSProperties}>
-        <Card view={shown} level={level} />
+        <Card view={shown} level={level} decide={decide} />
       </div>
     </main>
   )
 }
 
-function Card({ view, level }: { view: Shown; level: number }) {
+function Card({
+  view,
+  level,
+  decide,
+}: {
+  view: Shown
+  level: number
+  decide: (type: "approve" | "cancel", id: string) => Promise<string>
+}) {
   // Speech is quiet; the same gain as the orb's.
   const loud = Math.min(1, level * 2)
   switch (view.kind) {
@@ -150,11 +168,8 @@ function Card({ view, level }: { view: Shown; level: number }) {
             key={record.id}
             record={record}
             active
-            onDecision={async (decision) => {
-              // The main window has the session; it shows what goes wrong.
-              act({ type: decision, id: record.id })
-              return "ok"
-            }}
+            // The main window has the session; it shows what goes wrong.
+            onDecision={(decision) => decide(decision, record.id)}
           />
           {listening ? <Wave level={loud} /> : null}
         </div>

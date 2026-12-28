@@ -58,6 +58,7 @@ test("the whole email is readable, and Approve names the action", async () => {
   expect(message.closest(".scr")).not.toBeNull()
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve" })))
   expect(emitTo).toHaveBeenCalledWith("main", "popup-action", { type: "approve", id: "c1" })
+  await act(async () => bus.emit("popup-answer", { id: "c1" }))
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })))
   expect(emitTo).toHaveBeenCalledWith("main", "popup-action", { type: "cancel", id: "c1" })
 })
@@ -95,4 +96,25 @@ test("it fades out before the window hides, and a new view keeps it", () => {
   act(() => void vi.advanceTimersByTime(200))
   expect(call).toHaveBeenCalledWith("popup_hide")
   expect(screen.queryByText("Thinking")).toBeNull()
+})
+
+test("after a choice both buttons wait for the answer", async () => {
+  render(<Popup />)
+  view({ kind: "confirm", record, listening: false })
+  const buttons = () => ["Approve", "Cancel"].map((name) => screen.getByRole("button", { name }))
+  await act(async () => fireEvent.click(buttons()[0]))
+  for (const button of buttons()) expect(button).toBeDisabled()
+  view({ kind: "confirm", record, listening: true })
+  for (const button of buttons()) expect(button).toBeDisabled()
+  await act(async () => bus.emit("popup-answer", { id: "c1" }))
+  for (const button of buttons()) expect(button).toBeEnabled()
+})
+
+test("the summary scrolls with the details, so the buttons stay", () => {
+  render(<Popup />)
+  view({ kind: "confirm", record, listening: false })
+  const scrolls = screen.getByText("Send").parentElement!
+  expect(scrolls).toHaveClass("body")
+  expect(scrolls.querySelector("dl")).not.toBeNull()
+  expect(scrolls.querySelector("button")).toBeNull()
 })

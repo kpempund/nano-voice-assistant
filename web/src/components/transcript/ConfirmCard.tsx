@@ -135,10 +135,11 @@ export function ConfirmCard({
         {showButtons ? <span className="num shrink-0">{remaining} s</span> : badge && <span className="shrink-0">{badge}</span>}
       </header>
       {action ? (
-        <>
+        // One box, so the popup can scroll it between the header and the buttons.
+        <div className="body">
           <p className="what">{action.summary}</p>
           <Details tool={action.tool} details={action.details} />
-        </>
+        </div>
       ) : null}
       {showButtons ? (
         <footer>

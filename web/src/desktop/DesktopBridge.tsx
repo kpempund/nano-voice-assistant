@@ -75,7 +75,10 @@ function Bridge() {
     () =>
       listen<PopupAction>("popup-action", async ({ type, id }) => {
         const { confirm, taskId, rpc } = live.current
-        if (id !== (type === "stop" ? taskId : confirm?.id) || onTheWay.current.has(id)) return
+        if (onTheWay.current.has(id)) return
+        // The card's buttons wait for this, whatever came of the choice.
+        const answer = () => emitTo("popup", "popup-answer", { id })
+        if (id !== (type === "stop" ? taskId : confirm?.id)) return answer()
         onTheWay.current.add(id)
         try {
           const res =
@@ -87,6 +90,7 @@ function Bridge() {
           showNotice({ tone: "error", text: "Nano didn't respond" })
         } finally {
           onTheWay.current.delete(id)
+          answer()
         }
       }),
     [showNotice],
@@ -113,6 +117,8 @@ function Bridge() {
 function PopupLevel({ track }: { track: NanoContextValue["localMicTrack"] }) {
   const volume = useTrackVolume(track as never)
   useEffect(() => emitTo("popup", "popup-level", Math.min(1, volume)), [volume])
+  // Or the orb keeps the last loudness for as long as the text stays on screen.
+  useEffect(() => () => emitTo("popup", "popup-level", 0), [])
   return null
 }
 
@@ -174,12 +180,12 @@ function useNotice() {
 function useReply(messages: TranscriptMessage[], speaking: boolean, held: boolean): string | null {
   const [pressedAt, setPressedAt] = useState(0)
   const [wasHeld, setWasHeld] = useState(held)
-  const [over, setOver] = useState("")
+  const [dismissed, setDismissed] = useState("")
   if (held !== wasHeld) {
     setWasHeld(held)
     if (held) {
       setPressedAt(Date.now())
-      setOver("")
+      setDismissed("")
     }
   }
 
@@ -192,12 +198,14 @@ function useReply(messages: TranscriptMessage[], speaking: boolean, held: boolea
     .join(" ")
     .trim()
 
-  useEffect(() => {
-    if (speaking) return setOver("")
-    if (!text) return
-    const id = setTimeout(() => setOver(text), LINGER_MS)
-    return () => clearTimeout(id)
-  }, [speaking, text])
+  // Speech may go on after a tool call: what was already dismissed stays gone.
+  const fresh = text.startsWith(dismissed) ? text.slice(dismissed.length).trim() : text
 
-  return text && text !== over ? text : null
+  useEffect(() => {
+    if (speaking || !fresh) return
+    const id = setTimeout(() => setDismissed(text), LINGER_MS)
+    return () => clearTimeout(id)
+  }, [speaking, text, fresh])
+
+  return fresh || null
 }

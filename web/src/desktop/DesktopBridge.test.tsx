@@ -316,3 +316,39 @@ test("a press while connecting only says so", () => {
   act(() => bus.emit("ptt", "press"))
   expect(reconnect).not.toHaveBeenCalled()
 })
+
+test("when the voice is over the loudness goes back to nothing", () => {
+  nano = { ...nano, agentState: "speaking", messages: [said("1", "agent", "hi")] }
+  const { rerender } = render(<DesktopBridge />)
+  expect(emitTo).toHaveBeenCalledWith("popup", "popup-level", 0.4)
+  emitTo.mockClear()
+  nano = { ...nano, agentState: "idle" }
+  rerender(<DesktopBridge />)
+  expect(emitTo).toHaveBeenCalledWith("popup", "popup-level", 0)
+})
+
+test("speech that goes on later does not bring back what was dismissed", () => {
+  vi.useFakeTimers()
+  nano = { ...nano, agentState: "speaking", messages: [said("1", "agent", "Let me check.")] }
+  const { rerender } = render(<DesktopBridge />)
+  const first = nano.messages as unknown[]
+  nano = { ...nano, agentState: "thinking" }
+  rerender(<DesktopBridge />)
+  act(() => void vi.advanceTimersByTime(2500))
+  nano = { ...nano, agentState: "speaking" }
+  rerender(<DesktopBridge />)
+  expect(sent().at(-1)).toEqual({ kind: "think", label: "Speaking" })
+  nano = { ...nano, messages: [...first, said("2", "agent", "Two meetings.")] }
+  rerender(<DesktopBridge />)
+  expect(sent().at(-1)).toEqual({ kind: "speak", text: "Two meetings." })
+})
+
+test("each choice from the popup is answered, whether it worked or not", async () => {
+  rpc.mockRejectedValueOnce(new Error("timeout"))
+  nano = { ...nano, events: asked() }
+  render(<DesktopBridge />)
+  await act_({ type: "approve", id: "c1" })
+  expect(emitTo).toHaveBeenCalledWith("popup", "popup-answer", { id: "c1" })
+  await act_({ type: "approve", id: "old" })
+  expect(emitTo).toHaveBeenCalledWith("popup", "popup-answer", { id: "old" })
+})
