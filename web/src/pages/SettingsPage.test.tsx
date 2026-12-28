@@ -16,6 +16,10 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 let nano: unknown
 let updateError: unknown = null
 const setActive = vi.fn()
+const call = vi.hoisted(() => vi.fn())
+let desktop = false
+
+vi.mock("@/desktop/tauri", () => ({ isDesktop: () => desktop, call }))
 
 vi.mock("@/api/queries", () => ({
   useSettings: () => settings,
@@ -51,6 +55,8 @@ afterEach(() => {
   toast.error.mockReset()
   updateError = null
   setActive.mockReset()
+  call.mockReset()
+  desktop = false
   window.localStorage.clear()
   vi.unstubAllGlobals()
 })
@@ -325,4 +331,54 @@ test("unsaved changes survive the page being mounted again", async () => {
   rerender(page("second")) // a reconnect, or coming back from another page
   expect(screen.getByRole("switch", { name: "Latency overlay" })).toHaveAttribute("aria-checked", "true")
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
+})
+
+const captureF9 = () => fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code: "F9" })
+const note = "Works in every app. While Nano runs, other apps do not receive this key."
+
+test("only the desktop says the key works in every app", () => {
+  const { unmount } = render(<SettingsPage />)
+  expect(screen.queryByText(note)).not.toBeInTheDocument()
+  unmount()
+  desktop = true
+  render(<SettingsPage />)
+  expect(screen.getByText(note)).toBeInTheDocument()
+})
+
+test("in a browser Save registers no key", async () => {
+  await saved(captureF9)
+  expect(call).not.toHaveBeenCalled()
+})
+
+test("on the desktop the new key is registered before it is saved", async () => {
+  desktop = true
+  call.mockResolvedValue(undefined)
+  await saved(captureF9)
+  expect(call.mock.calls).toEqual([["set_hotkey", { combo: "F9" }]])
+  expect(call.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0])
+})
+
+test("a key that cannot be registered is not saved", async () => {
+  desktop = true
+  call.mockRejectedValue("F9 is already used by another program")
+  render(<SettingsPage />)
+  captureF9()
+  await userEvent.setup().click(saveButton())
+  expect(await screen.findByRole("alert")).toHaveTextContent("F9 is already used by another program")
+  expect(update).not.toHaveBeenCalled()
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
+  expect(screen.getByPlaceholderText("Press a key combination…")).toHaveValue("F9")
+})
+
+test("the old key is registered again when the save fails", async () => {
+  desktop = true
+  call.mockResolvedValue(undefined)
+  update.mockRejectedValue(new ApiError(500, "save failed"))
+  await saved(captureF9)
+  await waitFor(() =>
+    expect(call.mock.calls).toEqual([
+      ["set_hotkey", { combo: "F9" }],
+      ["set_hotkey", { combo: "Space" }],
+    ]),
+  )
 })

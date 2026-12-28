@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { toast } from "sonner"
 import { useSettings, useUpdateSettings } from "@/api/queries"
 import type { Settings } from "@/api/types"
@@ -16,6 +17,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { call, isDesktop } from "@/desktop/tauri"
+import { errorMessage } from "@/lib/errors"
 import { useMaybeNano } from "@/session/NanoSessionProvider"
 
 export default function SettingsPage() {
@@ -23,6 +26,7 @@ export default function SettingsPage() {
   const update = useUpdateSettings()
   const nano = useMaybeNano()
   const [draft, setDraft] = useSettingsDraft()
+  const [keyError, setKeyError] = useState<string | null>(null)
   const settings = data ? withDraft(data, draft) : undefined
   const change = (patch: Partial<Settings>) => data && setDraft((d) => editDraft(data, d, patch))
   const invalid = draftError(draft)
@@ -54,14 +58,29 @@ export default function SettingsPage() {
     }
   }
 
+  const setHotkey = (combo: string) => call("set_hotkey", { combo })
+
   const save = async () => {
+    if (!data) return
     const sent = draft
+    // The desktop app must own a new key before it is saved: another program may hold it.
+    const newKey = isDesktop() ? sent.ptt_key : undefined
+    setKeyError(null)
+    if (newKey !== undefined) {
+      try {
+        await setHotkey(newKey)
+      } catch (err) {
+        setKeyError(errorMessage(err))
+        return
+      }
+    }
     let saved: Settings
     try {
       saved = await update.mutateAsync(
         sent.display_name === undefined ? sent : { ...sent, display_name: sent.display_name.trim() },
       )
     } catch {
+      if (newKey !== undefined) setHotkey(data.ptt_key).catch((err) => toast.error(errorMessage(err)))
       return // the draft stays, and the error shows by the button
     }
     // keep only what was changed while the save was under way
@@ -83,7 +102,14 @@ export default function SettingsPage() {
             <CardTitle>Preferences</CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
-            <PttKeyField value={settings.ptt_key} onChange={(ptt_key) => change({ ptt_key })} />
+            <div className="space-y-1.5">
+              <PttKeyField value={settings.ptt_key} onChange={(ptt_key) => change({ ptt_key })} />
+              {isDesktop() ? (
+                <p className="text-xs text-muted-foreground">
+                  Works in every app. While Nano runs, other apps do not receive this key.
+                </p>
+              ) : null}
+            </div>
             <div className="flex items-center justify-between">
               <Label htmlFor="latency-overlay">Latency overlay</Label>
               <Switch
@@ -115,6 +141,11 @@ export default function SettingsPage() {
       {settings ? (
         <div className="sticky bottom-3 z-10 space-y-2 rounded-lg border border-border bg-popover p-3 shadow-lg">
           {update.error ? <ApiErrorNotice error={update.error} /> : null}
+          {keyError ? (
+            <p role="alert" className="text-sm text-danger">
+              {keyError}
+            </p>
+          ) : null}
           <div className="flex items-center justify-between gap-3">
             {invalid ? (
               <p role="alert" className="text-sm text-danger">

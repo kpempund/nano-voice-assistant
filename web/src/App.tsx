@@ -4,6 +4,7 @@ import Header from "@/components/Header"
 import { SettingsDraftProvider } from "@/components/settings/useSettingsDraft"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { DesktopBridge } from "@/desktop/DesktopBridge"
 import ConnectionsPage from "@/pages/ConnectionsPage"
 import HistoryPage from "@/pages/HistoryPage"
 import MainPage from "@/pages/MainPage"
@@ -20,6 +21,7 @@ export default function App() {
         <BrowserRouter>
           <SettingsDraftProvider>
             <NanoSessionRoot>
+              <DesktopBridge />
               <div className="hud">
                 <Header />
                 <Routes>

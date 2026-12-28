@@ -16,13 +16,15 @@ export function listen<T>(event: string, fn: (payload: T) => void): () => void {
   const unlisten = getCurrentWebviewWindow().listen<T>(event, (e) => {
     if (!stopped) fn(e.payload)
   })
+  unlisten.catch((err) => console.error(`could not listen for ${event}`, err))
   return () => {
     if (stopped) return
     stopped = true
-    void unlisten.then((off) => off())
+    // A failure to listen is logged above, and leaves nothing to stop.
+    void unlisten.then((off) => off(), () => {})
   }
 }
 
 export function emitTo(label: "main" | "popup", event: string, payload: unknown): void {
-  void tauriEmitTo(label, event, payload)
+  tauriEmitTo(label, event, payload).catch((err) => console.error(`could not emit ${event}`, err))
 }

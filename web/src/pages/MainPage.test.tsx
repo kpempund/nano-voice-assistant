@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 
 let nano: Record<string, unknown> = {}
+let desktop = false
+vi.mock("@/desktop/tauri", () => ({ isDesktop: () => desktop }))
 vi.mock("@/session/NanoSessionProvider", () => ({ useNano: () => nano }))
 vi.mock("@/api/queries", () => ({ useSettings: () => ({ data: undefined }) }))
 vi.mock("@/components/Orb", () => ({ Orb: ({ mood }: { mood: string }) => <div data-testid="orb">{mood}</div> }))
@@ -12,7 +14,10 @@ vi.mock("@/components/transcript/TranscriptPanel", () => ({ TranscriptPanel: () 
 import MainPage from "./MainPage"
 import { initialEvents, reduceEvent, type EventsState } from "@/agent/timeline"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  desktop = false
+})
 
 const base = { agentState: "idle", pttState: "idle", ptt: {}, reconnect: vi.fn(), events: initialEvents }
 
@@ -75,4 +80,25 @@ test("approval turns the orb amber, then shows it was done", () => {
   })
   shows("idle", "Ready")
   vi.useRealTimers()
+})
+
+const controller = (state: string) => ({ state, press: vi.fn(), release: vi.fn(), cancel: vi.fn() })
+
+test("in a browser Ctrl+Space in the page presses", () => {
+  const ptt = controller("idle")
+  nano = { ...ready, ptt }
+  render(<MainPage />)
+  fireEvent.keyDown(window, { code: "Space", ctrlKey: true })
+  expect(ptt.press).toHaveBeenCalledTimes(1)
+})
+
+test("on the desktop the page leaves the key to the system-wide one", () => {
+  desktop = true
+  const ptt = controller("holding")
+  nano = { ...ready, ptt }
+  render(<MainPage />)
+  fireEvent.keyDown(window, { code: "Space", ctrlKey: true })
+  fireEvent.blur(window)
+  expect(ptt.press).not.toHaveBeenCalled()
+  expect(ptt.release).not.toHaveBeenCalled()
 })

@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const off = vi.fn()
 const listenMock = vi.fn()
+const emitMock = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/api/event", () => ({ emitTo: emitMock }))
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
   getCurrentWebviewWindow: () => ({ listen: listenMock }),
 }))
 
-import { isDesktop, listen } from "./tauri"
+import { emitTo, isDesktop, listen } from "./tauri"
 
 beforeEach(() => {
   off.mockClear()
@@ -32,4 +34,18 @@ describe("listen", () => {
     await vi.waitFor(() => expect(off).toHaveBeenCalledOnce())
     expect(fn).not.toHaveBeenCalled()
   })
+})
+
+test("a failure to listen or emit is logged by event name, without the payload", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  listenMock.mockRejectedValue("denied")
+  emitMock.mockRejectedValue("denied")
+  listen("in", vi.fn())()
+  emitTo("popup", "out", "private words")
+  await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2))
+  expect(log.mock.calls).toEqual([
+    ["could not listen for in", "denied"],
+    ["could not emit out", "denied"],
+  ])
+  log.mockRestore()
 })
