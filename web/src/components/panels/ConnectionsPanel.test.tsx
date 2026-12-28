@@ -45,6 +45,13 @@ test("red google pill links to connections", () => {
   expect(link.closest("li")).toHaveAttribute("title", "token revoked")
 })
 
+test("does not ask to sign in when the Google service is the one that is down", () => {
+  const google = comp(false, "workspace-mcp unreachable: ConnectError")
+  health = { data: { ...allOk, components: { ...allOk.components, google } }, dataUpdatedAt: 1, error: null }
+  renderPills()
+  expect(screen.getByRole("link", { name: "Google: Offline" })).toBeInTheDocument()
+})
+
 test("ok pills are not links", () => {
   health = { data: allOk, dataUpdatedAt: 1, error: null }
   renderPills()

@@ -1,3 +1,4 @@
+import asyncio
 import socket
 import time
 from dataclasses import replace
@@ -6,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from nano_api.app import create_app
+from nano_api import google
 from nano_api.google import GoogleConnection
 from tests.fakes import workspace_mcp as fake_mcp
 
@@ -177,10 +179,73 @@ async def test_tool_error_without_auth_marker_is_not_connected(tmp_path, monkeyp
     assert st.detail == "Some tool validation error"
 
 
-async def test_status_hanging_mcp_is_unreachable_fast(tmp_path, hanging_server):
+async def test_status_hanging_mcp_is_unreachable(tmp_path, hanging_server, monkeypatch):
+    monkeypatch.setattr(google, "PROBE_TIMEOUT_S", 0.5)
     conn = GoogleConnection(mcp_url=f"http://127.0.0.1:{hanging_server}/mcp", creds_dir=tmp_path)
     t0 = time.monotonic()
     st = await conn.status()
     assert time.monotonic() - t0 < 2.5
     assert st.connected is False
     assert st.detail.startswith("workspace-mcp unreachable")
+
+
+def _slow_google(monkeypatch, answers):
+    """Each call waits for its event, then returns or raises its answer."""
+    calls = []
+
+    async def call(*args, **kwargs):
+        wait, answer = answers[len(calls)]
+        calls.append(1)
+        await wait.wait()
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, False
+
+    monkeypatch.setattr(google, "call_tool_text", call)
+    return calls
+
+
+async def test_a_slow_first_answer_is_waited_for_and_not_asked_again(tmp_path, monkeypatch):
+    (tmp_path / "user@example.com.json").write_text("{}", encoding="utf-8")
+    go = asyncio.Event()
+    calls = _slow_google(monkeypatch, [(go, "calendars")])
+    conn = GoogleConnection(mcp_url="http://x/mcp", creds_dir=tmp_path)
+
+    assert (await conn.status(timeout_s=0.01)).detail == "warming"
+    page = asyncio.create_task(conn.status())
+    await asyncio.sleep(0.01)
+    go.set()
+    assert (await page).connected is True
+    assert (await conn.status(timeout_s=0.01)).connected is True
+    assert len(calls) == 1
+
+
+async def test_an_unreachable_server_is_asked_again_soon(tmp_path, monkeypatch):
+    (tmp_path / "user@example.com.json").write_text("{}", encoding="utf-8")
+    now, go, wait = 100.0, asyncio.Event(), asyncio.Event()
+    go.set()
+    calls = _slow_google(monkeypatch, [(go, google.ProbeError("refused")), (wait, "calendars")])
+    conn = GoogleConnection(mcp_url="http://x/mcp", creds_dir=tmp_path, clock=lambda: now)
+
+    assert (await conn.status()).detail == "workspace-mcp unreachable: refused"
+    await conn.status()
+    assert len(calls) == 1
+    now = 104.0
+    # Still asking: the last answer stands, so the page does not flicker.
+    assert (await conn.status(timeout_s=0.01)).detail == "workspace-mcp unreachable: refused"
+    wait.set()
+    assert (await conn.status()).connected is True
+    assert len(calls) == 2
+
+
+async def test_disconnecting_drops_an_answer_that_is_on_its_way(tmp_path, monkeypatch):
+    (tmp_path / "user@example.com.json").write_text("{}", encoding="utf-8")
+    go = asyncio.Event()
+    _slow_google(monkeypatch, [(go, "calendars")])
+    conn = GoogleConnection(mcp_url="http://x/mcp", creds_dir=tmp_path)
+    await conn.status(timeout_s=0.01)
+
+    conn.disconnect()
+    go.set()
+    await asyncio.sleep(0.01)
+    assert conn._cached_status is None

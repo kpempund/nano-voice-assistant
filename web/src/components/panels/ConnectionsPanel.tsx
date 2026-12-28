@@ -56,6 +56,7 @@ export function ConnectionsPanel() {
       <ul>
         {services.map(({ name, label, ok, down, help }) => {
           const { status, detail } = pills[name]
+          const trouble = detail.startsWith("workspace-mcp unreachable") ? "Offline" : down // signing in would not help
           return (
             <li key={name} title={status === "ok" ? ok : help || detail || undefined}>
               <span className="name">{label}</span>
@@ -66,8 +67,8 @@ export function ConnectionsPanel() {
               ) : help ? (
                 <span className="why">{down}</span>
               ) : (
-                <Link to="/connections" className="why link" aria-label={`${label}: ${status === "down" ? down : "No signal"}`}>
-                  {status === "down" ? down : "No signal"}
+                <Link to="/connections" className="why link" aria-label={`${label}: ${status === "down" ? trouble : "No signal"}`}>
+                  {status === "down" ? trouble : "No signal"}
                 </Link>
               )}
               <span className={`dot ${status}`} aria-hidden />
