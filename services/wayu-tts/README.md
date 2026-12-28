@@ -6,15 +6,15 @@ The weights are **CC-BY-NC-4.0: non-commercial use only**. Paxa stays the defaul
 
 ## API
 
-`POST /v1/tts` with `{"text": "..."}` (up to 1000 characters) returns mono PCM16 at 24 kHz. `GET /health` answers once the model is loaded.
+`POST /v1/tts` with `{"text": "...", "voice": "f_young_warm"}` (text up to 1000 characters; `voice` is optional) returns mono PCM16 at 24 kHz. `GET /health` answers once the model is loaded.
 
 ## Voice
 
-Set on the `wayu-tts` service in `infra/docker-compose.yml`, then recreate it:
+Pick the voice on the Settings page: one of the 12 on the model card. The other knobs are set on the `wayu-tts` service in `infra/docker-compose.yml`, then recreate it:
 
 | Variable | Default | |
 |---|---|---|
-| `WAYU_VOICE` | `f_young_warm` | one of the 12 voices on the model card |
+| `WAYU_VOICE` | `f_young_warm` | used when a request names no voice |
 | `WAYU_SPEED` | `1.0` | above 1 is faster |
 | `WAYU_PAUSE` | `0` | seconds between sentences inside one piece of text |
 | `WAYU_SEED` | `0` | the same seed renders the same audio |

@@ -24,14 +24,21 @@ MODEL_REVISION = "8196688df56a8d08ccfa186505343adff412ab6b"
 SAMPLE_RATE = 24_000
 MAX_TEXT = 1000
 _SILENCE_SAMPLES = SAMPLE_RATE // 10
+# Keep in step with WAYU_VOICES in api/nano_api/voices.py
+VOICES = (
+    "f_elderly_low", "f_elderly_soft", "f_mid_clear", "f_mid_warm", "f_teen_bright", "f_young_bright",
+    "f_young_clear", "f_young_warm", "m_elderly_deep", "m_mid_warm", "m_teen_bright", "m_young_clear",
+)
 
 log = logging.getLogger("wayu-tts")
 
-Synthesize = Callable[[str], np.ndarray]  # text -> mono float32 at SAMPLE_RATE
+# (text, voice or None for WAYU_VOICE) -> mono float32 at SAMPLE_RATE
+Synthesize = Callable[[str, str | None], np.ndarray]
 
 
 class SpeechRequest(BaseModel):
     text: str = Field(max_length=MAX_TEXT)
+    voice: str | None = None
 
     @field_validator("text")
     @classmethod
@@ -39,6 +46,13 @@ class SpeechRequest(BaseModel):
         if not value.strip():
             raise ValueError("text must not be empty")
         return value.strip()
+
+    @field_validator("voice")
+    @classmethod
+    def known_voice(cls, value: str | None) -> str | None:
+        if value is not None and value not in VOICES:
+            raise ValueError(f"unknown voice {value!r}")
+        return value
 
 
 def create_app(synthesize: Synthesize) -> FastAPI:
@@ -53,7 +67,7 @@ def create_app(synthesize: Synthesize) -> FastAPI:
     async def speak(body: SpeechRequest) -> Response:
         started = time.perf_counter()
         async with model_lock:
-            audio = await asyncio.to_thread(synthesize, body.text)
+            audio = await asyncio.to_thread(synthesize, body.text, body.voice)
         if not len(audio):  # nothing speakable, such as a lone emoji
             audio = np.zeros(_SILENCE_SAMPLES, dtype=np.float32)
         pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
@@ -78,8 +92,8 @@ def load_model() -> Synthesize:
     )
     model.load_voice(voice)  # a wrong voice name fails here, not on the first reply
 
-    def synthesize(text: str) -> np.ndarray:
-        return model(text, voice=voice, speed=speed, seed=seed)
+    def synthesize(text: str, asked: str | None) -> np.ndarray:
+        return model(text, voice=asked or voice, speed=speed, seed=seed)  # the model keeps each voice read
 
     return synthesize
 
@@ -90,6 +104,6 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     started = time.monotonic()
     synthesize = load_model()
-    synthesize("สวัสดีครับ hello")  # the first call, and the English frontend, are much slower
+    synthesize("สวัสดีครับ hello", None)  # the first call, and the English frontend, are much slower
     print(f"wayu-tts preload: model ready in {time.monotonic() - started:.1f}s", flush=True)
     uvicorn.run(create_app(synthesize), host="0.0.0.0", port=8002)
