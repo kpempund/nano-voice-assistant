@@ -6,9 +6,10 @@ import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, SystemMessage, TextBlock
 from livekit.agents import APIConnectionError, APIStatusError, llm
 from livekit.agents.types import APIConnectOptions
+from mcp.server.lowlevel import Server
 
 from nano.providers import claude_code
-from nano.providers.claude_code import ClaudeCodeLLM, _Process, render_prompt
+from nano.providers.claude_code import ClaudeCodeLLM, _Process, locked_options, render_prompt
 
 NO_RETRY = APIConnectOptions(max_retry=0)
 
@@ -246,3 +247,14 @@ def test_cli_is_locked_down(monkeypatch):
 
 def test_prompt_is_just_the_words_when_nothing_else_happened():
     assert render_prompt([llm.ChatMessage(role="user", content=["สวัสดี"])], fresh=True) == "สวัสดี"
+
+
+def test_the_cli_sees_nothing_of_the_users_own_claude(tmp_path, monkeypatch):
+    monkeypatch.setenv("SESSIONS_DIR", str(tmp_path / "data" / "sessions"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "mine"))
+    options = locked_options(model="m", effort="low", instructions="", server_name="nano",
+                             server=Server("nano"), tool_names=["a"], max_turns=1)
+    assert options.setting_sources == []
+    assert options.strict_mcp_config is True
+    assert options.tools == []
+    assert options.env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "claude")

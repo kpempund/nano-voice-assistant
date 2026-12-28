@@ -11,9 +11,11 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import tempfile
 import uuid
 from collections.abc import Sequence
+from pathlib import Path
 
 import mcp_types
 from claude_agent_sdk import (
@@ -29,6 +31,8 @@ from livekit.agents.llm.tool_context import RawFunctionTool, get_raw_function_in
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
 from mcp.server.lowlevel import Server
 
+from nano.config import Settings
+
 logger = logging.getLogger(__name__)
 
 SERVER_NAME = "nano"
@@ -42,6 +46,12 @@ ABANDONED_TH = "ผู้ใช้พูดแทรก ผลของเคร
 # AssistantMessage.error -> HTTP-like status; none of these is fixed by retrying
 _ERROR_STATUS = {"authentication_failed": 401, "billing_error": 402, "rate_limit": 429,
                  "invalid_request": 400}
+
+
+def _config_dir() -> str:
+    """A folder of Nano's own, so that the CLI does not read ~/.claude on this machine."""
+    sessions = os.environ.get("SESSIONS_DIR") or Settings.sessions_dir
+    return str(Path(sessions).parent / "claude")
 
 
 def locked_options(
@@ -65,6 +75,7 @@ def locked_options(
         # conversations hold mail, calendar and app content: don't write them to disk
         extra_args={"no-session-persistence": None, "no-chrome": None},
         env={
+            "CLAUDE_CONFIG_DIR": _config_dir(),
             # an API key in the environment would win over the Claude plan and be billed
             "ANTHROPIC_API_KEY": "",
             "ANTHROPIC_AUTH_TOKEN": "",

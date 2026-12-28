@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 from nano.gate import PendingAction
+
+logger = logging.getLogger(__name__)
+
+REPLACE_TRIES = 20
+REPLACE_WAIT_S = 0.01
 
 
 class SessionLog:
@@ -88,4 +95,11 @@ class SessionLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        for _ in range(REPLACE_TRIES):
+            try:
+                os.replace(tmp, self.path)
+                return
+            except PermissionError:  # Windows: the API is reading the file right now
+                time.sleep(REPLACE_WAIT_S)
+        # Not worth the turn: the next change writes the whole log again.
+        logger.warning("session log is in use; this change is written with the next one")

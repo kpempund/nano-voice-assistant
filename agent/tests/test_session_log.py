@@ -1,5 +1,11 @@
 import json
+import os
+import subprocess
+import sys
+import threading
 from datetime import datetime, timezone
+
+import pytest
 
 from nano.gate import PendingAction, State
 from nano.session_log import SessionLog
@@ -90,3 +96,31 @@ def test_set_config_rewrites_the_log(tmp_path):
     log = make(tmp_path)
     log.set_config({"llm": "other"})
     assert read(log)["config"] == {"llm": "other"}
+
+
+def test_a_reader_does_not_break_a_write(tmp_path):
+    """On Windows a file that is open cannot be replaced; the System page reads these files."""
+    log = make(tmp_path)
+    reader = log.path.open(encoding="utf-8")
+    threading.Timer(0.05, reader.close).start()
+    log.start_turn("สวัสดีครับ")
+    assert read(log)["turns"][0]["user"]["final"] == "สวัสดีครับ"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses this")
+def test_a_file_that_stays_open_costs_one_write_only(tmp_path):
+    log = make(tmp_path)
+    with log.path.open(encoding="utf-8"):
+        log.start_turn("หนึ่ง")
+    log.set_agent("สอง", interrupted=False)
+    turn = read(log)["turns"][0]
+    assert (turn["user"]["final"], turn["agent"]["text"]) == ("หนึ่ง", "สอง")
+
+
+def test_thai_text_survives_a_windows_code_page(tmp_path):
+    code = ("import sys; from pathlib import Path; from nano.session_log import SessionLog; "
+            "SessionLog(Path(sys.argv[1]), config={}, session_id='s1').start_turn('นาโน')")
+    subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True,
+                   env={**os.environ, "PYTHONUTF8": "0"})
+    [path] = tmp_path.glob("*/s1.json")
+    assert json.loads(path.read_text(encoding="utf-8"))["turns"][0]["user"]["final"] == "นาโน"
