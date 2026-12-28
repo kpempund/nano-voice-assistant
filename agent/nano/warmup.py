@@ -1,4 +1,4 @@
-"""Start-up warm-up: the ASR container opens its port once its model is loaded (~tens of seconds)."""
+"""ASR warm-up: the server keeps one model in memory, and loading another takes several seconds."""
 
 from __future__ import annotations
 
@@ -21,15 +21,15 @@ def _silence_events() -> list[str]:
 
 
 async def warm_asr(
-    ws_url: str, *, open_timeout_s: float = 120.0, ready_timeout_s: float = 120.0,
+    ws_url: str, model: str, *, open_timeout_s: float = 120.0, ready_timeout_s: float = 120.0,
     retry_delay_s: float = 1.0,
 ) -> tuple[bool, str]:
-    """Warm the ASR, retrying a refused connection for up to `open_timeout_s`."""
+    """Have the ASR load `model`, retrying a refused connection for up to `open_timeout_s`."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + open_timeout_s
     while True:
         try:
-            return await _warm_once(ws_url, max(deadline - loop.time(), 0.1), ready_timeout_s)
+            return await _warm_once(ws_url, model, max(deadline - loop.time(), 0.1), ready_timeout_s)
         except OSError as exc:  # nothing is listening yet
             if loop.time() + retry_delay_s >= deadline:
                 return False, f"{type(exc).__name__}: {exc}"[:200]
@@ -37,7 +37,7 @@ async def warm_asr(
 
 
 async def _warm_once(
-    ws_url: str, open_timeout_s: float, ready_timeout_s: float
+    ws_url: str, model: str, open_timeout_s: float, ready_timeout_s: float
 ) -> tuple[bool, str]:
     """Run one silent utterance through the ASR so the first real turn does not pay the cold start.
 
@@ -58,7 +58,10 @@ async def _warm_once(
                         "session": {
                             "type": "transcription",
                             "audio": {
-                                "input": {"format": {"type": "audio/pcm", "rate": _SAMPLE_RATE}}
+                                "input": {
+                                    "format": {"type": "audio/pcm", "rate": _SAMPLE_RATE},
+                                    "transcription": {"model": model},
+                                }
                             },
                         },
                     }

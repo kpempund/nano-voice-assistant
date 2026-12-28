@@ -5,7 +5,9 @@ utterance is then transcribed in one pass. The events are a subset of the OpenAI
 transcription API, without interim deltas. `session.update` names the model, and the words to
 listen for, in `session.audio.input.transcription`; without it the model is Typhoon.
 
-The models load before the port opens, so a server that accepts connections can transcribe.
+Only one model is in memory: the one used last loads before the port opens, and asking for another
+swaps them, which takes several seconds. Each runs in its own process, because ending the process is
+what gives back all of its memory (NeMo and PyTorch stay loaded otherwise).
 They run on the CPU, which is fast enough for push-to-talk and leaves the GPU memory free.
 """
 
@@ -15,8 +17,12 @@ import asyncio
 import base64
 import json
 import logging
+import multiprocessing
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
+from multiprocessing.connection import Connection
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -32,12 +38,14 @@ DEFAULT_MODEL = "typhoon"
 KNOWN_MODELS = (DEFAULT_MODEL, "poopeyasr")
 SAMPLE_RATE = 16_000
 MIN_SAMPLES = SAMPLE_RATE // 10  # shorter than this holds no speech
+LAST_MODEL = Path("/models/.last-model")  # in the volume, so it survives a new container
 _COMPLETED = "conversation.item.input_audio_transcription.completed"
 
 log = logging.getLogger("asr")
 
 # mono float32 at SAMPLE_RATE, words to listen for -> text
 Transcribe = Callable[[np.ndarray, list[str]], str]
+Load = Callable[[], Transcribe]  # runs in the worker process
 
 
 class BadEvent(Exception):
@@ -146,6 +154,100 @@ def _error(code: str, message: str) -> dict[str, Any]:
     return {"type": "error", "error": {"code": code, "message": message}}
 
 
+def _work(conn: Connection, load: Load) -> None:
+    """The worker process: load, then answer one utterance after another with (ok, text)."""
+    logging.basicConfig(level=logging.INFO)
+    try:
+        transcribe = load()
+        transcribe(np.zeros(SAMPLE_RATE * 2, dtype=np.float32), [])  # the first call is much slower
+    except Exception as e:
+        log.exception("the model did not load")
+        conn.send((False, f"{type(e).__name__}: {e}"))
+        return
+    conn.send((True, "ready"))
+    while True:
+        try:
+            samples, boost = conn.recv()
+        except EOFError:  # the server is gone
+            return
+        try:
+            reply = (True, transcribe(samples, boost))
+        except Exception as e:
+            log.exception("transcription failed")
+            reply = (False, f"{type(e).__name__}: {e}")
+        conn.send(reply)
+
+
+class Worker:
+    """A model in a process of its own; returns from the constructor once it can transcribe."""
+
+    def __init__(self, load: Load) -> None:
+        spawn = multiprocessing.get_context("spawn")
+        self._conn, theirs = spawn.Pipe()
+        self._process = spawn.Process(target=_work, args=(theirs, load), daemon=True)
+        self._process.start()
+        theirs.close()  # so that the worker's death ends our recv()
+        try:
+            self._reply()
+        except BaseException:
+            self.close()
+            raise
+
+    def _reply(self) -> str:
+        ok, text = self._conn.recv()
+        if not ok:
+            raise RuntimeError(text)
+        return text
+
+    def __call__(self, samples: np.ndarray, boost: list[str]) -> str:
+        self._conn.send((samples, boost))
+        return self._reply()
+
+    def alive(self) -> bool:
+        return self._process.is_alive()
+
+    def close(self) -> None:
+        self._process.terminate()
+        self._process.join()
+        self._conn.close()
+
+
+class ModelHost:
+    """Keeps one of `loads` running. Not thread-safe: the server transcribes one at a time."""
+
+    def __init__(self, loads: Mapping[str, Load], last: Path) -> None:
+        self._loads, self._last = loads, last
+        self._name: str | None = None
+        self.worker: Worker | None = None
+
+    def transcribe(self, name: str, samples: np.ndarray, boost: list[str]) -> str:
+        try:
+            return self._running(name)(samples, boost)
+        except (EOFError, ConnectionError) as e:  # killed, for example for lack of memory
+            self.close()
+            raise RuntimeError(f"{name} stopped; the next utterance starts it again") from e
+
+    def _running(self, name: str) -> Worker:
+        if self.worker is None or self._name != name:
+            self.close()  # first, so that the two are never in memory together
+            started = time.monotonic()
+            self.worker, self._name = Worker(self._loads[name]), name
+            log.info("%s ready in %.1fs", name, time.monotonic() - started)
+            self._last.write_text(name)
+        return self.worker
+
+    def close(self) -> None:
+        if self.worker is not None:
+            self.worker.close()
+        self.worker = self._name = None
+
+
+def remembered(last: Path, models: Sequence[str]) -> str:
+    """The model used last, if it is still one of `models`."""
+    name = last.read_text().strip() if last.exists() else ""
+    return name if name in models else DEFAULT_MODEL
+
+
 def load_typhoon() -> Transcribe:
     import nemo.collections.asr as nemo_asr
     from huggingface_hub import hf_hub_download
@@ -163,16 +265,21 @@ def load_typhoon() -> Transcribe:
     return transcribe
 
 
-def load_poopeyasr() -> Transcribe:
-    import poopeyasr
+def fetch_poopeyasr() -> str:
+    """The folder with the weights; they are downloaded only when the volume lacks them."""
     from huggingface_hub import snapshot_download
 
     where = {"repo_id": POOPEY_REPO, "revision": POOPEY_REVISION, "allow_patterns": POOPEY_FILES}
     try:  # no token is needed once the weights are in the volume
-        path = snapshot_download(**where, local_files_only=True)
-        model = poopeyasr.load(path, device="cpu")
+        return snapshot_download(**where, local_files_only=True)
     except Exception:
-        model = poopeyasr.load(snapshot_download(**where), device="cpu")
+        return snapshot_download(**where)
+
+
+def load_poopeyasr() -> Transcribe:
+    import poopeyasr
+
+    model = poopeyasr.load(fetch_poopeyasr(), device="cpu")
 
     def transcribe(samples: np.ndarray, boost: list[str]) -> str:
         return model.transcribe(samples, boost=boost or None)["text"]
@@ -180,25 +287,22 @@ def load_poopeyasr() -> Transcribe:
     return transcribe
 
 
-def load_models() -> dict[str, Transcribe]:
-    """Typhoon must load; PoopeyASR is left out when it cannot, and the service still works."""
-    silence = np.zeros(SAMPLE_RATE * 2, dtype=np.float32)  # the first call is much slower
-    models = {DEFAULT_MODEL: load_typhoon()}
-    models[DEFAULT_MODEL](silence, [])
+def installed() -> dict[str, Load]:
+    """PoopeyASR is left out when its weights cannot be had, and the service still works."""
+    loads: dict[str, Load] = {DEFAULT_MODEL: load_typhoon}
     try:
-        poopey = load_poopeyasr()
-        poopey(silence, [])
-        models["poopeyasr"] = poopey
+        fetch_poopeyasr()
+        loads["poopeyasr"] = load_poopeyasr
     except Exception:
-        log.exception("PoopeyASR did not load; only Typhoon is served")
-    return models
+        log.exception("PoopeyASR has no weights; only Typhoon is served")
+    return loads
 
 
 if __name__ == "__main__":
     import uvicorn
 
     logging.basicConfig(level=logging.INFO)
-    started = time.monotonic()
-    models = load_models()
-    print(f"asr preload: {', '.join(models)} ready in {time.monotonic() - started:.1f}s", flush=True)
-    uvicorn.run(create_app(models), host="0.0.0.0", port=8000)
+    loads = installed()
+    host = ModelHost(loads, LAST_MODEL)
+    host.transcribe(remembered(LAST_MODEL, list(loads)), np.zeros(SAMPLE_RATE, dtype=np.float32), [])
+    uvicorn.run(create_app({name: partial(host.transcribe, name) for name in loads}), host="0.0.0.0", port=8000)

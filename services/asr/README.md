@@ -21,6 +21,13 @@ the service still starts with Typhoon alone, and choosing PoopeyASR fails with
 Push-to-talk only needs the transcript after the button is released, so the server collects the
 audio and transcribes the whole utterance in one pass. It sends no interim text.
 
+## Memory
+
+Only one model is in memory, in a process of its own. Asking for the other one ends that process and
+starts a new one, which returns all of its memory; NeMo alone would otherwise stay loaded. The agent
+sends a silent utterance with the chosen model at the start of a session and after a change on the
+Settings page, so the swap is over before you speak. `/models/.last-model` keeps the choice.
+
 ## Protocol
 
 `ws://localhost:8000/v1/realtime`, subprotocol `realtime`, bound to `127.0.0.1` only. The events
@@ -53,8 +60,8 @@ From the repo root:
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build asr
 ```
 
-The model loads before the port opens, so `/health` answers only once the server can
-transcribe. The first start downloads the model into the named volume `asr-models`
+The model used last loads before the port opens, so `/health` answers only once the server can
+transcribe; its `models` are the ones that can be asked for. The first start downloads the model into the named volume `asr-models`
 (`/models`); later starts reuse it. The container restarts with Docker
 (`restart: unless-stopped`).
 

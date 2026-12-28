@@ -194,7 +194,8 @@ def error_code(err) -> str | None:
     return err.type if err.type in ("stt_error", "llm_error", "tts_error") else None
 
 
-server = AgentServer(setup_fnc=prewarm)
+# One spare process (about 130 MB) is enough for one user; LiveKit keeps two on this machine.
+server = AgentServer(setup_fnc=prewarm, num_idle_processes=1)
 
 
 @server.rtc_session()
@@ -215,12 +216,11 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
     async def warm() -> None:
         await events.health("asr", False, "warming")
-        ok, detail = await warm_asr(s.asr_ws_url)
+        ok, detail = await warm_asr(s.asr_ws_url, user.stt_provider)
         await events.health("asr", ok, detail)
 
-    spawn(warm())
-
     user = await fetch_user_settings(s.api_url, UserSettings(display_name=s.user_display_name))
+    spawn(warm())
 
     def speak(text: str) -> str:  # `user` is re-read on New session
         return polite(text, user.particle)
@@ -319,7 +319,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     async def apply_user_choice(*, new_conversation: bool) -> str | None:
         """"no_model" when the chosen recognizer is not installed; the old one stays."""
         nonlocal user
-        before = llm_choice()
+        before, recognizer = llm_choice(), user.stt_provider
         user = await refresh_user_settings(
             s.api_url, user, default_name=s.user_display_name, strict=not new_conversation)
         await agent.update_instructions(
@@ -330,6 +330,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         if not await stt.available(user.stt_provider):
             return "no_model"
         stt.configure(user.stt_provider, user.stt_boost)
+        if user.stt_provider != recognizer:
+            spawn(warm())  # the server swaps models now, not during the next turn
         return None
 
     async def apply_saved_settings() -> str | None:

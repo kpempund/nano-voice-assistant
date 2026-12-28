@@ -4,13 +4,15 @@
 """
 
 import base64
+import os
 import sys
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
-from serve import create_app, load_poopeyasr, load_typhoon
+from serve import ModelHost, Worker, create_app, load_poopeyasr, load_typhoon, remembered
 
 URL = "/v1/realtime"
 
@@ -180,3 +182,91 @@ def test_both_models_load_on_the_cpu(monkeypatch):
 
     assert nemo.collections.asr.models.ASRModel.restore_from.call_args.kwargs["map_location"] == "cpu"
     assert poopeyasr.load.call_args.kwargs["device"] == "cpu"
+
+
+SILENCE = np.zeros(1600, dtype=np.float32)
+
+
+def load_echo():  # these run in the worker process, so they must be importable
+    return lambda samples, boost: f"{os.getpid()} {len(samples)} {boost}"
+
+
+def load_failing():
+    def transcribe(samples, boost):
+        if boost:
+            raise ValueError("bad audio")
+        return "ok"
+
+    return transcribe
+
+
+def load_dying():
+    def transcribe(samples, boost):
+        if boost:
+            os._exit(1)
+        return "ok"
+
+    return transcribe
+
+
+def load_missing():
+    raise FileNotFoundError("no weights")
+
+
+def test_a_worker_runs_its_model_in_another_process():
+    worker = Worker(load_echo)
+    try:
+        pid, count, boost = worker(SILENCE, ["ภูมิ"]).split(" ", 2)
+    finally:
+        worker.close()
+    assert int(pid) != os.getpid()
+    assert (count, boost) == ("1600", "['ภูมิ']")
+
+
+def test_a_worker_reports_a_failed_utterance_and_keeps_working():
+    worker = Worker(load_failing)
+    try:
+        with pytest.raises(RuntimeError, match="bad audio"):
+            worker(SILENCE, ["x"])
+        assert worker(SILENCE, []) == "ok"
+    finally:
+        worker.close()
+
+
+def test_a_model_that_cannot_load_says_why():
+    with pytest.raises(RuntimeError, match="no weights"):
+        Worker(load_missing)
+
+
+def test_the_host_keeps_one_model_and_starts_it_once(tmp_path):
+    host = ModelHost({"typhoon": load_echo, "poopeyasr": load_echo}, tmp_path / "last")
+    try:
+        first = host.transcribe("typhoon", SILENCE, [])
+        assert host.transcribe("typhoon", SILENCE, []) == first
+        old = host.worker
+        assert host.transcribe("poopeyasr", SILENCE, []) != first
+        assert not old.alive() and host.worker.alive()
+    finally:
+        host.close()
+
+
+def test_the_host_starts_a_model_again_after_its_process_died(tmp_path):
+    host = ModelHost({"typhoon": load_dying}, tmp_path / "last")
+    try:
+        with pytest.raises(RuntimeError, match="typhoon stopped"):
+            host.transcribe("typhoon", SILENCE, ["die"])
+        assert host.transcribe("typhoon", SILENCE, []) == "ok"
+    finally:
+        host.close()
+
+
+def test_the_model_used_last_is_the_one_to_start_with(tmp_path):
+    last = tmp_path / "last"
+    assert remembered(last, ["typhoon", "poopeyasr"]) == "typhoon"  # nothing used yet
+    host = ModelHost({"typhoon": load_echo, "poopeyasr": load_echo}, last)
+    try:
+        host.transcribe("poopeyasr", SILENCE, [])
+    finally:
+        host.close()
+    assert remembered(last, ["typhoon", "poopeyasr"]) == "poopeyasr"
+    assert remembered(last, ["typhoon"]) == "typhoon"  # its weights are gone

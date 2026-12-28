@@ -4,7 +4,7 @@ Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon or Paxa Poope
 
 ## Run with docker compose
 
-Start all 7 services (`livekit`, `asr`, `wayu-tts`, `workspace-mcp`, `agent`, `api`, `web`) with one command:
+Start `livekit`, `asr`, `workspace-mcp`, `agent`, `api` and `web` with one command (the local voice, `wayu-tts`, is [started separately](#voice-paxa-or-wayu)):
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build
@@ -31,7 +31,8 @@ Under **Voice**, pick the engine (Paxa or the local Wayu) and one of its voices;
 
 Settings → **Speech recognition** picks the recognizer. Both run on the CPU in the `asr`
 service. PoopeyASR (by Paxa Labs, CC BY-SA 4.0) also takes boost words, such as names. Its
-weights are gated: see `services/asr/README.md` for the one-time download.
+weights are gated: see `services/asr/README.md` for the one-time download. Only the chosen one is
+kept in memory, so switching takes several seconds; the ASR status shows it as warming.
 
 ### AI model: OpenAI or Claude Code
 
@@ -44,6 +45,13 @@ The `api` container does not receive `.env` (`OPENAI_API_KEY` / `PAXA_API_KEY` s
 ### Voice: Paxa or Wayu
 
 Settings → **Voice** picks the TTS engine. Paxa (the default) is a paid cloud voice. Wayu runs on your GPU (`services/wayu-tts/README.md`); its weights are for non-commercial use only.
+
+Wayu takes about 1.7 GB of RAM, so it is off by default. Start it before choosing it, and stop it when you go back to Paxa:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d wayu-tts
+docker compose --env-file .env -f infra/docker-compose.yml stop wayu-tts
+```
 
 Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It changes how Nano refers to itself and ends sentences, not the voice, so match it to the voice you chose.
 
@@ -68,7 +76,7 @@ All published ports are bound to `127.0.0.1` only:
 - `127.0.0.1:7880`, `7881`, `7882/udp` — LiveKit server
 - `127.0.0.1:8000` — ASR (Typhoon and PoopeyASR)
 - `127.0.0.1:8001` — `workspace-mcp`
-- `127.0.0.1:8002` — Wayu TTS
+- `127.0.0.1:8002` — Wayu TTS, when started
 - `127.0.0.1:8080` — `nano-api`
 - `127.0.0.1:5173` — web UI (nginx)
 

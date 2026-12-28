@@ -12,6 +12,8 @@ RUN pip install --no-cache-dir "fastapi>=0.115.0" "uvicorn[standard]>=0.30.0"
 RUN pip install --no-cache-dir "paxa-poopeyasr==0.3.0"
 WORKDIR /opt/asr
 ENV TRITON_CACHE_DIR=/models/.triton HF_HOME=/models/.hf
+# NeMo's imports start one compiler process per CPU (about 330 MB together); nothing here compiles
+ENV TORCHINDUCTOR_COMPILE_THREADS=1
 COPY serve.py /opt/asr/serve.py
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=180s CMD curl -fs http://localhost:8000/health || exit 1
