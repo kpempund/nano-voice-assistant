@@ -70,10 +70,11 @@ void main(){float on=step(vE.z,uFire);float d=vE.x-fract(uT*(.35+vE.y*.6)+vE.y*7
  gl_FragColor=vec4(k,max(k.r,max(k.g,k.b)));}`
 
 const GLOW_VS = `attribute vec4 a;varying vec2 q;void main(){q=a.xy;gl_Position=vec4(a.xy,0.,1.);}`
+// The glow fades out before the edge of the canvas here: a CSS mask costs an extra pass per frame.
 const GLOW_FS = `${tint("varying vec2 q;float vR=.3;")}uniform float uCore;
 void main(){float d=length(q)/.48;
  vec3 k=tint(0.)*(.20*exp(-d*d*2.1)+.10*exp(-d*1.9))+tint(.55)*uCore*.62*exp(-d*d*16.)+vec3(1.)*uCore*.55*exp(-d*d*95.);
- k*=smoothstep(2.05,1.3,d);gl_FragColor=vec4(k,max(k.r,max(k.g,k.b)));}`
+ k*=smoothstep(2.05,1.3,d)*clamp((1.-length(q))/.38,0.,1.);gl_FragColor=vec4(k,max(k.r,max(k.g,k.b)));}`
 
 /** Seeded, so the ball has the same shape every time. */
 function seededRandom(seed: number): () => number {
@@ -166,7 +167,8 @@ export class NetworkOrb {
 
   /** Null when the browser cannot draw it; the caller then shows a still picture. */
   static create(canvas: HTMLCanvasElement, accent: Rgb, light: Rgb): NetworkOrb | null {
-    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true })
+    // WebGL adds a depth buffer unless told not to; everything here is blended, so it is never read.
+    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true, depth: false })
     if (!gl) return null
     try {
       return new NetworkOrb(gl, accent, light)

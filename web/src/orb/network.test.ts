@@ -1,6 +1,6 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import { floorPath } from "@/components/Backdrop"
-import { buildGeometry } from "./network"
+import { buildGeometry, NetworkOrb } from "./network"
 
 test("the ball is the same every time and its wires join real nodes", () => {
   const a = buildGeometry(200)
@@ -16,4 +16,10 @@ test("floor grid starts below the horizon and reaches the bottom", () => {
   expect(top).toBe(40)
   expect(d).toContain("M0 399.5H1600")
   expect(d).not.toContain("NaN")
+})
+
+test("the orb asks for no depth buffer: it never tests depth, and the buffer costs video memory", () => {
+  const getContext = vi.fn(() => null)
+  expect(NetworkOrb.create({ getContext } as unknown as HTMLCanvasElement, [0, 1, 1], [1, 1, 1])).toBeNull()
+  expect(getContext).toHaveBeenCalledWith("webgl", expect.objectContaining({ depth: false, antialias: true }))
 })

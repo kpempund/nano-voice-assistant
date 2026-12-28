@@ -51,8 +51,8 @@
   /* ---- orb and talk button */
   .orb-frame { width: min(100%, 56vh, 520px); aspect-ratio: 1; display: grid; place-items: center; }
   .orb { position: relative; width: 92%; aspect-ratio: 1; }
-  .orb canvas, .orb .still { position: absolute; left: 50%; top: 50%; width: 208%; height: 208%; max-width: none; transform: translate(-50%, -50%); pointer-events: none; mask: radial-gradient(closest-side, #000 62%, transparent); }
-  .orb .still { background: radial-gradient(closest-side, #fff 2%, var(--acc) 18%, var(--deep) 38%, transparent 56%); }
+  .orb canvas, .orb .still { position: absolute; left: 50%; top: 50%; width: 208%; height: 208%; max-width: none; transform: translate(-50%, -50%); pointer-events: none; }
+  .orb .still { mask: radial-gradient(closest-side, #000 62%, transparent); background: radial-gradient(closest-side, #fff 2%, var(--acc) 18%, var(--deep) 38%, transparent 56%); }
   .orb[data-mood="confirm"] .still { background: radial-gradient(closest-side, #fff 2%, var(--warm) 16%, var(--deep) 38%, transparent 56%); }
   .state { position: relative; font-size: 20px; font-weight: 500; line-height: 1.2; color: var(--acc2); text-align: center; text-wrap: balance; }
   .state.warm { color: var(--warm); }
