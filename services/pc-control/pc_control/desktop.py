@@ -66,7 +66,8 @@ TOKEN_QUERY = 0x8
 TOKEN_ELEVATION = 20
 MIN_WIDTH = 200  # smaller ones are tooltips and hidden helpers
 FRONT_WAIT_S = 0.3
-NOT_FOR_APPS = ("ELECTRON_RUN_AS_NODE", "NANO_PC_TOKEN")
+# The last three are what Nano's desktop app sets for pc-control
+NOT_FOR_APPS = ("ELECTRON_RUN_AS_NODE", "NANO_PC_TOKEN", "NANO_DATA_HOME", "PYTHONUTF8", "PYTHONUNBUFFERED")
 SHELL_WAIT_S = 15
 
 

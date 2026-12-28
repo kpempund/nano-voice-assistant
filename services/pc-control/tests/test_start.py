@@ -31,6 +31,15 @@ def test_a_program_leaves_nanos_job_without_nanos_secrets(monkeypatch):
     assert "NANO_PC_TOKEN" not in options["env"]
 
 
+def test_an_opened_app_gets_none_of_what_nano_set_for_pc_control(monkeypatch):
+    launched = Launched(monkeypatch)
+    ours = ("NANO_DATA_HOME", "PYTHONUTF8", "PYTHONUNBUFFERED")
+    for name in ours:
+        monkeypatch.setenv(name, "1")
+    Desktop().start(Start(exe="app.exe"))
+    assert not set(ours) & set(launched.calls[0][1]["env"])
+
+
 def test_it_still_starts_in_a_job_that_nothing_may_leave(monkeypatch):
     launched = Launched(monkeypatch, forbidden=True)
     Desktop().start(Start(exe="app.exe"))

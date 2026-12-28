@@ -35,6 +35,8 @@ pub fn services(home: &Home) -> Vec<Service> {
             port: 8091,
             needs: Vec::new(),
         });
+    } else {
+        log::error("pc-control not started: no NANO_PC_TOKEN in .env");
     }
     services.push(Service {
         name: "host-stats",

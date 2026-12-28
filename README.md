@@ -23,7 +23,7 @@ desktop\src-tauri\target\release\nano-desktop.exe
 
 For development, `pnpm --dir desktop tauri dev`.
 
-The app runs the services from the checkout it was built from, or from `NANO_HOME`. It reads `.env`, `secrets/` and `data/` there too, unless `NANO_DATA_HOME` names another checkout; set it when you build to make it the default. Logs are in `data/logs/`. The tray tooltip names a service that is not running.
+The app runs the services from the checkout it was built from, or from `NANO_HOME`. It reads `.env`, `secrets/` and `data/` there too, unless `NANO_DATA_HOME` names another checkout; set it when you build to make it the default. Logs are in `data/logs/`. The tray tooltip names a service that Nano gave up on, or that has not answered on its port for 60 s. The second one is left running, and the tooltip clears when it answers.
 
 The browser still works, as described next.
 

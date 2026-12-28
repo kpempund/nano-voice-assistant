@@ -30,6 +30,9 @@ machine only (`127.0.0.1:8091`).
 The desktop app starts it when `NANO_PC_TOKEN` is set, and stops it on Quit; its output goes to
 `data/logs/pc-control.log`. Apps that it opened stay open.
 
+`data/logs/pc-control.log` has only what the program printed, such as a crash at start;
+`data/pc-control.log` is its own record of what it did.
+
 To use Nano in the browser only, start it in the background (PowerShell, repo root):
 
 ```powershell
