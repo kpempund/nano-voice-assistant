@@ -24,6 +24,8 @@ class UserSettings:
     claude_model: str = "claude-haiku-5-5"
     efforts: dict[str, str] = field(default_factory=dict)  # model -> reasoning effort
     tts_provider: str = "paxa"
+    paxa_voice: str = "kaprao"
+    wayu_voice: str = "f_young_warm"
     particle: str = "ครับ"
     stt_provider: str = "typhoon"
     stt_boost: tuple[str, ...] = ()
@@ -64,7 +66,7 @@ async def fetch_user_settings(
 
     known = {
         name: data[name]
-        for name in ("display_name", "llm_provider", "openai_model", "claude_model", "tts_provider", "particle", "stt_provider")
+        for name in ("display_name", "llm_provider", "openai_model", "claude_model", "tts_provider", "paxa_voice", "wayu_voice", "particle", "stt_provider")
         if isinstance(data.get(name), str) and data[name]
     }
     if isinstance(data.get("efforts"), dict):

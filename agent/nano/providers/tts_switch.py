@@ -23,10 +23,15 @@ def build_tts(
 ) -> tts.TTS:
     if user.tts_provider == "wayu":
         return tts.StreamAdapter(
-            tts=WayuTTS(url=settings.wayu_url, on_first_audio=on_first_audio),
+            tts=WayuTTS(url=settings.wayu_url, voice=user.wayu_voice, on_first_audio=on_first_audio),
             sentence_tokenizer=ThaiSentenceTokenizer(),
         )
-    return make_tts(settings, on_first_audio=on_first_audio)
+    return make_tts(settings, voice=user.paxa_voice, on_first_audio=on_first_audio)
+
+
+def _choice(user: UserSettings) -> tuple[str, str]:
+    """The engine and its voice; the other engine's voice changes nothing."""
+    return user.tts_provider, user.wayu_voice if user.tts_provider == "wayu" else user.paxa_voice
 
 
 class SwitchableTTS(tts.TTS):
@@ -47,7 +52,7 @@ class SwitchableTTS(tts.TTS):
         self._use(current, user)
 
     def _use(self, current: tts.TTS, user: UserSettings) -> None:
-        self._current, self._choice = current, user.tts_provider
+        self._current, self._choice = current, _choice(user)
         current.on("metrics_collected", self._forward_metrics)
         current.on("error", self._forward_error)
 
@@ -59,7 +64,7 @@ class SwitchableTTS(tts.TTS):
 
     def switch(self, user: UserSettings) -> None:
         """Start a new conversation on the chosen TTS; the old one closes in the background."""
-        if user.tts_provider == self._choice:
+        if _choice(user) == self._choice:
             return
         old = self._current
         self._use(self._build(user), user)

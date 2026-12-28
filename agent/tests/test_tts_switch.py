@@ -21,6 +21,31 @@ def test_build_tts_follows_the_settings():
     assert built._wrapped_tts._url == "http://wayu:8002"
 
 
+def test_build_tts_speaks_with_the_chosen_voice():
+    assert build_tts(S, UserSettings(paxa_voice="nomyen"))._voice == "nomyen"
+    built = build_tts(S, UserSettings(tts_provider="wayu", wayu_voice="m_mid_warm"))
+    assert built._wrapped_tts._voice == "m_mid_warm"
+
+
+async def test_switch_rebuilds_only_when_the_engine_in_use_changes_voice():
+    built = []
+
+    def build(user):
+        built.append(FakeTTS(user.tts_provider))
+        return built[-1]
+
+    s = SwitchableTTS(build, UserSettings())
+    s.switch(UserSettings(wayu_voice="m_mid_warm"))  # Paxa is speaking: nothing to rebuild
+    assert len(built) == 1
+    s.switch(UserSettings(paxa_voice="nomyen", wayu_voice="m_mid_warm"))
+    await asyncio.sleep(0)
+    assert len(built) == 2 and built[0].closed
+    s.switch(UserSettings(tts_provider="wayu", paxa_voice="nomyen", wayu_voice="m_mid_warm"))
+    s.switch(UserSettings(tts_provider="wayu", paxa_voice="kaprao", wayu_voice="m_mid_warm"))
+    assert len(built) == 3
+    await s.aclose()
+
+
 def test_wayu_url_comes_from_the_environment():
     env = {"OPENAI_API_KEY": "o", "PAXA_API_KEY": "p"}
     assert load_settings(env).wayu_url == "http://127.0.0.1:8002"

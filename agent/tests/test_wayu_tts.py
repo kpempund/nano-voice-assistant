@@ -14,7 +14,7 @@ PCM = np.arange(4800, dtype="<i2").tobytes()  # 0.2 s at 24 kHz
 
 class FakeWayu:
     def __init__(self, status: int = 200) -> None:
-        self.status, self.texts = status, []
+        self.status, self.texts, self.bodies = status, [], []
 
     async def __aenter__(self) -> "FakeWayu":
         app = web.Application()
@@ -30,7 +30,8 @@ class FakeWayu:
         await self._runner.cleanup()
 
     async def _speak(self, request: web.Request) -> web.Response:
-        self.texts.append(json.loads(await request.read())["text"])
+        self.bodies.append(json.loads(await request.read()))
+        self.texts.append(self.bodies[-1]["text"])
         if self.status != 200:
             return web.Response(status=self.status, text="boom")
         return web.Response(body=PCM, content_type="audio/pcm")
@@ -50,6 +51,14 @@ async def test_speaks_the_text_and_passes_the_audio_through():
         await tts.aclose()
     assert server.texts == ["สวัสดีครับ"]
     assert len(seen) == 1 and seen[0] >= 0
+
+
+async def test_the_request_names_the_voice():
+    async with FakeWayu() as server:
+        tts = WayuTTS(url=server.url, voice="m_mid_warm")
+        await synth(tts, "สวัสดีครับ")
+        await tts.aclose()
+    assert server.bodies == [{"text": "สวัสดีครับ", "voice": "m_mid_warm"}]
 
 
 async def test_server_error_is_a_status_error():

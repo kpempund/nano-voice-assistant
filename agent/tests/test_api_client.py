@@ -113,3 +113,10 @@ async def test_a_strict_refresh_fails_instead_of_keeping_the_old_settings():
     with pytest.raises(SettingsUnavailable):
         await refresh_user_settings(url, FALLBACK, default_name="", strict=True)
     assert await refresh_user_settings(url, FALLBACK, default_name="", strict=False) == FALLBACK
+
+
+async def test_voices_from_api(serve_app):
+    payload = {"paxa_voice": "nomyen", "wayu_voice": "m_mid_warm"}
+    base_url = serve_app(_make_settings_app(payload)).removesuffix("/mcp")
+    user = await fetch_user_settings(base_url, FALLBACK)
+    assert user == replace(FALLBACK, paxa_voice="nomyen", wayu_voice="m_mid_warm")

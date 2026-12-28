@@ -21,17 +21,25 @@ from livekit.agents import (
 )
 
 MODEL = "wayu-paxa-tts-edge"
+VOICE = "f_young_warm"
 SAMPLE_RATE = 24000
 
 
 class WayuTTS(tts.TTS):
-    def __init__(self, *, url: str, on_first_audio: Callable[[int], None] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        url: str,
+        voice: str = VOICE,
+        on_first_audio: Callable[[int], None] | None = None,
+    ) -> None:
         super().__init__(
             capabilities=tts.TTSCapabilities(streaming=False),
             sample_rate=SAMPLE_RATE,
             num_channels=1,
         )
         self._url = url.rstrip("/")
+        self._voice = voice
         self._on_first_audio = on_first_audio
 
     @property
@@ -59,7 +67,7 @@ class _WayuStream(tts.ChunkedStream):
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 url = f"{self._wayu._url}/v1/tts"
-                async with session.post(url, json={"text": self.input_text}) as reply:
+                async with session.post(url, json={"text": self.input_text, "voice": self._wayu._voice}) as reply:
                     if reply.status != 200:
                         raise APIStatusError(
                             f"Wayu TTS HTTP {reply.status}", status_code=reply.status, body=None
