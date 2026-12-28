@@ -10,8 +10,10 @@ use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{App, AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_CAPTION,
+    WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 const LABEL: &str = "popup";
@@ -59,7 +61,7 @@ fn window_rect(card: Rect, scale: f64) -> Rect {
 }
 
 pub fn build(app: &App) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("popup.html".into()))
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("popup.html".into()))
         .title("Nano")
         .inner_size(WIDTH, 100.0)
         .visible(false)
@@ -77,7 +79,19 @@ pub fn build(app: &App) -> tauri::Result<()> {
         .on_navigation(|url| crate::is_app_url(url, cfg!(debug_assertions)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    remove_frame(HWND(window.hwnd()?.0 as _));
     Ok(())
+}
+
+/// `decorations(false)` only hides the title bar: Windows still draws it, at times, behind the
+/// transparent page.
+fn remove_frame(hwnd: HWND) {
+    let frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let bare = style & !(frame.0 as isize) | WS_POPUP.0 as isize;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, bare);
+    }
 }
 
 /// Places and shows the popup, and answers how tall the card may be, in logical pixels.
@@ -156,7 +170,7 @@ fn show_at(hwnd: HWND, at: Rect) -> Result<(), String> {
     };
     // Moved before it is shown: going to a monitor with another scale makes tao resize the window,
     // and it must neither flash at the old place nor keep that size.
-    place(SWP_NOACTIVATE)?;
+    place(SWP_NOACTIVATE | SWP_FRAMECHANGED)?;
     place(SWP_NOACTIVATE | SWP_SHOWWINDOW)
 }
 
