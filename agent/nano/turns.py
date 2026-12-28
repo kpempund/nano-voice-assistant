@@ -124,6 +124,9 @@ class TurnController:
                 self._session.generate_reply(instructions=f"บอกผู้ใช้สั้นๆ ว่า {words}")
         elif decision == "cancel":
             outcome = self._gate.cancel(action_id, decided_by="ui")
+            if outcome.ok and outcome.action.server != PC_TASK:  # or the model goes on waiting for an answer
+                self._session.generate_reply(
+                    instructions=f"บอกผู้ใช้สั้นๆ ว่า {self.polite(outcome.message_th)}")
         else:
             return BAD_PAYLOAD
         return "ok" if outcome.ok else f"error: {outcome.message_th}"

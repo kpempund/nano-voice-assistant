@@ -134,6 +134,8 @@ async def test_confirm_decision_cancel(tmp_path):
     out = await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "cancel"}))
     assert out == "ok" and executed == []
     assert a.state == State.CANCELLED and a.decided_by == "ui"
+    # said aloud, which also tells the model: it would go on waiting for an answer otherwise
+    assert len(session.replies) == 1 and "ยกเลิก" in session.replies[0]
 
 
 async def test_confirm_decision_bad_payload(tmp_path):
@@ -197,6 +199,13 @@ async def test_a_step_of_a_pc_task_approved_by_button_says_nothing(tmp_path):
     a = gate.propose(server="pc_task", tool="press", args={}, summary_th="กด x", details={})
     assert await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"})) == "ok"
     assert a.state == State.DONE and session.replies == []
+
+
+async def test_a_step_of_a_pc_task_cancelled_by_button_says_nothing(tmp_path):
+    ctl, session, gate, *_ = make(tmp_path)
+    a = gate.propose(server="pc_task", tool="press", args={}, summary_th="กด x", details={})
+    assert await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "cancel"})) == "ok"
+    assert a.state == State.CANCELLED and session.replies == []
 
 
 async def test_holding_while_the_talk_key_is_down(tmp_path):
