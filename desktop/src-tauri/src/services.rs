@@ -301,12 +301,11 @@ mod tests {
     }
 
     #[test]
-    fn everything_listens_on_this_machine_only() {
+    fn nothing_takes_requests_from_the_network() {
         let services = all("bind", ENV, false);
         let of = |name| services.iter().find(|s| s.name == name).unwrap();
         let livekit = include_str!("../../../infra/livekit.yaml");
         assert!(livekit.contains("bind_addresses: [\"127.0.0.1\"]"));
-        assert!(livekit.contains("includes: [\"127.0.0.1/32\"]"));
         assert!(of("api").args.join(" ").contains("--host 127.0.0.1"));
         assert_eq!(
             env_of(of("workspace-mcp"))["WORKSPACE_MCP_HOST"],

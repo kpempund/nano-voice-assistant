@@ -139,9 +139,14 @@ impl Supervisor {
     }
 
     /// Starts or stops one service while Nano runs. All are wanted at the start.
-    #[allow(dead_code)] // for the voice engine setting, which does not call it yet
     pub fn want(&self, name: &str, on: bool) {
         let _ = self.commands.send(Message::Want(name.to_string(), on));
+    }
+
+    /// Only if Nano started it.
+    pub fn restart(&self, name: &str) {
+        self.want(name, false);
+        self.want(name, true);
     }
 
     pub fn stop(self) {

@@ -1,14 +1,17 @@
-# LiveKit for the desktop app: everything on this machine only. (docker-compose.yml does not use it.)
+# LiveKit for the desktop app. (docker-compose.yml does not use it.)
 port: 7880
-bind_addresses: ["127.0.0.1"]
+bind_addresses: ["127.0.0.1"] # everything a client asks for goes through here
 keys:
   devkey: secret
 logging:
   level: info
 rtc:
+  # The sound. WebRTC takes the PC's network addresses and cannot reach 127.0.0.1 from them, so this
+  # port is open on those as well. It answers only clients that came in through port 7880. Windows may
+  # ask about it once: Nano works whatever you answer, so choose Cancel.
   udp_port: 7882
-  tcp_port: 0 # it would listen on every network, and Windows would show a firewall question
-  node_ip: 127.0.0.1
-  enable_loopback_candidate: true
+  tcp_port: 0
+  use_external_ip: false
+  enable_loopback_candidate: true # for when there is no network
   ips:
-    includes: ["127.0.0.1/32"]
+    includes: ["0.0.0.0/0"] # IPv4 only: Windows replaces its IPv6 addresses every day

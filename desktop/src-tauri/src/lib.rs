@@ -3,6 +3,7 @@ mod esc_hook;
 mod home;
 mod hotkey;
 mod log;
+mod network;
 mod popup;
 mod services;
 mod supervisor;
@@ -86,6 +87,9 @@ pub fn run() {
                 if let Ok(mut services) = handle.state::<Services>().0.lock() {
                     *services = Some(supervisor);
                 }
+                if !in_docker {
+                    follow_network(&handle);
+                }
             });
             Ok(())
         })
@@ -138,6 +142,26 @@ fn replace_containers() -> bool {
     }
     docker::stop(&containers);
     true
+}
+
+/// Runs until Nano quits.
+fn follow_network(app: &AppHandle) {
+    let mut watch = network::Watch::new(network::addresses());
+    loop {
+        thread::sleep(Duration::from_secs(3));
+        if !watch.check(network::addresses()) {
+            continue;
+        }
+        let services = app.state::<Services>();
+        let Ok(services) = services.0.lock() else {
+            return;
+        };
+        let Some(supervisor) = services.as_ref() else {
+            return;
+        };
+        log::error("the network changed, so LiveKit starts again");
+        supervisor.restart("livekit");
+    }
 }
 
 fn port_open(port: u16) -> bool {

@@ -25,6 +25,7 @@ import { errorMessage, toastNoResponse } from "@/lib/errors"
 import { IDLE_TIMEOUT_MS, IdleTimer } from "./idle"
 import { RetryBudget, shouldAutoRetry } from "./retry"
 import { applyStoredOutput, makeRoom } from "./room"
+import { servicesUp } from "./servicesUp"
 import { isMicPermissionError } from "./startError"
 import { makeTokenSource } from "./token"
 import { toTranscriptMessages } from "./transcripts"
@@ -175,12 +176,16 @@ function NanoSessionInner({
 
   // Connect on mount, end on unmount and pagehide.
   useEffect(() => {
+    let stopped = false
     const end = () => {
+      stopped = true
       ops.current = ops.current.then(() => sessionRef.current.end()).catch(() => {})
     }
     ops.current = ops.current
       .then(async () => {
         try {
+          if (isDesktop()) await servicesUp(() => stopped)
+          if (stopped) return
           await sessionRef.current.start({ tracks: { microphone: { enabled: true } } })
         } catch (err) {
           if (isMicPermissionError(err)) {

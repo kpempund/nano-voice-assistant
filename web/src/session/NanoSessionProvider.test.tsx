@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   end: vi.fn(async () => {}),
   performRpc: vi.fn(async (_call: { method: string }) => "ok"),
   toastError: vi.fn(),
+  start: vi.fn(),
+  servicesUp: vi.fn(async () => {}),
 }))
 
 vi.mock("@/desktop/tauri", () => ({ isDesktop: () => h.desktop }))
@@ -22,6 +24,7 @@ vi.mock("@livekit/components-react", () => ({
   useSession: () => ({
     connectionState: "connected",
     start: vi.fn(async () => {
+      h.start()
       if (h.startError) throw h.startError
     }),
     end: h.end,
@@ -45,6 +48,7 @@ vi.mock("./room", () => ({
   },
   applyStoredOutput: vi.fn(async () => {}),
 }))
+vi.mock("./servicesUp", () => ({ servicesUp: h.servicesUp }))
 vi.mock("./token", () => ({ makeTokenSource: () => ({}) }))
 vi.mock("sonner", () => ({ toast: { error: h.toastError } }))
 
@@ -83,6 +87,8 @@ beforeEach(() => {
   h.end.mockClear()
   h.performRpc.mockClear()
   h.toastError.mockClear()
+  h.start.mockClear()
+  h.servicesUp.mockReset().mockResolvedValue(undefined)
   vi.spyOn(console, "warn").mockImplementation(() => {})
 })
 afterEach(() => {
@@ -126,6 +132,35 @@ test("other start errors are connection failures", async () => {
   mount()
   await act(async () => {})
   expect(screen.getByTestId("failure").textContent).toBe("connect")
+})
+
+test("the desktop app connects only once its services are up", async () => {
+  h.desktop = true
+  h.agentState = "listening"
+  let up = () => {}
+  h.servicesUp.mockReturnValue(new Promise<void>((resolve) => (up = resolve)))
+  mount()
+  await act(async () => {})
+  expect(h.start).not.toHaveBeenCalled()
+  await act(async () => up())
+  expect(h.start).toHaveBeenCalledOnce()
+})
+
+test("services that never come up are a connection failure", async () => {
+  h.desktop = true
+  h.agentState = "listening"
+  h.servicesUp.mockRejectedValue(new Error("Nano's services did not start."))
+  mount()
+  await act(async () => {})
+  expect(screen.getByTestId("failure").textContent).toBe("connect")
+})
+
+test("the browser does not wait for the services", async () => {
+  h.agentState = "listening"
+  mount()
+  await act(async () => {})
+  expect(h.servicesUp).not.toHaveBeenCalled()
+  expect(h.start).toHaveBeenCalled()
 })
 
 test("the agent's audio is rendered from the session's room", async () => {
