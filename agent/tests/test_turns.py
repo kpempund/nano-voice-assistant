@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -14,6 +15,8 @@ class FakeSession:
         self.transcript = transcript
         self.chat_ctx_resets = 0
         self.replies: list[str] = []
+        self.agent_state = "listening"
+        self.current_speech = None
         owner = self
 
         class _Input:
@@ -43,7 +46,7 @@ class FakeSession:
         self.calls.append("generate_reply")
 
 
-def make(tmp_path, *, executed=None, transcript="สวัสดีครับ", clock=None):
+def make(tmp_path, *, executed=None, transcript="สวัสดีครับ", clock=None, applied=None):
     calls: list = []
     session = FakeSession(calls, transcript)
     sent: list[dict] = []
@@ -58,6 +61,7 @@ def make(tmp_path, *, executed=None, transcript="สวัสดีครับ"
 
     async def sleep(s):
         calls.append(("sleep", s))
+        await asyncio.sleep(0)
 
     gate = Gate(execute)
     logs: list[SessionLog] = []
@@ -67,8 +71,12 @@ def make(tmp_path, *, executed=None, transcript="สวัสดีครับ"
         logs.append(log)
         return log
 
+    async def on_apply_settings():
+        if applied is not None:
+            applied.append(1)
+
     ctl = TurnController(session, gate=gate, events=UiEvents(sink), new_log=new_log,
-                         timer=TurnTimer(), sleep=sleep,
+                         timer=TurnTimer(), sleep=sleep, on_apply_settings=on_apply_settings,
                          **({"clock": clock} if clock else {}))
     return ctl, session, gate, calls, logs
 
@@ -223,3 +231,55 @@ async def test_pressing_to_talk_begins_a_turn_at_the_gate(tmp_path):
     await ctl.start_turn()
     gate.note_user_turn()
     assert (await gate.confirm(question.id, decided_by="voice")).ok
+
+
+async def settle():
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def test_apply_settings_takes_effect_at_once_and_keeps_the_conversation(tmp_path):
+    applied: list[int] = []
+    ctl, session, gate, calls, logs = make(tmp_path, applied=applied)
+    a = propose(gate)
+    assert await ctl.apply_settings() == "ok"
+    assert applied == [1]
+    assert session.chat_ctx_resets == 0 and "interrupt" not in calls
+    assert a.state == State.PENDING and ctl.log is logs[0]
+
+
+async def test_apply_settings_waits_for_the_reply_to_end(tmp_path):
+    applied: list[int] = []
+    ctl, session, *_ = make(tmp_path, applied=applied)
+    session.agent_state, session.current_speech = "speaking", object()
+    assert await ctl.apply_settings() == "later"
+    await settle()
+    assert applied == []
+    session.agent_state = "listening"  # between a tool call and its answer
+    await settle()
+    assert applied == []
+    session.current_speech = None
+    await settle()
+    assert applied == [1]
+
+
+async def test_two_saves_during_one_reply_apply_once(tmp_path):
+    applied: list[int] = []
+    ctl, session, *_ = make(tmp_path, applied=applied)
+    session.agent_state = "thinking"
+    assert await ctl.apply_settings() == "later"
+    assert await ctl.apply_settings() == "later"
+    session.agent_state = "listening"
+    await settle()
+    assert applied == [1]
+
+
+async def test_closing_drops_a_save_that_is_still_waiting(tmp_path):
+    applied: list[int] = []
+    ctl, session, *_ = make(tmp_path, applied=applied)
+    session.agent_state = "speaking"
+    await ctl.apply_settings()
+    await ctl.aclose()
+    session.agent_state = "listening"
+    await settle()
+    assert applied == []

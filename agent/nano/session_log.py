@@ -31,6 +31,10 @@ class SessionLog:
         }
         self._write()
 
+    def set_config(self, config: dict) -> None:
+        self._data["config"] = config
+        self._write()
+
     def start_turn(self, user_final: str, *, interims: int = 0, cancelled: bool = False) -> int:
         idx = len(self._data["turns"])
         self._data["turns"].append({

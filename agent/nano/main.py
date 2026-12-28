@@ -227,15 +227,18 @@ async def entrypoint(ctx: agents.JobContext) -> None:
 
     current_log: list[SessionLog] = []  # shared with the tools; TurnController.new_session swaps it
 
+    def log_config() -> dict:
+        return {
+            "stt": stt.model,
+            "mcp": cfg.name,
+            "llm": f"{active_llm.provider}/{active_llm.model}/{user.effort}",
+            "tts": f"{active_tts.provider}/{active_tts.model}",
+        }
+
     def new_log() -> SessionLog:
         log = SessionLog(
             Path(s.sessions_dir),
-            config={
-                "stt": "typhoon-asr-realtime",
-                "mcp": cfg.name,
-                "llm": f"{active_llm.provider}/{active_llm.model}/{user.effort}",
-                "tts": f"{active_tts.provider}/{active_tts.model}",
-            },
+            config=log_config(),
             now=lambda: datetime.now(BANGKOK),
         )
         current_log[:] = [log]
@@ -305,16 +308,31 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         lambda u: build_tts(s, u, on_first_audio=on_first_audio), user
     )
 
-    async def apply_user_choice() -> None:
+    stt = AsrSTT(
+        ws_url=s.asr_ws_url, model=user.stt_provider, boost=user.stt_boost,
+        commit_timeout=COMMIT_TIMEOUT_S,
+    )
+
+    def llm_choice() -> tuple:  # what a running LLM was built from
+        return user.llm_provider, user.model, user.effort, agent.instructions
+
+    async def apply_user_choice(*, new_conversation: bool) -> None:
         nonlocal user
+        before = llm_choice()
         user = await fetch_user_settings(s.api_url, user)
         await agent.update_instructions(
             persona(user.display_name, user.particle, pc=pc is not None, tasks=tasks is not None))
-        active_llm.switch(user)  # builds from agent.instructions
+        if new_conversation or llm_choice() != before:
+            active_llm.switch(user)  # builds from agent.instructions
         active_tts.switch(user)
+        stt.configure(user.stt_provider, user.stt_boost)
+
+    async def apply_saved_settings() -> None:
+        await apply_user_choice(new_conversation=False)
+        safe_log(controller.log.set_config, log_config())
 
     session = AgentSession(
-        stt=AsrSTT(ws_url=s.asr_ws_url, commit_timeout=COMMIT_TIMEOUT_S),
+        stt=stt,
         llm=active_llm,
         tts=active_tts,
         turn_handling=TurnHandlingOptions(turn_detection="manual"),
@@ -322,8 +340,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     )
     controller = TurnController(
         session, gate=gate, events=events, new_log=new_log, timer=timer,
-        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=apply_user_choice, polite=speak,
-        stop_task=tasks.stop if tasks else None,
+        commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=lambda: apply_user_choice(new_conversation=True), polite=speak,
+        stop_task=tasks.stop if tasks else None, on_apply_settings=apply_saved_settings,
     )
     announcer = Announcer(session, holding=lambda: controller.holding)
     stop_when_the_page_leaves(ctx.room, controller.stop_pc_task, spawn)
@@ -381,6 +399,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
             spawn(events.latency(**latency))
 
     async def shutdown() -> None:
+        await controller.aclose()
         await controller.stop_pc_task()
         await announcer.aclose()
         ticker.cancel()
@@ -423,6 +442,10 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     @rpc("stop_pc_task")
     async def stop_pc_task(data: rtc.RpcInvocationData) -> str:
         return await controller.stop_pc_task()
+
+    @rpc("apply_settings")
+    async def apply_settings(data: rtc.RpcInvocationData) -> str:
+        return await controller.apply_settings()
 
     @rpc("new_session")
     async def new_session(data: rtc.RpcInvocationData) -> str:

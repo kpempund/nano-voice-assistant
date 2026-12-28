@@ -1,4 +1,5 @@
-"""Push-to-talk turn control: the RPC handlers behind start/end/cancel turn, confirm and new session."""
+"""Push-to-talk turn control: the RPC handlers behind start/end/cancel turn, confirm, apply
+settings and new session."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ RELEASE_TAIL_S = 0.2  # keep the mic open briefly after release so the last word
 MIN_HOLD_S = 0.3  # a shorter press is a tap, not something to transcribe
 APOLOGY_TH = "ขออภัยครับ ระบบมีปัญหาชั่วคราว ลองพูดใหม่อีกครั้งนะครับ"
 BAD_PAYLOAD = "error: bad payload"
+APPLY_POLL_S = 0.1
 
 
 class TurnController:
@@ -40,6 +42,7 @@ class TurnController:
         clock: Callable[[], float] = time.monotonic,
         polite: Callable[[str], str] = lambda text: text,
         stop_task: Callable[[], Awaitable[bool]] | None = None,
+        on_apply_settings: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._session = session
         self._gate = gate
@@ -53,6 +56,9 @@ class TurnController:
         self._clock = clock
         self.polite = polite
         self.stop_task = stop_task
+        self._on_apply_settings = on_apply_settings
+        self._switching = asyncio.Lock()  # a Save and New session must not switch at once
+        self._waiting_to_apply: asyncio.Task | None = None
         self._turn_started_at: float | None = None
         self._writing_down = False
         self.log: SessionLog = new_log()
@@ -127,13 +133,49 @@ class TurnController:
             await self.stop_task()
         return "ok"
 
+    async def apply_settings(self) -> str:
+        """Use the saved settings now, keeping the conversation; "later" while a reply is under way,
+        which switching would cut off."""
+        if self._replying():
+            if self._waiting_to_apply is None:
+                self._waiting_to_apply = asyncio.create_task(self._apply_after_the_reply())
+            return "later"
+        await self._apply()
+        return "ok"
+
+    def _replying(self) -> bool:
+        session = self._session
+        return session.agent_state in ("thinking", "speaking") or session.current_speech is not None
+
+    async def _apply_after_the_reply(self) -> None:
+        try:
+            while self._replying():
+                await self._sleep(APPLY_POLL_S)
+        finally:
+            self._waiting_to_apply = None  # a Save from here on needs its own turn
+        try:
+            await self._apply()
+        except Exception:
+            logger.exception("could not apply the saved settings")
+
+    async def _apply(self) -> None:
+        if self._on_apply_settings is not None:
+            async with self._switching:
+                await self._on_apply_settings()
+
+    async def aclose(self) -> None:
+        if (task := self._waiting_to_apply) is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def new_session(self) -> str:
         self._session.interrupt()
         await self.stop_pc_task()
         self._gate.cancel_current(decided_by="new_session")
         await self._session.current_agent.update_chat_ctx(ChatContext.empty())
         if self._on_new_session is not None:
-            await self._on_new_session()
+            async with self._switching:
+                await self._on_new_session()
         self.log.close()
         self.log = self._new_log()
         return "ok"

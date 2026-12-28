@@ -84,3 +84,9 @@ def test_close_sets_ended_at(tmp_path):
     assert read(log).get("ended_at") is None
     log.close()
     assert read(log)["ended_at"] == NOW.isoformat()
+
+
+def test_set_config_rewrites_the_log(tmp_path):
+    log = make(tmp_path)
+    log.set_config({"llm": "other"})
+    assert read(log)["config"] == {"llm": "other"}
