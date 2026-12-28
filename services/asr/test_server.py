@@ -17,9 +17,11 @@ class FakeModel:
     def __init__(self, text: str = "สวัสดี", fail: bool = False) -> None:
         self.text, self.fail = text, fail
         self.calls: list[np.ndarray] = []
+        self.boosts: list[list[str]] = []
 
-    def __call__(self, samples: np.ndarray) -> str:
+    def __call__(self, samples: np.ndarray, boost: list[str]) -> str:
         self.calls.append(samples)
+        self.boosts.append(boost)
         if self.fail:
             raise RuntimeError("CUDA out of memory")
         return self.text
@@ -30,8 +32,17 @@ def append(value: int, count: int) -> dict:
     return {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()}
 
 
-def connect(model: FakeModel):
-    return TestClient(create_app(model)).websocket_connect(URL, subprotocols=["realtime"])
+def client(typhoon: FakeModel, **others: FakeModel) -> TestClient:
+    return TestClient(create_app({"typhoon": typhoon, **others}))
+
+
+def connect(typhoon: FakeModel, **others: FakeModel):
+    return client(typhoon, **others).websocket_connect(URL, subprotocols=["realtime"])
+
+
+def update(**transcription) -> dict:
+    return {"type": "session.update", "session": {"audio": {"input": {
+        "format": {"type": "audio/pcm", "rate": 16000}, "transcription": transcription}}}}
 
 
 def commit(ws) -> dict:
@@ -41,8 +52,8 @@ def commit(ws) -> dict:
 
 
 def test_health():
-    reply = TestClient(create_app(FakeModel())).get("/health")
-    assert reply.json() == {"ok": True, "service": "typhoon-asr-realtime"}
+    reply = client(FakeModel()).get("/health")
+    assert reply.json() == {"ok": True, "service": "asr", "models": ["typhoon"]}
 
 
 def test_the_whole_utterance_is_transcribed_once_on_commit():
@@ -101,8 +112,8 @@ def test_a_model_failure_is_reported_as_an_error_event():
 
 def test_two_open_connections_keep_their_own_audio():
     model = FakeModel("x")
-    client = TestClient(create_app(model))
-    with client.websocket_connect(URL) as first, client.websocket_connect(URL) as second:
+    server = client(model)
+    with server.websocket_connect(URL) as first, server.websocket_connect(URL) as second:
         first.receive_json()
         second.receive_json()
         first.send_json(append(1, 1600))
@@ -110,3 +121,40 @@ def test_two_open_connections_keep_their_own_audio():
         assert commit(second)["transcript"] == "x"
         assert commit(first)["transcript"] == "x"
     assert [len(c) for c in model.calls] == [3200, 1600]
+
+
+def test_the_session_picks_the_model_and_its_boost_words():
+    typhoon, poopey = FakeModel("a"), FakeModel("b")
+    with connect(typhoon, poopeyasr=poopey) as ws:
+        ws.receive_json()
+        ws.send_json(update(model="poopeyasr", boost=["ภูมิ", "spotify"]))
+        assert ws.receive_json()["type"] == "session.updated"
+        ws.send_json(append(100, 3200))
+        assert commit(ws)["transcript"] == "b"
+    assert typhoon.calls == [] and poopey.boosts == [["ภูมิ", "spotify"]]
+
+
+def test_a_model_that_did_not_load_is_refused_and_not_replaced():
+    typhoon = FakeModel("a")
+    with connect(typhoon) as ws:
+        ws.receive_json()
+        ws.send_json(update(model="poopeyasr"))
+        assert ws.receive_json()["error"]["code"] == "model_unavailable"
+        ws.send_json(append(100, 3200))
+        assert commit(ws)["error"]["code"] == "model_unavailable"
+    assert typhoon.calls == []
+
+
+def test_an_unknown_model_is_refused():
+    with connect(FakeModel()) as ws:
+        ws.receive_json()
+        ws.send_json(update(model="whisper"))
+        assert ws.receive_json()["error"]["code"] == "unknown_model"
+
+
+def test_boost_that_is_not_a_list_of_strings_is_refused():
+    with connect(FakeModel()) as ws:
+        ws.receive_json()
+        for bad in ("x", [1], {"a": 1}):
+            ws.send_json(update(model="typhoon", boost=bad))
+            assert ws.receive_json()["error"]["code"] == "invalid_boost"

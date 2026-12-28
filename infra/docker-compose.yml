@@ -13,6 +13,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
+    environment: # only to download PoopeyASR into an empty volume (services/asr/README.md)
+      - HF_TOKEN=${HF_TOKEN:-}
     volumes:
       - asr-models:/models
     deploy:

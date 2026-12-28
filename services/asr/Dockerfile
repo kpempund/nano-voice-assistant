@@ -9,6 +9,7 @@ RUN git clone https://github.com/NVIDIA/NeMo /opt/NeMo && cd /opt/NeMo && git ch
     && pip install --no-cache-dir -e ".[asr]"
 RUN pip install --no-cache-dir torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
 RUN pip install --no-cache-dir "fastapi>=0.115.0" "uvicorn[standard]>=0.30.0"
+RUN pip install --no-cache-dir "paxa-poopeyasr==0.3.0"
 WORKDIR /opt/asr
 ENV TRITON_CACHE_DIR=/models/.triton HF_HOME=/models/.hf
 COPY serve.py /opt/asr/serve.py

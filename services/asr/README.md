@@ -1,8 +1,22 @@
 # Speech recognition service (`asr`)
 
-GPU container running [`typhoon-ai/typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime)
-(Thai, FastConformer-Transducer, 114M parameters) behind a small FastAPI WebSocket server,
-`serve.py`.
+GPU container with two Thai speech recognizers behind a small FastAPI WebSocket server,
+`serve.py`. Settings → **Speech recognition** picks the one Nano uses.
+
+| `model` | Weights | Notes |
+|---|---|---|
+| `typhoon` (default) | [`typhoon-ai/typhoon-asr-realtime`](https://huggingface.co/typhoon-ai/typhoon-asr-realtime), FastConformer-Transducer, 114M, CC-BY-4.0 | |
+| `poopeyasr` | [`paxalabs/paxa-poopeyasr-50m`](https://huggingface.co/paxalabs/paxa-poopeyasr-50m), 50M, CC BY-SA 4.0 | takes boost words |
+
+Paxa PoopeyASR by Paxa Labs is used under CC BY-SA 4.0.
+
+## PoopeyASR access
+
+The weights are gated. Once: accept the terms on the model page, make a Read token at
+https://huggingface.co/settings/tokens, put it in `.env` as `HF_TOKEN` and start `asr`. The
+weights stay in the `asr-models` volume, so the token can be removed afterwards. Without them
+the service still starts with Typhoon alone, and choosing PoopeyASR fails with
+`model_unavailable`.
 
 Push-to-talk only needs the transcript after the button is released, so the server collects the
 audio and transcribes the whole utterance in one pass. It sends no interim text.
@@ -15,7 +29,7 @@ are a subset of the OpenAI Realtime transcription API:
 | Client sends | Server answers |
 |---|---|
 | (connect) | `session.created` |
-| `session.update` | `session.updated` |
+| `session.update` (`session.audio.input.transcription`: `{"model", "boost": [words]}`) | `session.updated` |
 | `input_audio_buffer.append` (base64 PCM16, mono, 16 kHz) | nothing |
 | `input_audio_buffer.commit` | `input_audio_buffer.committed`, then `conversation.item.input_audio_transcription.completed` |
 
@@ -46,7 +60,7 @@ transcribe. The first start downloads the model into the named volume `asr-model
 
 ```bash
 curl -s localhost:8000/health
-# {"ok":true,"service":"typhoon-asr-realtime"}
+# {"ok":true,"service":"asr","models":["typhoon","poopeyasr"]}
 docker compose --env-file .env -f infra/docker-compose.yml logs -f asr   # one line per utterance
 ```
 
