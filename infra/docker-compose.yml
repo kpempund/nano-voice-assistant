@@ -18,7 +18,8 @@ services:
     volumes:
       - asr-models:/models
 
-  wayu-tts:
+  wayu-tts: # about 1.7 GB of RAM, so it runs only when asked: `up -d wayu-tts` (see README)
+    profiles: [wayu]
     build: ../services/wayu-tts
     restart: unless-stopped
     ports:

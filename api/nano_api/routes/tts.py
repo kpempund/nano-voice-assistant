@@ -18,6 +18,11 @@ router = APIRouter()
 PAXA_URL = "https://api.paxalabs.com/v1/tts"
 PAXA_MODEL = "paxa-tts-flash-v2"
 _VOICES = {"paxa": PAXA_VOICES, "wayu": WAYU_VOICES}
+_UNREACHABLE = {
+    "paxa": "Cannot reach Paxa",
+    "wayu": "Wayu is not running. Start it with: "
+    "docker compose --env-file .env -f infra/docker-compose.yml up -d wayu-tts",
+}
 
 
 class PreviewRequest(BaseModel):
@@ -67,7 +72,7 @@ async def preview(body: PreviewRequest, request: Request) -> Response:
         async with httpx.AsyncClient(transport=request.app.state.preview_transport, timeout=20) as client:
             reply = await client.post(url, json=payload, headers=headers)
     except httpx.HTTPError as exc:
-        raise HTTPException(502, f"Cannot reach {name}") from exc
+        raise HTTPException(502, _UNREACHABLE[body.engine]) from exc
     if reply.status_code != 200:
         try:
             reason = str(reply.json()["title"])

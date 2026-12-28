@@ -83,6 +83,13 @@ def test_an_engine_that_cannot_be_reached_is_reported(preview, engine, voice, er
     assert reply.status_code == 502 and engine in reply.json()["detail"].lower()
 
 
+def test_wayu_off_says_how_to_start_it(preview):
+    """It takes about 1.7 GB of RAM, so docker compose leaves it off by default."""
+    engines = Engines(error=httpx.ConnectError("no route"))
+    reply = preview(engines).post("/tts/preview", json={"engine": "wayu", "voice": "f_young_warm"})
+    assert "up -d wayu-tts" in reply.json()["detail"]
+
+
 @pytest.mark.parametrize(
     "body",
     [

@@ -14,7 +14,7 @@ export const VOICE_ENGINES: Record<Engine, { label: string; hint: string }> = {
   },
   wayu: {
     label: "Wayu (on this PC)",
-    hint: "Runs on your GPU. Non-commercial use only (CC-BY-NC).",
+    hint: "Runs on your GPU, and must be started first (see README). Non-commercial use only (CC-BY-NC).",
   },
 }
 
