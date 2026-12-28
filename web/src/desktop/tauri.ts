@@ -10,13 +10,18 @@ export function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>
   return invoke<T>(cmd, args)
 }
 
-export function listen<T>(event: string, fn: (payload: T) => void): () => void {
+export function listen<T>(event: string, fn: (payload: T) => void, onListening?: () => void): () => void {
   let stopped = false
   // This window's own listener: the global one also gets events sent to the other window.
   const unlisten = getCurrentWebviewWindow().listen<T>(event, (e) => {
     if (!stopped) fn(e.payload)
   })
-  unlisten.catch((err) => console.error(`could not listen for ${event}`, err))
+  unlisten.then(
+    () => {
+      if (!stopped) onListening?.()
+    },
+    (err) => console.error(`could not listen for ${event}`, err),
+  )
   return () => {
     if (stopped) return
     stopped = true

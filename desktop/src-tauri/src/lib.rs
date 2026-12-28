@@ -1,5 +1,6 @@
 mod esc_hook;
 mod hotkey;
+mod popup;
 mod tray;
 
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
@@ -37,20 +38,27 @@ pub fn run() {
         )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(hotkey::Hotkey::default())
-        .invoke_handler(tauri::generate_handler![hotkey::set_hotkey])
+        .manage(popup::Shown::default())
+        .invoke_handler(tauri::generate_handler![
+            hotkey::set_hotkey,
+            popup::popup_layout,
+            popup::popup_hide
+        ])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             open_main_window(app, !start_hidden(&args))?;
+            popup::build(app)?;
             tray::build(app.handle())?;
             Ok(())
         })
-        // The window holds the voice session, so closing it only hides it.
+        // Neither window is destroyed by closing it: the main one holds the voice session and only
+        // hides, and the popup hides itself.
         .on_window_event(|window, event| {
-            if window.label() != "main" {
-                return;
-            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                if window.label() != "main" {
+                    return;
+                }
                 if let Err(error) = window.hide() {
                     eprintln!("could not hide the window: {error}");
                 }
@@ -82,6 +90,8 @@ fn open_main_window(app: &App, visible: bool) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Nano")
         .visible(visible)
+        // Started hidden, the page must not believe it has the focus: the popup would stay away.
+        .focused(visible)
         .inner_size(1280.0, 800.0)
         .min_inner_size(420.0, 600.0)
         .additional_browser_args(BROWSER_ARGS)

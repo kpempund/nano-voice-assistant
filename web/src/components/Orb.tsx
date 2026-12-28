@@ -8,9 +8,21 @@ const ACCENT: Rgb = [0x45 / 255, 0xd6 / 255, 0xcf / 255]
 const LIGHT: Rgb = [0xc9 / 255, 1, 0xf9 / 255]
 const MAX_PX = 1600
 
-/** `track` is the voice the orb follows: the microphone while listening, Nano while speaking. */
-export function Orb({ mood, track }: { mood: OrbMood; track?: NanoContextValue["agentAudioTrack"] }) {
-  const volume = useTrackVolume(track as never)
+/**
+ * `track` is the voice the orb follows: the microphone while listening, Nano while speaking.
+ * `level` is that loudness already measured, for a window that has no track.
+ */
+export function Orb({
+  mood,
+  track,
+  level,
+}: {
+  mood: OrbMood
+  track?: NanoContextValue["agentAudioTrack"]
+  level?: number
+}) {
+  const tracked = useTrackVolume(track as never)
+  const volume = level ?? tracked
   const holder = useRef<HTMLDivElement>(null)
   const live = useRef({ mood, volume })
   live.current = { mood, volume }

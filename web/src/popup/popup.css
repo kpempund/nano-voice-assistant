@@ -1,0 +1,53 @@
+/* The popup window only, on top of hud.css. Sizes and colours are the approved mockup's. */
+html, body { background: transparent; overflow: hidden; color-scheme: normal; }
+
+.hud.popup {
+  min-height: 0;
+  align-items: center;
+  /* Rust leaves this much room above and below the card, for the shadow. */
+  padding-block: 16px;
+  animation: popup-in 120ms;
+  transition: opacity 120ms;
+
+  &.leaving { opacity: 0; transition-duration: 200ms; }
+
+  .pop { --tone: var(--acc); position: relative; color: var(--ink); background: color-mix(in srgb, var(--deep) 20%, #02070d); border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); border-radius: 12px; box-shadow: 0 10px 30px rgb(2 6 13 / .42); }
+  .pop.warm { --tone: var(--warm); background: color-mix(in srgb, var(--warm) 9%, #04080f); }
+  .pop::before, .pop::after { content: ""; position: absolute; width: 14px; height: 14px; border: 2px solid var(--tone); pointer-events: none; }
+  .pop::before { left: -1px; top: -1px; border-right: 0; border-bottom: 0; border-top-left-radius: 12px; }
+  .pop::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; border-bottom-right-radius: 12px; }
+
+  .slot { flex: none; position: relative; width: 44px; height: 44px; }
+  /* Drawn four times as large and scaled down: drawn at 31px, the orb's dots merge into a white disc. */
+  .slot .orb { position: absolute; left: 50%; top: 50%; width: 124px; transform: translate(-50%, -50%) scale(.25); }
+
+  .row { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 18px 0 6px; }
+  .lab { max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 500; color: var(--acc2); }
+  .wave { height: 24px; color: var(--acc); }
+
+  .say { width: 360px; display: flex; align-items: center; gap: 12px; padding: 6px 18px 8px 6px; font-size: 15.5px; line-height: 1.6; }
+  .say p { min-width: 0; padding: 4px 0; overflow-wrap: anywhere; text-wrap: pretty; }
+  /* three lines; what does not fit leaves at the top */
+  .last-lines { flex: 1; min-width: 0; max-height: 3lh; margin-block: 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .last-lines p { flex: none; padding: 0; }
+
+  .job { width: 360px; display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 6px; }
+  .job div { flex: 1; min-width: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+  .job small { display: block; color: var(--dim); font-size: 13.5px; }
+  .job button { min-height: 36px; padding: 0 14px; font-size: 14.5px; border: 1px solid color-mix(in srgb, var(--acc) 45%, transparent); border-radius: 6px; cursor: pointer; }
+  .job button:hover { background: color-mix(in srgb, var(--acc) 14%, transparent); }
+
+  /* ---- approval: the frame is .pop, and only the details scroll inside it */
+  .approval { width: 360px; max-height: var(--tallest); display: flex; flex-direction: column; padding: 14px 16px; }
+  .approval .panel.ask { min-height: 0; display: flex; flex-direction: column; padding: 0; border: 0; background: none; }
+  .approval .panel.ask::before, .approval .panel.ask::after { display: none; }
+  .approval .ask header { flex: none; font-size: 15px; }
+  .approval .ask dl { min-height: 0; align-content: start; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--warm) 45%, transparent) transparent; font-size: 14.5px; }
+  .approval .ask dd { display: block; overflow: visible; }
+  .approval .ask pre { max-height: none; overflow: visible; }
+  .approval .ask footer { flex: none; }
+  .approval .ask footer button { min-height: 40px; font-size: 15px; cursor: pointer; }
+  .approval .wave { flex: none; justify-content: center; height: 24px; margin-top: 10px; color: var(--warm); }
+}
+
+@keyframes popup-in { from { opacity: 0; } }

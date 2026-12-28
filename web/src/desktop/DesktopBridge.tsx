@@ -1,10 +1,16 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useTrackVolume } from "@livekit/components-react"
 import { toast } from "sonner"
+import { activeTaskId, type TranscriptMessage } from "@/agent/timeline"
 import { useSettings } from "@/api/queries"
-import { call, isDesktop, listen } from "@/desktop/tauri"
+import { useActiveConfirm } from "@/components/transcript/useActiveConfirm"
+import { popupView, type PopupAction, type PopupInput, type PopupView } from "@/desktop/popupView"
+import { call, emitTo, isDesktop, listen } from "@/desktop/tauri"
 import { errorMessage } from "@/lib/errors"
-import { useNano } from "@/session/NanoSessionProvider"
+import { useNano, type NanoContextValue } from "@/session/NanoSessionProvider"
 import { useNanoStatus } from "@/session/useNanoStatus"
+
+const LINGER_MS = 2500
 
 /** Connects the desktop app to the session. It does nothing in a browser. */
 export function DesktopBridge() {
@@ -12,23 +18,70 @@ export function DesktopBridge() {
 }
 
 function Bridge() {
-  const { ptt } = useNano()
-  const { ready } = useNanoStatus()
+  const { ptt, pttState, events, messages, agentState, rpc, localMicTrack, agentAudioTrack } = useNano()
+  const { ready, gone, held, mood, label } = useNanoStatus()
   const settings = useSettings()
   const combo = settings.data?.ptt_key ?? (settings.isError ? "Ctrl+Space" : undefined)
 
-  // So that the listener is not remade, and an event lost, each time readiness changes.
-  const readyRef = useRef(ready)
-  readyRef.current = ready
+  const confirm = useActiveConfirm()
+  const taskId = activeTaskId(events)
+  const task = taskId === null ? null : events.tasks[taskId]
+  const reply = useReply(messages, agentState === "speaking", held)
+  const mainFocused = useDocumentFocus()
+  const [notice, showNotice] = useNotice()
+
+  // Between letting go of the key and the agent starting to think, nothing else says we are waiting.
+  const waiting = pttState === "finishing" && mood === "idle"
+  const view = popupView({
+    mainFocused,
+    held,
+    mood: waiting ? "think" : mood,
+    label: waiting ? "Thinking" : label,
+    reply,
+    confirm,
+    task,
+    notice,
+  })
+  usePopupView(view)
+
+  // So that the listeners are not remade, and an event lost, each time these change.
+  const live = useRef({ ready, gone, confirm, taskId, rpc })
+  live.current = { ready, gone, confirm, taskId, rpc }
 
   useEffect(
     () =>
       listen<"press" | "release" | "cancel">("ptt", (key) => {
         if (key === "release") ptt.release()
         else if (key === "cancel") ptt.cancel()
-        else if (readyRef.current) ptt.press()
+        else if (live.current.ready) ptt.press()
+        else {
+          const text = live.current.gone ? "Nano is disconnected" : "Nano is not ready yet"
+          showNotice({ tone: "info", text })
+        }
       }),
-    [ptt],
+    [ptt, showNotice],
+  )
+
+  const onTheWay = useRef(new Set<string>())
+  useEffect(
+    () =>
+      listen<PopupAction>("popup-action", async ({ type, id }) => {
+        const { confirm, taskId, rpc } = live.current
+        if (id !== (type === "stop" ? taskId : confirm?.id) || onTheWay.current.has(id)) return
+        onTheWay.current.add(id)
+        try {
+          const res =
+            type === "stop"
+              ? await rpc("stop_pc_task", "", 10000)
+              : await rpc("confirm_decision", JSON.stringify({ action_id: id, decision: type }), 20000)
+          if (res !== "ok") showNotice({ tone: "error", text: res.replace(/^error:\s*/, "") })
+        } catch {
+          showNotice({ tone: "error", text: "Nano didn't respond" })
+        } finally {
+          onTheWay.current.delete(id)
+        }
+      }),
+    [showNotice],
   )
 
   // A session lost mid-hold must not leave the mic open.
@@ -41,5 +94,96 @@ function Bridge() {
     call("set_hotkey", { combo }).catch((err: unknown) => toast.error(errorMessage(err)))
   }, [combo])
 
+  const listening = view.kind === "listen" || (view.kind === "confirm" && view.listening)
+  // The orb speaks before the text arrives, while the popup still says "Speaking".
+  const speaking = (view.kind === "speak" || view.kind === "think") && agentState === "speaking"
+  if (!listening && !speaking) return null
+  return <PopupLevel track={listening ? localMicTrack : agentAudioTrack} />
+}
+
+/** The popup has no audio of its own, so the loudness is measured here. */
+function PopupLevel({ track }: { track: NanoContextValue["localMicTrack"] }) {
+  const volume = useTrackVolume(track as never)
+  useEffect(() => emitTo("popup", "popup-level", Math.min(1, volume)), [volume])
   return null
+}
+
+function usePopupView(view: PopupView) {
+  const json = JSON.stringify(view)
+  const latest = useRef(view)
+  latest.current = view
+
+  useEffect(() => {
+    const hide = () => emitTo("popup", "popup-view", { kind: "hidden" })
+    // The popup's page may load after the last view was sent.
+    const stop = listen("popup-ready", () => emitTo("popup", "popup-view", latest.current))
+    // A reload runs no cleanup, and must not leave a dead card on screen.
+    window.addEventListener("pagehide", hide)
+    return () => {
+      stop()
+      window.removeEventListener("pagehide", hide)
+      hide()
+    }
+  }, [])
+
+  useEffect(() => emitTo("popup", "popup-view", latest.current), [json])
+}
+
+/** A window hidden in the tray loses the focus too, so this needs no call into Tauri. */
+function useDocumentFocus(): boolean {
+  const [focused, setFocused] = useState(() => document.hasFocus())
+  useEffect(() => {
+    const on = () => setFocused(true)
+    const off = () => setFocused(false)
+    setFocused(document.hasFocus())
+    window.addEventListener("focus", on)
+    window.addEventListener("blur", off)
+    return () => {
+      window.removeEventListener("focus", on)
+      window.removeEventListener("blur", off)
+    }
+  }, [])
+  return focused
+}
+
+function useNotice() {
+  const [notice, setNotice] = useState<PopupInput["notice"]>(null)
+  useEffect(() => {
+    if (!notice) return
+    const id = setTimeout(() => setNotice(null), LINGER_MS)
+    return () => clearTimeout(id)
+  }, [notice])
+  return [notice, setNotice] as const
+}
+
+/** Nano's text since your last message, until a moment after it stops being said. */
+function useReply(messages: TranscriptMessage[], speaking: boolean, held: boolean): string | null {
+  const [pressedAt, setPressedAt] = useState(0)
+  const [wasHeld, setWasHeld] = useState(held)
+  const [over, setOver] = useState("")
+  if (held !== wasHeld) {
+    setWasHeld(held)
+    if (held) {
+      setPressedAt(Date.now())
+      setOver("")
+    }
+  }
+
+  const lastOfYours = messages.findLastIndex((m) => m.role === "user")
+  // Your words may arrive late, so what Nano said before the press is dropped by time too.
+  const text = messages
+    .slice(lastOfYours + 1)
+    .filter((m) => m.seenAt >= pressedAt)
+    .map((m) => m.text)
+    .join(" ")
+    .trim()
+
+  useEffect(() => {
+    if (speaking) return setOver("")
+    if (!text) return
+    const id = setTimeout(() => setOver(text), LINGER_MS)
+    return () => clearTimeout(id)
+  }, [speaking, text])
+
+  return text && text !== over ? text : null
 }

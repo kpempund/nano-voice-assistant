@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { act, cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 
 const bus = vi.hoisted(() => {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
@@ -14,32 +14,39 @@ const bus = vi.hoisted(() => {
   }
 })
 const call = vi.hoisted(() => vi.fn())
+const emitTo = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ error: vi.fn() }))
 let desktop = true
 let nano: Record<string, unknown>
 let settings: { data?: { ptt_key: string }; isError?: boolean }
 
-vi.mock("@/desktop/tauri", () => ({ isDesktop: () => desktop, call, listen: bus.listen }))
+vi.mock("@/desktop/tauri", () => ({ isDesktop: () => desktop, call, emitTo, listen: bus.listen }))
+vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0.4 }))
 vi.mock("@/session/NanoSessionProvider", () => ({ useNano: () => nano }))
 vi.mock("@/api/queries", () => ({ useSettings: () => settings }))
 vi.mock("sonner", () => ({ toast }))
 
 import { DesktopBridge } from "./DesktopBridge"
-import { initialEvents } from "@/agent/timeline"
+import { initialEvents, reduceEvent } from "@/agent/timeline"
 
+const rpc = vi.fn()
 const ptt = { state: "idle", press: vi.fn(), release: vi.fn(), cancel: vi.fn() }
 
 beforeEach(() => {
   desktop = true
   ptt.state = "idle"
-  nano = { status: "connected", agentIdentity: "agent", agentState: "idle", pttState: "idle", ptt, events: initialEvents }
+  nano = { status: "connected", agentIdentity: "agent", agentState: "idle", pttState: "idle", ptt, events: initialEvents, messages: [], rpc }
   settings = { data: { ptt_key: "Alt+KeyN" } }
   call.mockResolvedValue(undefined)
+  rpc.mockResolvedValue("ok")
+  vi.spyOn(document, "hasFocus").mockReturnValue(false)
 })
 afterEach(() => {
   cleanup()
   bus.listeners.clear()
   vi.clearAllMocks()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 test("the system-wide key drives the controller", () => {
@@ -111,4 +118,117 @@ test("in a browser it does nothing", () => {
   render(<DesktopBridge />)
   expect(bus.listen).not.toHaveBeenCalled()
   expect(call).not.toHaveBeenCalled()
+})
+
+const sent = () => emitTo.mock.calls.filter(([, event]) => event === "popup-view").map(([, , view]) => view)
+const said = (id: string, role: "user" | "agent", text: string) => ({ id, role, text, streaming: false, seenAt: Date.now() })
+const asked = () =>
+  reduceEvent(
+    initialEvents,
+    { v: 1, type: "confirm", action: { id: "c1", tool: "x", summary: "s", details: {}, expires_in_s: 60 } },
+    Date.now(),
+  )
+const act_ = (payload: unknown) => act(async () => bus.emit("popup-action", payload))
+
+test("the popup gets the view, on asking too, and nothing is left when the bridge goes", () => {
+  const { rerender, unmount } = render(<DesktopBridge />)
+  nano = { ...nano, pttState: "holding" }
+  rerender(<DesktopBridge />)
+  expect(sent().at(-1)).toEqual({ kind: "listen" })
+  expect(emitTo).toHaveBeenCalledWith("popup", "popup-level", 0.4)
+  emitTo.mockClear()
+  act(() => bus.emit("popup-ready", null))
+  expect(sent()).toEqual([{ kind: "listen" }])
+  unmount()
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+})
+
+test("a reload of the page hides the popup", () => {
+  render(<DesktopBridge />)
+  emitTo.mockClear()
+  fireEvent(window, new Event("pagehide"))
+  expect(sent()).toEqual([{ kind: "hidden" }])
+})
+
+test("a focused main window keeps the popup away", () => {
+  nano = { ...nano, pttState: "holding" }
+  render(<DesktopBridge />)
+  act(() => void fireEvent.focus(window))
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+  act(() => void fireEvent.blur(window))
+  expect(sent().at(-1)).toEqual({ kind: "listen" })
+})
+
+test("the reply is what Nano said since you, and goes after the voice", () => {
+  vi.useFakeTimers()
+  nano = { ...nano, messages: [said("1", "agent", "old"), said("2", "user", "hi")] }
+  const { rerender } = render(<DesktopBridge />)
+  const messages = [...(nano.messages as unknown[]), said("3", "agent", "ได้ครับ")]
+  nano = { ...nano, agentState: "speaking", messages }
+  rerender(<DesktopBridge />)
+  act(() => void vi.advanceTimersByTime(10_000))
+  expect(sent().at(-1)).toEqual({ kind: "speak", text: "ได้ครับ" })
+  nano = { ...nano, agentState: "idle" }
+  rerender(<DesktopBridge />)
+  act(() => void vi.advanceTimersByTime(2400))
+  expect(sent().at(-1)).toEqual({ kind: "speak", text: "ได้ครับ" })
+  act(() => void vi.advanceTimersByTime(100))
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+})
+
+test("a new press forgets the last reply, and the wait after it is shown", () => {
+  vi.useFakeTimers()
+  nano = { ...nano, agentState: "speaking", messages: [said("1", "agent", "old")] }
+  const { rerender } = render(<DesktopBridge />)
+  act(() => void vi.advanceTimersByTime(10))
+  nano = { ...nano, pttState: "holding" }
+  rerender(<DesktopBridge />)
+  nano = { ...nano, agentState: "idle", pttState: "finishing" }
+  rerender(<DesktopBridge />)
+  expect(sent().at(-1)).toEqual({ kind: "think", label: "Thinking" })
+})
+
+test("a press that cannot be heard says so for a moment", () => {
+  vi.useFakeTimers()
+  nano = { ...nano, status: "connecting", agentIdentity: undefined }
+  render(<DesktopBridge />)
+  act(() => bus.emit("ptt", "press"))
+  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "info", text: "Nano is not ready yet" })
+  act(() => void vi.advanceTimersByTime(2500))
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+})
+
+test("the popup's buttons act only on what is waiting now", async () => {
+  nano = { ...nano, events: asked() }
+  render(<DesktopBridge />)
+  await act_({ type: "approve", id: "old" })
+  await act_({ type: "stop", id: "c1" })
+  expect(rpc).not.toHaveBeenCalled()
+  await act_({ type: "approve", id: "c1" })
+  expect(rpc).toHaveBeenCalledWith("confirm_decision", JSON.stringify({ action_id: "c1", decision: "approve" }), 20000)
+})
+
+test("a second click while the first is on its way does nothing", async () => {
+  rpc.mockReturnValue(new Promise(() => {}))
+  nano = { ...nano, events: asked() }
+  render(<DesktopBridge />)
+  await act_({ type: "cancel", id: "c1" })
+  await act_({ type: "approve", id: "c1" })
+  expect(rpc).toHaveBeenCalledTimes(1)
+})
+
+test("stop ends the task, and a refusal or silence is shown", async () => {
+  const running = reduceEvent(
+    initialEvents,
+    { v: 1, type: "pc_task", id: "t1", app: "Spotify", goal: "g", state: "running", step: "", steps_done: 0 },
+    Date.now(),
+  )
+  rpc.mockResolvedValueOnce("error: no task is running").mockRejectedValueOnce(new Error("timeout"))
+  nano = { ...nano, events: running }
+  render(<DesktopBridge />)
+  await act_({ type: "stop", id: "t1" })
+  expect(rpc).toHaveBeenCalledWith("stop_pc_task", "", 10000)
+  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "error", text: "no task is running" })
+  await act_({ type: "stop", id: "t1" })
+  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "error", text: "Nano didn't respond" })
 })
