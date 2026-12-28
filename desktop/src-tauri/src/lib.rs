@@ -1,3 +1,4 @@
+mod esc_hook;
 mod hotkey;
 mod tray;
 

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
@@ -12,7 +12,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 
+use crate::esc_hook::{self, EscHook};
+
 const POLL: Duration = Duration::from_millis(10);
+const ESC_UP_LIMIT: Duration = Duration::from_secs(5);
 
 // The names are KeyboardEvent.code values, which is what Settings stores.
 const NAMED: &[(&str, VIRTUAL_KEY)] = &[
@@ -140,6 +143,11 @@ impl Ptt {
     }
 }
 
+struct Reading {
+    keys: Keys,
+    esc_held: bool,
+}
+
 fn after_press(k: Keys) -> Option<Ptt> {
     if k.esc {
         Some(Ptt::Cancel)
@@ -180,7 +188,13 @@ pub fn set_hotkey(app: AppHandle, state: State<Hotkey>, combo: String) -> Result
         .on_shortcut(shortcut, move |app, _, event| {
             // Its Released watches only the main key, so `watch` finds the end of the hold.
             if event.state == ShortcutState::Pressed {
-                watch(app, parsed, &holding);
+                let app = app.clone();
+                watch(
+                    &holding,
+                    move || keyboard(parsed),
+                    move |event| send(&app, event),
+                    ESC_UP_LIMIT,
+                );
             }
         })
         .map_err(|error| {
@@ -196,23 +210,51 @@ pub fn set_hotkey(app: AppHandle, state: State<Hotkey>, combo: String) -> Result
     Ok(())
 }
 
-fn watch(app: &AppHandle, combo: Combo, holding: &Arc<AtomicBool>) {
+// Sends the press, then watches on a thread of its own for the end of the hold.
+fn watch<R: FnMut() -> Reading>(
+    holding: &Arc<AtomicBool>,
+    keyboard: impl FnOnce() -> R + Send + 'static,
+    send: impl Fn(Ptt) + Send + 'static,
+    esc_up_limit: Duration,
+) -> Option<JoinHandle<()>> {
     if holding.swap(true, Ordering::SeqCst) {
-        return;
+        return None;
     }
     let holding = Holding(holding.clone());
-    send(app, Ptt::Press);
-    let app = app.clone();
-    thread::spawn(move || {
+    send(Ptt::Press);
+    Some(thread::spawn(move || {
         let _holding = holding;
+        let mut read = keyboard();
         let end = loop {
-            if let Some(end) = after_press(combo.read(is_down)) {
+            if let Some(end) = after_press(read().keys) {
                 break end;
             }
-            thread::sleep(POLL);
         };
-        send(&app, end);
-    });
+        send(end);
+        // Unhooking with Esc still down would let its repeats reach Windows.
+        let deadline = Instant::now() + esc_up_limit;
+        while read().esc_held && Instant::now() < deadline {}
+    }))
+}
+
+// Call on the watching thread: the Esc hook belongs to the thread that installs it.
+fn keyboard(combo: Combo) -> impl FnMut() -> Reading {
+    // Without the hook the hold still works, but Esc also reaches Windows.
+    let hook = EscHook::install()
+        .map_err(|error| eprintln!("could not hook Esc: {error}"))
+        .ok();
+    move || {
+        esc_hook::pump(POLL);
+        let mut keys = combo.read(is_down);
+        // A swallowed key never shows in GetAsyncKeyState.
+        if let Some(hook) = &hook {
+            keys.esc = hook.pressed();
+        }
+        Reading {
+            keys,
+            esc_held: hook.as_ref().is_some_and(EscHook::held),
+        }
+    }
 }
 
 fn is_down(vk: u16) -> bool {
@@ -228,6 +270,8 @@ fn send(app: &AppHandle, event: Ptt) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
 
     #[test]
@@ -302,5 +346,79 @@ mod tests {
         assert!(mods("Meta+F9", &[0x5B]));
         assert!(mods("Meta+F9", &[0x5C]));
         assert!(!mods("Meta+F9", &[]));
+    }
+
+    fn reading(main: bool, esc: bool, esc_held: bool) -> Reading {
+        let keys = Keys {
+            main,
+            mods: true,
+            esc,
+        };
+        Reading { keys, esc_held }
+    }
+
+    // Runs one hold on made-up readings and returns what was sent and how many were left.
+    fn run_hold(readings: Vec<Reading>) -> (Vec<Ptt>, usize) {
+        let holding = Arc::new(AtomicBool::new(false));
+        let (sent, events) = mpsc::channel();
+        let (left, remaining) = mpsc::channel();
+        let flag = holding.clone();
+        let mut readings = readings.into_iter();
+        let keyboard = move || {
+            move || {
+                assert!(flag.load(Ordering::SeqCst));
+                let next = readings.next().expect("read past the end");
+                left.send(readings.len()).unwrap();
+                next
+            }
+        };
+        let send = move |event| sent.send(event).unwrap();
+        let thread = watch(&holding, keyboard, send, ESC_UP_LIMIT).unwrap();
+        thread.join().unwrap();
+        assert!(!holding.load(Ordering::SeqCst));
+        (events.iter().collect(), remaining.iter().last().unwrap())
+    }
+
+    #[test]
+    fn a_hold_sends_the_press_and_then_its_end() {
+        let (sent, left) = run_hold(vec![
+            reading(true, false, false),
+            reading(false, false, false),
+            reading(false, false, false),
+        ]);
+        assert_eq!(sent, [Ptt::Press, Ptt::Release]);
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn after_a_cancel_the_watch_goes_on_until_esc_is_up() {
+        let (sent, left) = run_hold(vec![
+            reading(true, true, true),
+            reading(true, true, true),
+            reading(true, true, true),
+            reading(true, true, false),
+        ]);
+        assert_eq!(sent, [Ptt::Press, Ptt::Cancel]);
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn an_esc_that_never_comes_up_does_not_keep_the_watch_alive() {
+        let holding = Arc::new(AtomicBool::new(false));
+        let keyboard = || || reading(true, true, true);
+        let limit = Duration::from_millis(20);
+        watch(&holding, keyboard, |_| {}, limit)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(!holding.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_press_during_a_hold_is_ignored() {
+        let holding = Arc::new(AtomicBool::new(true));
+        let keyboard = || || reading(false, false, false);
+        let send = |_| panic!("nothing to send");
+        assert!(watch(&holding, keyboard, send, ESC_UP_LIMIT).is_none());
     }
 }
