@@ -4,13 +4,7 @@ Google Workspace MCP server (`workspace-mcp` 2.8.0) giving the agent Gmail, Cale
 
 ## Start
 
-The root compose command starts the full stack (`livekit`, `asr`, `workspace-mcp`, `agent`, `api`):
-
-```bash
-docker compose --env-file .env -f infra/docker-compose.yml up -d
-```
-
-To start only `workspace-mcp`:
+The desktop app starts it from this folder's environment (`infra\setup-native.ps1` installs it). In Docker:
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d workspace-mcp
@@ -22,11 +16,11 @@ Requires `secrets/google_client_secret.json` (OAuth client) and `USER_GOOGLE_EMA
 
 The first tool call returns a consent URL. Open it in a browser and approve. The redirect goes to `http://localhost:8001/oauth2callback`.
 
-Credentials are stored in the `google-creds` Docker volume (`/root/.google_workspace_mcp` in the container), so they survive restarts.
+Credentials are stored in `data/google/credentials/`, in Docker in the `google-creds` volume. `infra\import-google-login.ps1` copies them from the volume to the folder.
 
 ## Security
 
-Single-user mode has no authentication. The port must never be published beyond `127.0.0.1` (keep the `127.0.0.1:8001:8001` mapping).
+Single-user mode has no authentication. The port must never be reachable beyond `127.0.0.1`.
 
 ## GCP consent screen
 

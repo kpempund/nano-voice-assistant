@@ -1,6 +1,6 @@
 # S9: Can the Docker parts run natively on Windows?
 
-**Status: PASS**, with one number to re-check (Wayu on a sentence it has not seen before). Run 2026-12-28 on the target machine: Ryzen 7 7735HS (AVX2, no AMX), RTX 4050 Laptop 6 GB, Windows 11. The scripts were throwaway and are not kept; what is worth reusing is below.
+**Status: PASS**, except Wayu as ONNX, which was dropped ([result](#wayu-decided)). Run 2026-12-28 on the target machine: Ryzen 7 7735HS (AVX2, no AMX), RTX 4050 Laptop 6 GB, Windows 11. The scripts were throwaway and are not kept; what is worth reusing is below.
 
 ## Speech recognition: `typhoon-asr` (Rust, CPU)
 
@@ -20,7 +20,7 @@
 
 - `Model::load(dir)`, `model.transcribe(&samples)?.text`, `pool::init(threads)`.
 - The library also runs PoopeyASR, with boost words (`typhoon_asr::poopey`).
-- Against the GPU container the engine is only somewhat quicker, and the WebSocket is not in its figure. Plan 2 compares both the same way.
+- Against the GPU container the engine is only somewhat quicker, and the WebSocket is not in its figure. Compared the same way later: `services/asr-rs/README.md`.
 - The fixtures are 24 kHz and synthetic. Resample to 16 kHz first. Real recordings are still to be compared.
 - Export runs in the existing `infra-asr` image (it has torch): `engine/tools/export_weights.py <nemo> <out dir>`.
 
@@ -37,10 +37,35 @@
 | Today's container | 116–185 ms on repeated sentences; 107–436 ms for real replies in its log |
 | Size on disk | 1.9 GB of packages, against a 22.1 GB image |
 
-- Every reply is a new length, so the "new length" row is the one that matters. It overlaps today's log but was not measured on the same sentences. Plan 4 measures that before switching.
+- Every reply is a new length, so the "new length" row is the one that matters. It overlaps today's log but was not measured on the same sentences. It was measured before switching: see [below](#wayu-decided).
 - `cudnn_conv_algo_search`: `EXHAUSTIVE` (the default) was best; `DEFAULT` was 2–4 times slower on repeats.
 - `misaki[en]` pulls PyTorch in through `spacy-curated-transformers`. Install `misaki` without the extra, plus `num2words spacy phonemizer-fork espeakng-loader` and the `en_core_web_sm` wheel.
 - DirectML rejects the three depthwise `ConvTranspose1d` "pool" layers. They equal zero-insertion plus a depthwise `Conv1d` with the flipped kernel (difference 2e-7). Those layers use weight norm, so run the layer once before copying `.weight`, or the copy holds stale values. CUDA does not need this.
+
+## Wayu, decided
+
+Same sentences, each length new, sent to both services (2026-12-28, medians; `services/wayu-tts/compare.py`):
+
+| Engine | Windows | Container the same minute |
+|---|---|---|
+| ONNX on CUDA | 315–338 ms | 143–172 ms |
+| PyTorch 2.6 cu124 on Windows | **181–188 ms** | 145–186 ms |
+
+The limit was the container plus 50 ms. A warm-up over many lengths, `HEURISTIC` and `nc1d` did not save ONNX, so Nano runs the same PyTorch code as the container. It costs 5.1 GB on disk, is ready in 16–30 s, and sounds the same: the clips have equal length and level.
+
+## Everything without Docker (2026-12-29)
+
+| | |
+|---|---|
+| Memory, all services, Paxa voice | 2.1–2.2 GB |
+| Start until Nano is ready | 10–14 s; 22 s with Wayu |
+| Turn, median | 1.75 s (20 turns); Docker 2.45 s (40 other turns) |
+| Agent killed | ready again after 9.5 s |
+| LiveKit killed | the next turn works after 12 s |
+
+- WebRTC sockets on a network address cannot reach `127.0.0.1` on Windows (error 10049), so LiveKit's sound port listens on the PC's addresses too.
+- `os.replace` fails while another program reads the file: the session log retries.
+- In `start` mode the agent refuses calls while the CPU is above 70 %. With one user that is never right, so it is off.
 
 ## The rest
 

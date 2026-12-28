@@ -1,7 +1,7 @@
 # pc-control
 
 The Windows side of Nano's PC control: opens and switches apps, controls music and volume, types
-dictated text, and draws Nano's own cursor. The agent runs in Docker and cannot touch Windows, so
+dictated text, and draws Nano's own cursor. It is a program of its own, and the agent has no other way to touch Windows, so
 it calls this program. It works only on the apps in `apps.yaml`, runs as you, and listens on this
 machine only (`127.0.0.1:8091`).
 

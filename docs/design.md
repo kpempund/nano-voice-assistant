@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-Nano is a personal, single-user voice assistant that speaks Thai. It is a **cascaded pipeline** (STT → LLM → TTS) built on **LiveKit Agents (Python)**. It reaches external systems **only through MCP servers**, starting with Google Calendar and Gmail. v1 runs entirely on one laptop with docker compose. The web app is a Vite + React SPA. On Windows a Tauri app wraps it (D18); it also runs in a browser.
+Nano is a personal, single-user voice assistant that speaks Thai. It is a **cascaded pipeline** (STT → LLM → TTS) built on **LiveKit Agents (Python)**. It reaches external systems **only through MCP servers**, starting with Google Calendar and Gmail. v1 runs entirely on one Windows laptop, as a desktop app (D18) that starts every service itself. The UI is a Vite + React SPA inside it. Docker compose with a browser is the alternative.
 
 ## 2. Goals and non-goals
 
@@ -33,22 +33,22 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D1 | Audience | Personal, single user. A personal **@gmail.com** account. A `user_id` is still carried in data models. |
 | D2 | Language | Thai with light English. The UI labels are English. |
 | D3 | Agent runtime | Python, LiveKit Agents ≥ 1.9 (`uv`). |
-| D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
-| D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
-| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-realtime`** as a separate GPU service (`services/asr`, our own small WS server) plus a thin custom LiveKit STT plugin. The whole utterance is transcribed on release. Replaced `typhoon-asr-streaming-115m` on 2026-12-27: it was much less accurate, and push-to-talk does not need its interim text. Since 2026-12-28 Settings can choose **Paxa PoopeyASR** instead; the same service loads both and Typhoon stays the default (S8). |
+| D4 | LiveKit server | **Self-hosted** `livekit-server` 1.13.11, a Windows program (`infra/livekit.yaml`). |
+| D5 | Runtime location | Everything on this laptop, as **plain Windows programs** started by the desktop app (**revised 2026-12-29**, was docker compose, which still works; `docs/spikes/S9-desktop.md`). |
+| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-realtime`** as a separate GPU service (`services/asr`, our own small WS server) plus a thin custom LiveKit STT plugin. The whole utterance is transcribed on release. Replaced `typhoon-asr-streaming-115m` on 2026-12-27: it was much less accurate, and push-to-talk does not need its interim text. Since 2026-12-28 Settings can choose **Paxa PoopeyASR** instead; the same service loads both and Typhoon stays the default (S8). **Revised 2026-12-29:** the desktop app runs `services/asr-rs`, the same protocol in Rust on the CPU; the Python service remains for Docker. |
 | D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). **Selectable since 2026-12-27:** Settings picks OpenAI or Claude Code, and the model (§5.3.1); `gpt-6-luna` stays the default. |
-| D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male) by default and chosen on the Settings page (**2026-12-28**), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
+| D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male) by default and chosen on the Settings page (**2026-12-28**), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). The local Wayu voice is the alternative (§5.4). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
 | D11 | Google | **`workspace-mcp`** (taylorwilsdon/google_workspace_mcp, pinned, local single-user server over streamable HTTP) for Gmail, Calendar and Contacts. **Revised 2026-12-07** (you chose it, Option B): Google's own Gmail MCP hides all received mail for a personal account (S1), while `workspace-mcp` shows it (S1b). |
 | D12 | Write safety | One **pending-action gate** in code. Google's MCP elicitation feeds the same gate. Confirmation is by voice (LLM tool) or UI buttons, with a 60 s expiry. A question from a running PC task comes by itself, so a voice yes counts only if you began to speak after it was read out. |
 | D13 | Recipients | Resolved by lookup only (People + recent Gmail correspondents). Never dictated. |
-| D14 | Google OAuth | **Revised:** `workspace-mcp` owns the Google sign-in and the token refresh (credential file under `~/.google_workspace_mcp/`). The **Connections** page shows status and opens the consent URL; `api/` no longer stores tokens. |
+| D14 | Google OAuth | **Revised:** `workspace-mcp` owns the Google sign-in and the token refresh (credential file in `data/google/`). The **Connections** page shows status and opens the consent URL; `api/` no longer stores tokens. |
 | D15 | Tool scaling | A flat agent (~10 tools) for now. Past ~12 tools, a router hands off to per-domain agents. |
 | D16 | Memory | None across sessions in v1. A static profile only. |
 | D17 | Frontend | Vite + React SPA, Tailwind + shadcn/ui + LiveKit Agents UI. |
-| D18 | Desktop | A **Tauri 2** app (`desktop/`) on Windows is the main way to run Nano; the browser still works. It wraps `web/` and starts and watches the helper programs ([spec](superpowers/specs/2026-12-28-desktop-app-design.md)). |
-| D19 | Repo | Monorepo: `agent/`, `api/`, `web/`, `services/asr/`, `infra/`. |
+| D18 | Desktop | A **Tauri 2** app (`desktop/`) on Windows is the main way to run Nano; the browser still works. It wraps `web/` and starts and watches all the services ([spec](superpowers/specs/2026-12-28-desktop-app-design.md)). |
+| D19 | Repo | Monorepo: `agent/`, `api/`, `web/`, `services/`, `desktop/`, `infra/`. |
 | D20 | Testing | pytest text-mode agent tests (MCP mocked) plus unit tests. Manual voice testing on top. |
 | D21 | Session history | One JSON file per session on disk, served by the API. |
 | D22 | PC control | `services/pc-control`, a small Windows program, opens apps, controls music and volume, types dictated text, and does multi-step work inside one app through a second Claude (`pc_task`). Any installed app, allowed by you on first use (§6.3). |
@@ -56,7 +56,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 ## 4. Architecture
 
 ```
- Browser (localhost)                                 docker compose (laptop)
+ Nano window (or a browser)                          programs on the laptop
 ┌──────────────────────────┐        WebRTC       ┌───────────────────┐
 │ web/  Vite+React SPA     │◄───────────────────►│ livekit-server    │
 │  - PTT (hold / Ctrl+Space)│  audio + RPC +      │ (self-hosted SFU) │
@@ -76,7 +76,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
                          workspace-mcp (Gmail / Calendar / Contacts;    ┌──────────────┐
                          owns Google OAuth, :8001)                        │ services/asr │
                                                                          │ Typhoon ASR  │
-                         OpenAI (LLM) · Paxa (TTS)                       │ GPU, NeMo    │
+                         OpenAI (LLM) · Paxa (TTS)                       │ Rust, CPU    │
                                                                          └──────────────┘
 ```
 
@@ -87,10 +87,12 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | `web/` | The UI (§10). Gets a LiveKit token from `api`, joins the room, publishes the mic track, and calls PTT RPCs. Renders transcriptions, state, and cards from agent text streams. Sends confirm decisions. |
 | `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google connection status and consent link (the sign-in itself belongs to `workspace-mcp`, §8), health aggregation, session-history listing and reading. SQLite for connections and settings. |
 | `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
-| `desktop/` | The Windows app: the window and popup, the global key, the tray, and a supervisor that starts `services/pc-control` and `services/host-stats`, restarts them, and ends them with Nano. A port that already answers is used as it is. The containers are still started by hand. |
-| `services/asr/` | `typhoon-asr-realtime` on NeMo in a CUDA container, behind `serve.py` (WebSocket). Model revision pinned. |
-| `services/pc-control/` | Runs on Windows, not in Docker. MCP server on `127.0.0.1:8091`; the only part that touches Windows apps. Enforces what may be touched and draws Nano's cursor (§6.3). Optional. |
-| `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
+| `desktop/` | The Windows app: the window and popup, the global key, the tray, and a supervisor that starts every service below plus `agent/` and `api/`, restarts them, and ends them with Nano (one Windows job per service). A port that already answers is used as it is. The page joins a room once `/health` says the services are up. |
+| `services/asr-rs/` | Speech recognition for the app: Typhoon and PoopeyASR in Rust on the CPU, behind a WebSocket. `services/asr/` is the same service in Python for Docker. |
+| `services/wayu-tts/` | The local voice, on the GPU. Runs only while it is chosen in Settings. |
+| `services/workspace-mcp/` | The pinned `workspace-mcp` package. |
+| `services/pc-control/` | Runs on Windows even beside the containers. MCP server on `127.0.0.1:8091`; the only part that touches Windows apps. Enforces what may be touched and draws Nano's cursor (§6.3). Optional. |
+| `livekit-server` | The official Windows build, keys from `.env`. Signalling on 127.0.0.1; sound on 7882/udp on this PC's IPv4 addresses, because a WebRTC socket on a network address cannot reach 127.0.0.1 on Windows. The app restarts it when those addresses change. |
 
 ## 5. Voice pipeline
 
@@ -120,7 +122,7 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - **Model:** `typhoon-ai/typhoon-asr-realtime`. FastConformer-Transducer, 114M, Thai, CC-BY-4.0, model card CER ≈ 9.8%. Despite the name it is used as a whole-utterance model: push-to-talk hands it everything at once on release.
 - **Why not the streaming 115M:** on the same six TTS phrases (2026-12-27) mean CER was 1.2% against 7.6%, 6.9% against 10.9% with a quiet mic, and 6.9% against 9.2% with room noise. It also writes English words in Latin script more often.
 - **Cost (RTX 4050 Laptop):** about 1 GB of VRAM; 51 ms for 2 s of audio, 74 ms for 20 s. CPU with 4 threads also works (0.15–0.8 s).
-- **Service (`services/asr/serve.py`):** a subset of the OpenAI Realtime transcription events: `input_audio_buffer.append` (base64 PCM16, 16 kHz) / `commit` → `…transcription.completed`. No interim deltas. Several connections may be open; one utterance is transcribed at a time. One model is in memory, in its own process; the one used last loads before the port opens (`services/asr/README.md`, Memory).
+- **Service (`services/asr/serve.py`):** a subset of the OpenAI Realtime transcription events: `input_audio_buffer.append` (base64 PCM16, 16 kHz) / `commit` → `…transcription.completed`. No interim deltas. Several connections may be open; one utterance is transcribed at a time. One model is in memory; the one used last loads before the port opens. `services/asr-rs` speaks the same protocol: same text on 41 of 42 clips (the other differs in spaces), median 34 ms against 214 ms for Typhoon in the container.
 - **Plugin (`agent/nano/stt/asr.py`):** a `stt.STT` with `streaming=True, interim_results=False`. It opens **one WS per utterance** and closes it after the final. Audio goes up in 200 ms groups while the button is held. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`. The commit timeout is 2.5 s. The agent sends a silent warm-up utterance, naming the chosen model, at session start and after the choice changes.
 - **Known limits:**
   - No live text while the user is speaking.
@@ -227,7 +229,7 @@ Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; median
   - Enforce a max chunk of ~80 chars, falling back to a PyThaiNLP word boundary.
 - Paxa `language` stays at `auto`, so English words in Thai keep their English reading.
 - **Free-tier limits (account in use):** 10 requests/min, 1 concurrent, 100 credits. Every clause is one request, so a 2–3 clause reply uses 2–3 of the 10. In S5, the 5th–6th replies in a minute hit `rate_limited`, and one reply stopped mid-sentence. A paid plan lifts both limits; v1 should also speak a short apology on a 429 and avoid splitting short replies into many clauses.
-- **Local alternative (2026-12-27):** Settings → Voice can swap Paxa for `wayu` (`services/wayu-tts`, Wayu-Paxa-TTS-Edge, voice `f_young_warm`, CC-BY-NC weights). It does not stream, so `WayuTTS` sits behind `tts.StreamAdapter` with the same Thai splitter. `SwitchableTTS` applies the choice on Save or **New session**. The container is behind the compose profile `wayu`, off by default (about 1.7 GB of RAM). On the RTX 4050 the model alone took about 0.2 s for a 3.5 s sentence.
+- **Local alternative (2026-12-27):** Settings → Voice can swap Paxa for `wayu` (`services/wayu-tts`, Wayu-Paxa-TTS-Edge, voice `f_young_warm`, CC-BY-NC weights). It does not stream, so `WayuTTS` sits behind `tts.StreamAdapter` with the same Thai splitter. `SwitchableTTS` applies the choice on Save or **New session**. The app runs it only while it is chosen (about 2 GB of RAM and 0.7 GB of VRAM; ready in 15–30 s); in Docker it is behind the compose profile `wayu`. On the RTX 4050 a sentence takes about 0.2 s.
 - **Pending:** how `kaprao` pronounces mixed Thai/English (`p6.wav`) hasn't been listened to yet.
 - **Fallback:** the earlier TokenMe path (`nano/providers/tokenme.py`, `wav` via `audio.speech` behind a `StreamAdapter`) still exists and is tested, but isn't wired in.
 
@@ -242,6 +244,8 @@ Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; median
 | **Total** | **≤ 1.5 s** | **median 2.6 s (1.6 – 3.9 s)** with `gpt-6-luna` (Responses `low`) and direct Paxa |
 
 The LLM time to first token (0.5–1.4 s inside the agent) and the ASR finalize (up to ~1 s) are the largest parts. The target is close but not met.
+
+**Desktop app (2026-12-29):** median 1.75 s over 20 mixed turns, against 2.45 s over 40 other turns in Docker; the turns differ, so read it as "not slower".
 
 *Measured 2026-12-07 with the full v1 agent: Responses API, `low`, WebSocket, 6 phrases (the first-audio time on tool turns is the filler phrase). Previously 2.5 s with chat completions and effort `none`.*
 
@@ -325,7 +329,7 @@ PendingAction { id, server, tool, args, summary_th, details(ui), created_at, exp
 - **GCP project:** you create your own **Desktop app** OAuth client (done for S1; the JSON is in `secrets/google_client_secret.json`, gitignored) and point `GOOGLE_CLIENT_SECRET_PATH` at it. Set the consent screen **In production** (unverified, one-time warning) so refresh tokens don't expire after 7 days in "Testing". Enable the Gmail, Calendar and People APIs in the project.
 - **Flow:** the first tool call without credentials returns an "authorization required" message with a Google consent URL; the Connections page shows that link, you approve in the browser, and the callback `http://localhost:8001/oauth2callback` stores the credentials.
 - **Scopes (v1), narrowed with `--permissions gmail:readonly+drafts+send calendar:full contacts:readonly`:** Calendar read/write, Gmail read + compose + send, Contacts read-only. (Without the flag the server asks for 14 scopes, including `gmail.modify` and full Contacts.)
-- **Storage:** a JSON file under `~/.google_workspace_mcp/credentials/` holding the access and refresh tokens. S1b did not check whether it is encrypted; treat it like a password file and keep the folder out of backups and the repo.
+- **Storage:** a JSON file under `data/google/credentials/` (in Docker: the `google-creds` volume) holding the access and refresh tokens. S1b did not check whether it is encrypted; treat it like a password file and keep the folder out of backups and the repo.
 - **Exposure:** in single-user mode the server needs no authentication, so anything that can reach `127.0.0.1:8001` can read your mail and calendar. Bind to localhost only and never publish the port.
 - **Health:** an authorization-required or invalid-grant response turns the Google pill red, and the agent says it can't reach Google.
 
@@ -417,11 +421,15 @@ nano-voice-assistant/
 │   └── tests/
 ├── api/                       # FastAPI (uv)
 ├── web/                       # Vite + React (pnpm)
-├── services/asr/              # Dockerfile, pinned vendored server
+├── services/asr-rs/           # speech recognition in Rust (uses the models of services/asr)
+├── services/asr/              # the same for Docker
+├── services/wayu-tts/         # local voice
+├── services/workspace-mcp/    # pinned Google server
 ├── services/pc-control/       # Windows program for PC control (uv project)
 ├── services/host-stats/       # CPU and RAM of the Windows machine
 ├── desktop/                   # Tauri 2 app for Windows
-├── infra/docker-compose.yml   # livekit-server, asr, workspace-mcp, agent, api, web
+├── infra/setup-native.ps1     # installs what the app needs; also livekit.yaml
+├── infra/docker-compose.yml   # the alternative: the services in containers
 ├── docs/design.md
 └── .env.example
 ```
@@ -470,7 +478,7 @@ Details are in `docs/spikes/`.
 | ASR errors cause misunderstandings | Short confirm readbacks, lookup-based entities |
 | Google's official MCP hides received mail for a personal account (S1) | Resolved: `workspace-mcp` is used instead (S1b). New risks: it is a community package with frequent releases (pin the version), it has no authentication in single-user mode (localhost only), and it applies no data-protection filter (mail text is untrusted input) |
 | Google REST policy change (Feb 1, 2027) for direct-REST agents | **Now live:** `workspace-mcp` calls the Gmail/Calendar/People REST APIs on your own OAuth client. Mitigation: single user within standard quotas; pinned `workspace-mcp` version. Unverified whether the Feb 2027 policy applies to a personal Desktop OAuth client |
-| The NeMo-from-source build is fragile | Pin the commit, build once into an image, keep the image |
+| The NeMo-from-source build is fragile | Only needed once, to convert the models: `data/models/` holds the result, so keep a copy |
 | TTS latency through TokenMe (2.3 s) missed the 1.5 s target | **Realized and fixed:** direct Paxa WebSocket (~100 ms). The TTS sits behind LiveKit's interface |
 | Paxa free tier (10 requests/min, 1 concurrent) limits replies per minute | A paid plan, fewer/larger clauses, a spoken apology on `rate_limited` (`retry_after` is in the error) |
 | Tools on `gpt-6-luna` with any reasoning effort above `none` work only on the Responses API | Resolved: the agent uses the Responses API with `low` effort (S3c), set in `make_llm` and covered by tests |

@@ -1,6 +1,8 @@
 # wayu-tts
 
-Local Thai TTS ([Wayu-Paxa-TTS-Edge](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge), 82M parameters, Thai and English) for the agent's **Wayu** voice engine. It is off by default (about 1.7 GB of RAM): start it with `docker compose --env-file .env -f infra/docker-compose.yml up -d wayu-tts` from the repo root, then pick it on the Settings page and press **Save**.
+Local Thai TTS ([Wayu-Paxa-TTS-Edge](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge), 82M parameters, Thai and English) for the agent's **Wayu** voice engine. Install it with `infra\setup-native.ps1 -LocalVoice`, then pick it on the Settings page and press **Save**: the desktop app starts it, and stops it when you go back to Paxa. It needs an NVIDIA GPU (about 0.7 GB of its memory), about 2 GB of RAM and 5.5 GB on disk.
+
+In Docker you start it yourself: `docker compose --env-file .env -f infra/docker-compose.yml up -d wayu-tts`.
 
 The weights are **CC-BY-NC-4.0: non-commercial use only**. Paxa stays the default.
 
@@ -10,7 +12,7 @@ The weights are **CC-BY-NC-4.0: non-commercial use only**. Paxa stays the defaul
 
 ## Voice
 
-Pick the voice on the Settings page: one of the 12 on the model card. The other knobs are set on the `wayu-tts` service in `infra/docker-compose.yml`, then recreate it:
+Pick the voice on the Settings page: one of the 12 on the model card. The other knobs are set in `desktop/src-tauri/src/services.rs` (for Docker, on the service in `infra/docker-compose.yml`):
 
 | Variable | Default | |
 |---|---|---|
@@ -19,7 +21,7 @@ Pick the voice on the Settings page: one of the 12 on the model card. The other 
 | `WAYU_PAUSE` | `0` | seconds between sentences inside one piece of text |
 | `WAYU_SEED` | `0` | the same seed renders the same audio |
 
-The model and the inference code are pinned to the revisions in `serve.py` and the `Dockerfile`; both were checked before first use (the weights are pickle files).
+The model and the inference code are pinned to the revisions in `serve.py`, `uv.lock` and the `Dockerfile`; both were checked before first use (the weights are pickle files).
 
 ## Tests
 
