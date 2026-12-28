@@ -4,11 +4,13 @@
 """
 
 import base64
+import sys
+from unittest.mock import MagicMock
 
 import numpy as np
 from fastapi.testclient import TestClient
 
-from serve import create_app
+from serve import create_app, load_poopeyasr, load_typhoon
 
 URL = "/v1/realtime"
 
@@ -158,3 +160,23 @@ def test_boost_that_is_not_a_list_of_strings_is_refused():
         for bad in ("x", [1], {"a": 1}):
             ws.send_json(update(model="typhoon", boost=bad))
             assert ws.receive_json()["error"]["code"] == "invalid_boost"
+
+
+def test_both_models_load_on_the_cpu(monkeypatch):
+    """The GPU's memory is left to the voice model and the desktop."""
+    nemo, poopeyasr = MagicMock(), MagicMock()
+    for name, module in {
+        "nemo": nemo,
+        "nemo.collections": nemo.collections,
+        "nemo.collections.asr": nemo.collections.asr,
+        "nemo.utils": nemo.utils,
+        "poopeyasr": poopeyasr,
+        "huggingface_hub": MagicMock(),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    load_typhoon()
+    load_poopeyasr()
+
+    assert nemo.collections.asr.models.ASRModel.restore_from.call_args.kwargs["map_location"] == "cpu"
+    assert poopeyasr.load.call_args.kwargs["device"] == "cpu"

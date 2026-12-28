@@ -17,13 +17,6 @@ services:
       - HF_TOKEN=${HF_TOKEN:-}
     volumes:
       - asr-models:/models
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
 
   wayu-tts:
     build: ../services/wayu-tts

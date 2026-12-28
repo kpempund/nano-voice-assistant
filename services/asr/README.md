@@ -1,6 +1,6 @@
 # Speech recognition service (`asr`)
 
-GPU container with two Thai speech recognizers behind a small FastAPI WebSocket server,
+Container with two Thai speech recognizers, both on the CPU, behind a small FastAPI WebSocket server,
 `serve.py`. Settings → **Speech recognition** picks the one Nano uses.
 
 | `model` | Weights | Notes |
@@ -47,7 +47,7 @@ connections may be open at once; the model transcribes one utterance at a time.
 
 ## Build and run
 
-From the repo root (Docker Desktop with the WSL2 backend and NVIDIA GPU support):
+From the repo root:
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d --build asr
@@ -72,10 +72,17 @@ The protocol tests use a stand-in for the model, so they need no GPU:
 uv run --no-project --with fastapi --with numpy --with httpx --with pytest pytest services/asr
 ```
 
-## Measured on an RTX 4050 Laptop (2026-12-27)
+## Why the CPU (measured 2026-12-28)
 
-About 1 GB of VRAM. Time to transcribe one utterance: 51 ms for 2 s of audio, 74 ms for 20 s.
-On the CPU (Ryzen 7 7735HS, 4 threads) the same clips took 0.15 s and 0.8 s.
+On an RTX 4050 Laptop the two models held about 1 GB of its 6 GB of VRAM. The CPU (Ryzen 7
+7735HS) gives the same transcripts for `agent/tests/fixtures/audio`, and one utterance takes:
+
+| Model | Audio | GPU | CPU |
+|---|---|---|---|
+| `poopeyasr` | 2-4 s | about 20 ms | 50-70 ms |
+| `poopeyasr` | 20 s | 38 ms | 230 ms |
+| `typhoon` | 2-4 s | about 70 ms | 160-280 ms |
+| `typhoon` | 20 s | 98 ms | 1.0 s |
 
 ## Build notes
 

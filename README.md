@@ -27,7 +27,7 @@ Microphone and speaker apply as soon as you choose them.
 
 ### Speech recognition: Typhoon or PoopeyASR
 
-Settings → **Speech recognition** picks the recognizer. Both run on your GPU in the `asr`
+Settings → **Speech recognition** picks the recognizer. Both run on the CPU in the `asr`
 service. PoopeyASR (by Paxa Labs, CC BY-SA 4.0) also takes boost words, such as names. Its
 weights are gated: see `services/asr/README.md` for the one-time download.
 

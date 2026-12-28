@@ -6,6 +6,7 @@ transcription API, without interim deltas. `session.update` names the model, and
 listen for, in `session.audio.input.transcription`; without it the model is Typhoon.
 
 The models load before the port opens, so a server that accepts connections can transcribe.
+They run on the CPU, which is fast enough for push-to-talk and leaves the GPU memory free.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ class BadEvent(Exception):
 
 def create_app(models: Mapping[str, Transcribe]) -> FastAPI:
     app = FastAPI(title="Nano ASR")
-    model_lock = asyncio.Lock()  # one utterance on the GPU at a time
+    model_lock = asyncio.Lock()  # one utterance at a time
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -152,7 +153,7 @@ def load_typhoon() -> Transcribe:
 
     nemo_logging.setLevel(logging.ERROR)  # otherwise every utterance logs warnings
     path = hf_hub_download(MODEL_REPO, MODEL_FILE, revision=MODEL_REVISION)
-    model = nemo_asr.models.ASRModel.restore_from(path, map_location="cuda").eval()
+    model = nemo_asr.models.ASRModel.restore_from(path, map_location="cpu").eval()
 
     def transcribe(samples: np.ndarray, boost: list[str]) -> str:  # Typhoon takes no boost words
         out = model.transcribe([samples], batch_size=1, verbose=False)
@@ -169,9 +170,9 @@ def load_poopeyasr() -> Transcribe:
     where = {"repo_id": POOPEY_REPO, "revision": POOPEY_REVISION, "allow_patterns": POOPEY_FILES}
     try:  # no token is needed once the weights are in the volume
         path = snapshot_download(**where, local_files_only=True)
-        model = poopeyasr.load(path)
+        model = poopeyasr.load(path, device="cpu")
     except Exception:
-        model = poopeyasr.load(snapshot_download(**where))
+        model = poopeyasr.load(snapshot_download(**where), device="cpu")
 
     def transcribe(samples: np.ndarray, boost: list[str]) -> str:
         return model.transcribe(samples, boost=boost or None)["text"]
