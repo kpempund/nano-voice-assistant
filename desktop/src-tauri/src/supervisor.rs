@@ -16,6 +16,15 @@ use win32job::{ExtendedLimitInfo, Job};
 use crate::log;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Set in Windows, these would reach every service. Each gets only what `Service::env` gives it.
+const KEYS: [&str; 6] = [
+    "OPENAI_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "PAXA_API_KEY",
+    "TOKENME_API_KEY",
+];
 const RESTART_WINDOW: Duration = Duration::from_secs(600);
 
 pub struct Service {
@@ -401,7 +410,11 @@ fn spawn(service: &Service, logs: &Path) -> Result<Running, String> {
             .open(&path)
             .map_or_else(|_| Stdio::null(), Stdio::from)
     };
-    let mut process = Command::new(&service.program)
+    let mut command = Command::new(&service.program);
+    for key in KEYS {
+        command.env_remove(key);
+    }
+    let mut process = command
         .args(&service.args)
         .current_dir(&service.cwd)
         .envs(service.env.iter().map(|(key, value)| (key, value)))
@@ -663,6 +676,24 @@ mod tests {
         supervisor.stop();
         let log = fs::read_to_string(dir.join("ping.log")).unwrap();
         assert!(log.starts_with("earlier\n") && log.contains("nothing.exe"));
+    }
+
+    #[test]
+    fn a_key_set_in_windows_does_not_reach_a_service() {
+        let dir = logs("keys");
+        std::env::set_var("OPENAI_API_KEY", "from-windows");
+        std::env::set_var("PAXA_API_KEY", "from-windows");
+        let mut service = pinger(free_port(), Vec::new());
+        service.args = ["/c", "echo", "[%OPENAI_API_KEY%][%PAXA_API_KEY%]"]
+            .map(String::from)
+            .to_vec();
+        service.env = vec![("PAXA_API_KEY".into(), "given".into())];
+        let (supervisor, statuses) = start_quick(service, &dir);
+        assert_eq!(next(&statuses), Status::Failed);
+        supervisor.stop();
+        let log = fs::read_to_string(dir.join("ping.log")).unwrap();
+        assert!(log.contains("[given]"), "{log}");
+        assert!(!log.contains("from-windows"), "{log}");
     }
 
     // Not a test of its own: the next one runs it in a second process and kills that.

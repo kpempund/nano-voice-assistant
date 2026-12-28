@@ -178,3 +178,10 @@ def test_at_most_twelve_tools_plus_confirm():
 
     [cfg] = load_mcp_config(DEFAULT_CONFIG_PATH, env={})
     assert len(cfg.tools) + 2 <= MAX_FLAT_TOOLS
+
+
+def test_the_server_stays_on_this_machine_and_takes_the_call_when_the_pc_is_busy():
+    from nano import main
+
+    assert main.server._host == "127.0.0.1"
+    assert main.server._load_fnc() == 0.0

@@ -1,0 +1,9 @@
+[project]
+name = "nano-workspace-mcp"
+version = "0.1.0"
+description = "Pins the Google Workspace MCP server for running it without Docker."
+requires-python = ">=3.12,<3.13"
+dependencies = ["workspace-mcp==2.8.0"]
+
+[tool.uv]
+package = false

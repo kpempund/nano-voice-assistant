@@ -1,3 +1,4 @@
+mod docker;
 mod esc_hook;
 mod home;
 mod hotkey;
@@ -7,7 +8,10 @@ mod services;
 mod supervisor;
 mod tray;
 
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 use home::Home;
 use supervisor::{Status, Supervisor};
@@ -18,7 +22,9 @@ use tauri::{
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_opener::OpenerExt;
 use windows::core::{w, HSTRING};
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO,
+};
 
 // Passing any argument replaces wry's own list, so its --disable-features is repeated here.
 // Every window needs this exact string: WebView2 rejects two windows that differ.
@@ -71,10 +77,16 @@ pub fn run() {
             popup::build(app)?;
             tray::build(app.handle())?;
             // After the tray, which shows what goes wrong.
-            app.manage(Services(Mutex::new(Some(start_services(
-                app.handle(),
-                &home,
-            )))));
+            app.manage(Services(Mutex::new(None)));
+            let handle = app.handle().clone();
+            // Aside, because it may wait for Docker and for an answer.
+            thread::spawn(move || {
+                let in_docker = !replace_containers();
+                let supervisor = start_services(&handle, &home, in_docker);
+                if let Ok(mut services) = handle.state::<Services>().0.lock() {
+                    *services = Some(supervisor);
+                }
+            });
             Ok(())
         })
         // Neither window is destroyed by closing it: the main one holds the voice session and only
@@ -102,8 +114,39 @@ pub fn run() {
         });
 }
 
-fn start_services(app: &AppHandle, home: &Home) -> Supervisor {
-    let services = services::services(home);
+/// False if Nano's containers run and are to go on running. Half of them and half of Nano's own
+/// services would not work together: they do not reach each other.
+fn replace_containers() -> bool {
+    // Docker is slow to answer, so it is asked only if something has one of the ports.
+    if ![7880, 8080].into_iter().any(port_open) {
+        return true;
+    }
+    let containers = docker::containers_running();
+    if containers.is_empty() {
+        return true;
+    }
+    let answer = unsafe {
+        MessageBoxW(
+            None,
+            w!("Nano's Docker services are running. Stop them and use the built-in ones?\n\nThe containers and their data are kept."),
+            w!("Nano"),
+            MB_YESNO | MB_ICONQUESTION,
+        )
+    };
+    if answer != IDYES {
+        return false;
+    }
+    docker::stop(&containers);
+    true
+}
+
+fn port_open(port: u16) -> bool {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok()
+}
+
+fn start_services(app: &AppHandle, home: &Home, in_docker: bool) -> Supervisor {
+    let services = services::services(home, in_docker);
     let failed: Vec<(&str, bool)> = services.iter().map(|s| (s.name, false)).collect();
     let failed = Mutex::new(failed);
     let app = app.clone();

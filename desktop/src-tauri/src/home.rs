@@ -1,5 +1,6 @@
 //! Where Nano's code and the user's data are.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,11 +28,10 @@ impl Home {
         self.data.join("data").join("logs")
     }
 
-    /// One value from `.env`, or "". The file is not loaded into Nano's own environment,
-    /// which every service would inherit.
-    pub fn env_value(&self, key: &str) -> String {
-        let text = fs::read_to_string(self.data.join(".env")).unwrap_or_default();
-        env_value(&text, key)
+    /// Everything set in `.env`. It is not loaded into Nano's own environment, which every
+    /// service would inherit.
+    pub fn env(&self) -> HashMap<String, String> {
+        parse_env(&fs::read_to_string(self.data.join(".env")).unwrap_or_default())
     }
 }
 
@@ -55,25 +55,26 @@ fn resolve(
     Ok(Home { code, data })
 }
 
-fn env_value(text: &str, key: &str) -> String {
-    let mut found = "";
-    for line in text.lines() {
+fn parse_env(text: &str) -> HashMap<String, String> {
+    let mut found = HashMap::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
         let line = line.strip_prefix("export ").unwrap_or(line);
         let Some((name, value)) = line.split_once('=') else {
             continue;
         };
-        if name.trim() != key {
+        if name.starts_with('#') {
             continue;
         }
         let value = value.trim();
-        found = match value.chars().next() {
+        let value = match value.chars().next() {
             Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or(""),
             Some('#') => "",
             _ => value.split(" #").next().unwrap_or("").trim_end(),
         };
+        found.insert(name.trim().to_string(), value.to_string());
     }
-    found.to_string()
+    found
 }
 
 #[cfg(test)]
@@ -114,13 +115,17 @@ mod tests {
     }
 
     #[test]
-    fn reads_one_value_from_env_text() {
-        let value = |text| env_value(text, "NANO_PC_TOKEN");
-        assert_eq!(value("A=1\nNANO_PC_TOKEN=abc\n"), "abc");
-        assert_eq!(value("export NANO_PC_TOKEN = \"a b\"\r\n"), "a b");
-        assert_eq!(value("NANO_PC_TOKEN=abc # mine\n"), "abc");
-        assert_eq!(value("NANO_PC_TOKEN=\n"), "");
-        assert_eq!(value("NANO_PC_TOKEN=   # not set\n"), "");
-        assert_eq!(value("#NANO_PC_TOKEN=abc\n"), "");
+    fn reads_env_text_like_python_does() {
+        let value = |text| parse_env(text).remove("KEY").unwrap_or_default();
+        assert_eq!(value("A=1\nKEY=abc\n"), "abc");
+        assert_eq!(value("export KEY = \"a b\"\r\n"), "a b");
+        assert_eq!(value("KEY='a # b'\n"), "a # b");
+        assert_eq!(value("KEY=abc # mine\n"), "abc");
+        assert_eq!(value("KEY=ab=c==\n"), "ab=c==");
+        assert_eq!(value("KEY=\n"), "");
+        assert_eq!(value("KEY=   # not set\n"), "");
+        assert_eq!(value("#KEY=abc\n"), "");
+        assert_eq!(value("KEY=old\nKEY=new\n"), "new");
+        assert_eq!(value("\u{feff}KEY=abc\n"), "abc");
     }
 }

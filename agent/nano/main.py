@@ -194,8 +194,18 @@ def error_code(err) -> str | None:
     return err.type if err.type in ("stt_error", "llm_error", "tts_error") else None
 
 
+def no_load() -> float:
+    """By default the agent takes no new call while the CPU is above 70 %, which is meant for
+    servers. This is the user's own PC: a game or a build must not make Nano go silent."""
+    return 0.0
+
+
 # One spare process (about 130 MB) is enough for one user; LiveKit keeps two on this machine.
-server = AgentServer(setup_fnc=prewarm, num_idle_processes=1)
+# Its health page would listen on every network; only the container needs that.
+server = AgentServer(
+    setup_fnc=prewarm, num_idle_processes=1, load_fnc=no_load,
+    host=os.environ.get("AGENT_HEALTH_HOST") or "127.0.0.1",
+)
 
 
 @server.rtc_session()

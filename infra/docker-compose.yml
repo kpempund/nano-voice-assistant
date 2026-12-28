@@ -66,6 +66,7 @@ services:
       - WORKSPACE_MCP_URL=http://workspace-mcp:8001/mcp
       - API_URL=http://api:8080
       - NANO_PC_URL=http://host.docker.internal:8091/mcp
+      - AGENT_HEALTH_HOST=0.0.0.0 # the api container asks it
       - SESSIONS_DIR=/data/sessions
     volumes:
       - ../data:/data
