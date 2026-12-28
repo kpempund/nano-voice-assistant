@@ -242,7 +242,7 @@ impl Slot {
         if !on {
             self.end();
         }
-        if self.child.is_none() && self.status != Status::External {
+        if self.child.is_none() && (!on || self.status != Status::External) {
             self.status = Status::Waiting;
         }
         self.wanted = on;
@@ -564,7 +564,9 @@ mod tests {
         let (supervisor, statuses) = start(pinger(port, Vec::new()), &dir);
         assert_eq!(next(&statuses), Status::External);
         supervisor.want("ping", false);
+        assert_eq!(next(&statuses), Status::Waiting); // no longer Nano's concern
         supervisor.want("ping", true);
+        assert_eq!(next(&statuses), Status::External);
         sleep(Duration::from_millis(500));
         assert!(!log.exists());
         drop(listener);

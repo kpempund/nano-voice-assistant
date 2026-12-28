@@ -125,6 +125,22 @@ test("a key that cannot be registered is reported once, and tried again", async 
   expect(toast.dismiss).toHaveBeenCalledWith("nano-hotkey")
 })
 
+test("a taken key is not reported again when the bridge is remade", async () => {
+  vi.useFakeTimers()
+  call.mockRejectedValue("taken")
+  const first = render(<DesktopBridge />)
+  await act(async () => {})
+  first.unmount()
+  emitTo.mockClear()
+  render(<DesktopBridge />)
+  await act(async () => {})
+  expect(toast.error).toHaveBeenCalledOnce()
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+  call.mockResolvedValue(undefined)
+  await act(() => vi.advanceTimersByTimeAsync(30_000))
+  expect(toast.dismiss).toHaveBeenCalledWith("nano-hotkey")
+})
+
 test("what goes wrong is said in the popup, until the next press", () => {
   render(<DesktopBridge />)
   act(() => trouble("Speech recognition failed"))
@@ -209,6 +225,13 @@ test("the reply is what Nano said since you, and goes after the voice", () => {
   expect(sent().at(-1)).toEqual({ kind: "speak", text: "ได้ครับ" })
   act(() => void vi.advanceTimersByTime(100))
   expect(sent().at(-1)).toEqual({ kind: "hidden" })
+})
+
+test("an error does not hide an approval that is waiting", () => {
+  nano = { ...nano, events: asked() }
+  render(<DesktopBridge />)
+  act(() => trouble("Nano couldn't produce a reply"))
+  expect(sent().at(-1)).toMatchObject({ kind: "confirm" })
 })
 
 test("a new press forgets the last reply, and the wait after it is shown", () => {

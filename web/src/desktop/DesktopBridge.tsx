@@ -63,7 +63,14 @@ function Bridge() {
   const live = useRef({ ready, gone, failure, confirm, taskId, rpc, reconnect })
   live.current = { ready, gone, failure, confirm, taskId, rpc, reconnect }
 
-  useEffect(() => onTrouble((text) => showNotice({ tone: "error", text })), [showNotice])
+  useEffect(
+    () =>
+      onTrouble((text) => {
+        // An approval has a time limit, so its buttons stay in reach.
+        if (!live.current.confirm) showNotice({ tone: "error", text })
+      }),
+    [showNotice],
+  )
 
   useEffect(
     () =>
@@ -121,21 +128,21 @@ function Bridge() {
   useEffect(() => {
     if (combo === undefined) return
     let stopped = false
-    let told = false
     let retry: ReturnType<typeof setTimeout> | undefined
     const register = async () => {
       try {
         await call("set_hotkey", { combo })
-        if (told) toast.dismiss("nano-hotkey")
+        if (refusedKey !== null) toast.dismiss("nano-hotkey")
+        refusedKey = null
       } catch (err) {
         if (stopped) return
         const text = errorMessage(err)
-        if (!told) {
+        if (refusedKey !== combo) {
           // Without its key Nano seems dead, so this stays until the key is Nano's.
           toast.error(text, { id: "nano-hotkey", duration: Infinity })
           showNotice({ tone: "error", text })
         }
-        told = true
+        refusedKey = combo
         retry = setTimeout(register, KEY_RETRY_MS) // the other program may have let go of it
       }
     }
@@ -143,7 +150,6 @@ function Bridge() {
     return () => {
       stopped = true
       clearTimeout(retry)
-      if (told) toast.dismiss("nano-hotkey")
     }
   }, [combo, showNotice])
 
@@ -200,6 +206,9 @@ function useDocumentFocus(): boolean {
   }, [])
   return focused
 }
+
+// The key we already said another program has: reconnecting remounts this bridge.
+let refusedKey: string | null = null
 
 // A press that reconnects remounts this bridge, and its notice must still be read.
 let carriedNotice: PopupInput["notice"] = null

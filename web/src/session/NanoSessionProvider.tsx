@@ -140,7 +140,11 @@ function NanoSessionInner({
         setMicMuted: async (m) => {
           await room.localParticipant.setMicrophoneEnabled(!m)
         },
-        onError: toastNoResponse,
+        onError: (err) => {
+          if (!isMicPermissionError(err)) return toastNoResponse(err)
+          toast.error(MIC_BLOCKED)
+          trouble(MIC_BLOCKED)
+        },
       }),
     [rpc, room],
   )
