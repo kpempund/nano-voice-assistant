@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +25,8 @@ class ApiSettings:
     google_creds_dir: str = str(Path.home() / ".google_workspace_mcp" / "credentials")
     host_stats_url: str = ""  # services/host-stats; empty: read this machine's own /proc
     web_origin: str = "http://localhost:5173"
+    paxa_api_key: str = field(default="", repr=False)  # for voice samples
+    wayu_url: str = "http://127.0.0.1:8002"
 
 
 def load_api_settings(env: Mapping[str, str] | None = None) -> ApiSettings:

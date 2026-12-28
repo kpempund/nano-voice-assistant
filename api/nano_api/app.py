@@ -15,6 +15,7 @@ from nano_api.routes import panels as panels_routes
 from nano_api.routes import sessions as sessions_routes
 from nano_api.routes import settings as settings_routes
 from nano_api.routes import token as token_routes
+from nano_api.routes import tts as tts_routes
 from nano_api.settings_store import SettingsStore
 from nano_api.system import SystemMonitor
 
@@ -25,6 +26,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app = FastAPI(title="Nano API", version="0.1.0")
     app.state.settings = resolved
     app.state.settings_store = SettingsStore(resolved.db_path)
+    app.state.preview_transport = None  # tests stand in for the voice engines here
     app.state.google_connection = GoogleConnection(
         mcp_url=resolved.workspace_mcp_url,
         creds_dir=Path(resolved.google_creds_dir),
@@ -49,6 +51,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(connections_routes.router)
     app.include_router(health_routes.router)
     app.include_router(panels_routes.router)
+    app.include_router(tts_routes.router)
 
     return app
 

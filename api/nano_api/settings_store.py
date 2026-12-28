@@ -8,6 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from nano_api.voices import PAXA_VOICES, WAYU_VOICES
+
 # Keep both in step with web/src/components/settings/llmOptions.ts
 _LEVELS = ("low", "medium", "high", "xhigh", "max")
 EFFORTS: dict[str, tuple[str, ...]] = {
@@ -32,6 +34,8 @@ DEFAULTS: dict[str, Any] = {
     "claude_model": "claude-haiku-5-5",
     "efforts": dict.fromkeys(EFFORTS, "low"),  # reasoning effort, remembered per model
     "tts_provider": "paxa",  # wayu is the local server in services/wayu-tts
+    "paxa_voice": "kaprao",  # each engine remembers its own
+    "wayu_voice": "f_young_warm",
     "stt_provider": "typhoon",  # both recognizers are served by services/asr
     "stt_boost": [],  # words to listen for; only PoopeyASR uses them
     "particle": "ครับ",  # how Nano ends polite sentences
@@ -41,6 +45,8 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "llm_provider": ("openai", "claude_code"),
     "tts_provider": ("paxa", "wayu"),
     "stt_provider": ("typhoon", "poopeyasr"),
+    "paxa_voice": tuple(PAXA_VOICES),
+    "wayu_voice": tuple(WAYU_VOICES),
     "particle": ("ครับ", "ค่ะ"),
     "openai_model": ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"),
     "claude_model": ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"),

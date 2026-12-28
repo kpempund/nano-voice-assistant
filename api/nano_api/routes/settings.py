@@ -23,6 +23,8 @@ class SettingsPatch(BaseModel):
     claude_model: str | None = None
     efforts: dict[str, str] | None = None
     tts_provider: str | None = None
+    paxa_voice: str | None = None
+    wayu_voice: str | None = None
     stt_provider: str | None = None
     stt_boost: list[str] | None = None
     particle: str | None = None

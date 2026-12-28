@@ -143,3 +143,39 @@ def test_speech_recognition_settings(client):
 )
 def test_bad_speech_recognition_settings_are_refused(client, bad):
     assert client.put("/settings", json=bad).status_code == 422
+
+
+def test_voice_choice_persists_per_engine(client, settings):
+    before = client.get("/settings").json()
+    assert (before["paxa_voice"], before["wayu_voice"]) == ("kaprao", "f_young_warm")
+    assert client.put("/settings", json={"paxa_voice": "nomyen", "wayu_voice": "m_mid_warm"}).status_code == 200
+    after = TestClient(create_app(settings)).get("/settings").json()
+    assert (after["paxa_voice"], after["wayu_voice"]) == ("nomyen", "m_mid_warm")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"paxa_voice": "f_young_warm"},  # a voice of the other engine
+        {"wayu_voice": "kaprao"},
+        {"paxa_voice": ""},
+        {"paxa_voice": None},
+    ],
+)
+def test_bad_voices_are_refused(client, bad):
+    assert client.put("/settings", json=bad).status_code == 422
+    assert client.get("/settings").json() == DEFAULTS
+
+
+def test_a_stored_voice_no_longer_offered_reads_as_default(client, settings):
+    with closing(sqlite3.connect(settings.db_path)) as conn, conn:
+        conn.execute("INSERT INTO settings VALUES('paxa_voice', '\"gone\"')")
+    assert client.get("/settings").json() == DEFAULTS
+
+
+def test_voice_lists_are_complete():
+    from nano_api.voices import PAXA_VOICES, WAYU_VOICES
+
+    assert [list(PAXA_VOICES.values()).count(g) for g in "fm"] == [26, 24]
+    assert len(WAYU_VOICES) == 12
+    assert all(gender == voice[0] for voice, gender in WAYU_VOICES.items())
