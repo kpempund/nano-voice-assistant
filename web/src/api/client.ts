@@ -41,12 +41,13 @@ function networkError(err: unknown): ApiError {
   return new ApiError(0, name === "TimeoutError" || name === "AbortError" ? "request timed out" : "network error")
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** A request that was answered with success; anything else is an `ApiError`. */
+async function send(path: string, init: RequestInit = {}, timeoutMs = 5000): Promise<Response> {
   let res: Response
   try {
     res = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (err) {
     throw networkError(err)
@@ -63,6 +64,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     throw new ApiError(res.status, detail ?? (res.statusText || `HTTP ${res.status}`))
   }
+  return res
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await send(path, init)
   try {
     return (await res.json()) as T
   } catch (err) {
@@ -82,6 +88,19 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     }),
+  /** One sample sentence in that voice, as audio. Longer than usual: it is synthesized now. */
+  previewVoice: async (engine: Settings["tts_provider"], voice: string): Promise<Blob> => {
+    const res = await send(
+      "/tts/preview",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engine, voice }) },
+      25000,
+    )
+    try {
+      return await res.blob()
+    } catch (err) {
+      throw networkError(err)
+    }
+  },
   sessions: async (limit = 50): Promise<SessionSummary[]> =>
     (await request<SessionsResponse>(`/sessions?limit=${limit}`)).sessions,
   session: (id: string) => request<SessionDetail>(`/sessions/${encodeURIComponent(id)}`),

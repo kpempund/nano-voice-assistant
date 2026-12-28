@@ -44,6 +44,9 @@ export interface Settings {
   /** Reasoning effort per model. */
   efforts: Record<string, string>
   tts_provider: "paxa" | "wayu"
+  /** Each engine remembers its own voice. */
+  paxa_voice: string
+  wayu_voice: string
   particle: "ครับ" | "ค่ะ"
   stt_provider: "typhoon" | "poopeyasr"
   /** Words to listen for; only PoopeyASR uses them. */

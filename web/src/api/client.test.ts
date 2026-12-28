@@ -94,3 +94,20 @@ test("putSettings sends JSON PUT with only the given keys", async () => {
   expect(init.body).toBe('{"latency_overlay":true}')
   expect(new Headers(init.headers).get("Content-Type")).toBe("application/json")
 })
+
+test("a voice preview posts JSON and returns the audio", async () => {
+  const f = mockFetch(async () => new Response("RIFF", { headers: { "Content-Type": "audio/wav" } }))
+  const audio = await api.previewVoice("paxa", "nomyen")
+  expect(audio.size).toBe(4)
+  expect(f.mock.calls[0][0]).toBe(`${API_BASE_URL}/tts/preview`)
+  expect(f.mock.calls[0][1]).toMatchObject({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ engine: "paxa", voice: "nomyen" }),
+  })
+})
+
+test("a refused voice preview carries the reason", async () => {
+  mockFetch(async () => json({ detail: "PAXA_API_KEY is not set" }, 503))
+  await expect(api.previewVoice("paxa", "kaprao")).rejects.toMatchObject({ status: 503, detail: "PAXA_API_KEY is not set" })
+})

@@ -3,13 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event"
 import SettingsPage from "./SettingsPage"
 import { SettingsDraftProvider } from "@/components/settings/useSettingsDraft"
-import { ApiError } from "@/api/client"
+import { api, ApiError } from "@/api/client"
 import { usePttKeyboard } from "@/components/usePttKeyboard"
 import { parseCombo } from "@/ptt/keys"
 
 type Q = { data?: unknown; error: unknown }
 let settings: Q
-const LLM = { stt_provider: "typhoon", stt_boost: [], particle: "ครับ", tts_provider: "paxa", llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
+const LLM = { stt_provider: "typhoon", stt_boost: [], particle: "ครับ", tts_provider: "paxa", paxa_voice: "kaprao", wayu_voice: "f_young_warm", llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
 const update = vi.fn()
 const rpc = vi.fn()
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -52,9 +52,11 @@ afterEach(() => {
   updateError = null
   setActive.mockReset()
   window.localStorage.clear()
+  vi.unstubAllGlobals()
 })
 
 const saveButton = () => screen.getByRole("button", { name: "Save" })
+const personaVoice = () => screen.getByText("Voice", { selector: "dt" }).nextElementSibling?.textContent
 
 async function pick(field: string, option: string | RegExp) {
   const user = userEvent.setup()
@@ -77,7 +79,8 @@ test("renders selects and persona", () => {
   expect(screen.getByText("Microphone")).toBeInTheDocument()
   expect(screen.getByText("Speaker")).toBeInTheDocument()
   expect(screen.getByText("Nano (นาโน)")).toBeInTheDocument()
-  expect(screen.getByText("kaprao")).toBeInTheDocument()
+  expect(screen.getByRole("combobox", { name: "Voice" })).toHaveTextContent("Kaprao")
+  expect(personaVoice()).toBe("Kaprao")
   expect(screen.getByRole("combobox", { name: "Particle" })).toHaveTextContent("ครับ")
   expect(screen.getByRole("combobox", { name: "Engine" })).toHaveTextContent("Typhoon")
   expect(saveButton()).toBeDisabled()
@@ -215,10 +218,90 @@ test.each([
   expect(await saved(() => pick(field, option))).toEqual(patch)
 })
 
-test("the persona shows the voice of the chosen engine", async () => {
+test("the persona and the voice list follow the chosen engine and voice", async () => {
   render(<SettingsPage />)
   await pick("Voice engine", /Wayu/)
-  expect(screen.getByText("f_young_warm")).toBeInTheDocument()
+  expect(personaVoice()).toBe("Female, young, warm")
+  await pick("Voice", "Male, mid, warm")
+  expect(personaVoice()).toBe("Male, mid, warm")
+})
+
+test("a female voice brings ค่ะ with it", async () => {
+  expect(await saved(() => pick("Voice", "Nom Yen"))).toEqual({ paxa_voice: "nomyen", particle: "ค่ะ" })
+})
+
+test.each([
+  ["f_young_warm", { tts_provider: "wayu", particle: "ค่ะ" }],
+  ["m_mid_warm", { tts_provider: "wayu" }],
+])("switching to Wayu with %s remembered sets its particle", async (wayu_voice, patch) => {
+  settings = { data: { ...(settings.data as object), wayu_voice }, error: null }
+  expect(await saved(() => pick("Voice engine", /Wayu/))).toEqual(patch)
+})
+
+test("the particle can be set back by hand after choosing a voice", async () => {
+  expect(
+    await saved(async () => {
+      await pick("Voice", "Nom Yen")
+      await pick("Particle", /ครับ/)
+    }),
+  ).toEqual({ paxa_voice: "nomyen" })
+})
+
+/** Stands in for the browser's audio element, which jsdom cannot play. */
+function fakeAudio() {
+  const made: { play: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn>; setSinkId: ReturnType<typeof vi.fn> }[] = []
+  vi.stubGlobal(
+    "Audio",
+    vi.fn(function () {
+      const audio = { play: vi.fn(async () => {}), pause: vi.fn(), setSinkId: vi.fn(async () => {}) }
+      made.push(audio)
+      return audio
+    }),
+  )
+  URL.createObjectURL = vi.fn(() => "blob:sample")
+  URL.revokeObjectURL = vi.fn()
+  return made
+}
+
+const listen = () => screen.getByRole("button", { name: /Listen|Loading/ })
+
+test("Listen plays one sample on the chosen speaker, and waits for it before another", async () => {
+  const made = fakeAudio()
+  window.localStorage.setItem("nano.audiooutput", "desk")
+  let deliver!: (audio: Blob) => void
+  const preview = vi.spyOn(api, "previewVoice").mockReturnValue(new Promise((resolve) => (deliver = resolve)))
+  render(<SettingsPage />)
+  const user = userEvent.setup()
+  await user.click(listen())
+  expect(listen()).toBeDisabled()
+  await user.click(listen())
+  expect(preview.mock.calls).toEqual([["paxa", "kaprao"]])
+  deliver(new Blob(["RIFF"]))
+  await waitFor(() => expect(made[0]?.play).toHaveBeenCalled())
+  expect(made[0].setSinkId).toHaveBeenCalledWith("desk")
+  expect(listen()).toBeEnabled()
+  expect(saveButton()).toBeDisabled() // listening changes no setting
+})
+
+test("Listen says why there is no sample", async () => {
+  vi.spyOn(api, "previewVoice").mockRejectedValue(new ApiError(502, "Paxa refused the sample: insufficient_credits"))
+  render(<SettingsPage />)
+  await userEvent.setup().click(listen())
+  expect(await screen.findByRole("alert")).toHaveTextContent("insufficient_credits")
+  expect(listen()).toBeEnabled()
+})
+
+test("a sample still loading is not played after another voice is chosen", async () => {
+  const made = fakeAudio()
+  let deliver!: (audio: Blob) => void
+  vi.spyOn(api, "previewVoice").mockReturnValue(new Promise((resolve) => (deliver = resolve)))
+  render(<SettingsPage />)
+  await userEvent.setup().click(listen())
+  await pick("Voice", "Nom Yen")
+  expect(listen()).toBeEnabled()
+  deliver(new Blob(["RIFF"]))
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(made).toEqual([])
 })
 
 test("boost words show only for PoopeyASR, one per line", async () => {

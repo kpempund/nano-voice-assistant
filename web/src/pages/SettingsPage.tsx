@@ -10,7 +10,8 @@ import { ParticleField } from "@/components/settings/ParticleField"
 import { PttKeyField } from "@/components/settings/PttKeyField"
 import { SpeechCard } from "@/components/settings/SpeechCard"
 import { useSettingsDraft } from "@/components/settings/useSettingsDraft"
-import { VOICE_ENGINES, VoiceCard } from "@/components/settings/VoiceCard"
+import { VoiceCard } from "@/components/settings/VoiceCard"
+import { voiceKey, VOICES } from "@/components/settings/voices"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
@@ -26,9 +27,11 @@ export default function SettingsPage() {
   const change = (patch: Partial<Settings>) => data && setDraft((d) => editDraft(data, d, patch))
   const invalid = draftError(draft)
   const dirty = Object.keys(draft).length > 0
+  const engine = settings?.tts_provider ?? "paxa"
+  const voice = VOICES[engine].find((v) => v.id === settings?.[voiceKey(engine)])
   const persona = [
     ["Name", "Nano (นาโน)"],
-    ["Voice", VOICE_ENGINES[settings?.tts_provider ?? "paxa"].voice],
+    ["Voice", voice?.name ?? "—"],
   ]
 
   /** Tell the running agent; without one, it reads the settings when it joins. */
