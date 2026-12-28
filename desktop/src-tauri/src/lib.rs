@@ -1,3 +1,4 @@
+mod hotkey;
 mod tray;
 
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
@@ -33,6 +34,9 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(hotkey::Hotkey::default())
+        .invoke_handler(tauri::generate_handler![hotkey::set_hotkey])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             open_main_window(app, !start_hidden(&args))?;
@@ -124,8 +128,14 @@ mod tests {
     #[test]
     fn the_window_stays_on_the_app() {
         assert!(is_app_url(&url("http://tauri.localhost/settings"), false));
-        assert!(!is_app_url(&url("https://accounts.google.com/o/oauth2/auth"), false));
-        assert!(!is_app_url(&url("http://tauri.localhost.evil.example/"), false));
+        assert!(!is_app_url(
+            &url("https://accounts.google.com/o/oauth2/auth"),
+            false
+        ));
+        assert!(!is_app_url(
+            &url("http://tauri.localhost.evil.example/"),
+            false
+        ));
         assert!(!is_app_url(&url("http://localhost:8080/"), true));
     }
 
