@@ -1,4 +1,4 @@
-"""LiveKit STT plugin for the Typhoon ASR server (`services/asr`, typhoon-asr-realtime).
+"""LiveKit STT plugin for the ASR server (`services/asr`): Typhoon or Paxa PoopeyASR.
 
 Audio goes to the server while the user speaks, and `input_audio_buffer.commit` asks for the
 transcript of the whole utterance. Every utterance gets its own WebSocket connection: it is
@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -31,7 +32,7 @@ from livekit.agents.language import LanguageCode
 from livekit.agents.utils import AudioBuffer
 from websockets.asyncio.client import ClientConnection, connect
 
-logger = logging.getLogger("nano.stt.typhoon")
+logger = logging.getLogger("nano.stt.asr")
 _LANGUAGE = LanguageCode("th")
 _SUBPROTOCOL = "realtime"
 # LiveKit delivers very short frames; sending them one by one is needless traffic.
@@ -40,13 +41,20 @@ _APPEND = "input_audio_buffer.append"
 _COMMIT = "input_audio_buffer.commit"
 _DELTA = "conversation.item.input_audio_transcription.delta"
 _COMPLETED = "conversation.item.input_audio_transcription.completed"
+# the server's model name -> (model, provider) as reported in metrics and the session log
+_MODELS = {
+    "typhoon": ("typhoon-asr-realtime", "typhoon"),
+    "poopeyasr": ("paxa-poopeyasr-50m", "paxa"),
+}
 
 
-class TyphoonSTT(stt.STT):
+class AsrSTT(stt.STT):
     def __init__(
         self,
         *,
         ws_url: str,
+        model: str = "typhoon",
+        boost: Sequence[str] = (),
         sample_rate: int = 16000,
         commit_timeout: float = 3.0,
     ) -> None:
@@ -59,14 +67,19 @@ class TyphoonSTT(stt.STT):
         self._ws_url = ws_url
         self._sample_rate = sample_rate
         self._commit_timeout = commit_timeout
+        self.configure(model, boost)
+
+    def configure(self, model: str, boost: Sequence[str]) -> None:
+        """The recognizer and the words it listens for, from the next utterance on."""
+        self._choice, self._boost = model, list(boost)
 
     @property
     def model(self) -> str:
-        return "typhoon-asr-realtime"
+        return _MODELS[self._choice][0]
 
     @property
     def provider(self) -> str:
-        return "typhoon"
+        return _MODELS[self._choice][1]
 
     async def _open(self, conn_options: APIConnectOptions) -> ClientConnection:
         """Connect, await `session.created`, and send `session.update`."""
@@ -88,7 +101,11 @@ class TyphoonSTT(stt.STT):
                                             "format": {
                                                 "type": "audio/pcm",
                                                 "rate": self._sample_rate,
-                                            }
+                                            },
+                                            "transcription": {
+                                                "model": self._choice,
+                                                "boost": self._boost,
+                                            },
                                         }
                                     },
                                 },
@@ -100,9 +117,9 @@ class TyphoonSTT(stt.STT):
                     raise
                 return ws
         except TimeoutError as e:
-            raise APITimeoutError("timed out connecting to Typhoon ASR") from e
+            raise APITimeoutError("timed out connecting to ASR") from e
         except (OSError, websockets.WebSocketException) as e:
-            raise APIConnectionError(f"could not connect to Typhoon ASR: {e}") from e
+            raise APIConnectionError(f"could not connect to ASR: {e}") from e
 
     async def _recognize_impl(
         self,
@@ -122,7 +139,7 @@ class TyphoonSTT(stt.STT):
             await ws.send(json.dumps({"type": _COMMIT}))
             transcript = await self._wait_completed(ws)
         except (OSError, websockets.WebSocketException) as e:
-            raise APIConnectionError(f"Typhoon ASR connection failed: {e}") from e
+            raise APIConnectionError(f"ASR connection failed: {e}") from e
         finally:
             await ws.close()
         return stt.SpeechEvent(
@@ -141,15 +158,15 @@ class TyphoonSTT(stt.STT):
                         return str(event.get("transcript", ""))
         except TimeoutError as e:
             raise APITimeoutError("timed out waiting for the final transcript") from e
-        raise APIConnectionError("Typhoon ASR closed the connection before the final transcript")
+        raise APIConnectionError("ASR closed the connection before the final transcript")
 
     def stream(
         self,
         *,
         language: NotGivenOr[str] = NOT_GIVEN,
         conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
-    ) -> TyphoonRecognizeStream:
-        return TyphoonRecognizeStream(stt=self, conn_options=conn_options)
+    ) -> AsrRecognizeStream:
+        return AsrRecognizeStream(stt=self, conn_options=conn_options)
 
 
 def _empty_final() -> stt.SpeechEvent:
@@ -159,13 +176,13 @@ def _empty_final() -> stt.SpeechEvent:
     )
 
 
-class TyphoonRecognizeStream(stt.RecognizeStream):
-    def __init__(self, *, stt: TyphoonSTT, conn_options: APIConnectOptions) -> None:
+class AsrRecognizeStream(stt.RecognizeStream):
+    def __init__(self, *, stt: AsrSTT, conn_options: APIConnectOptions) -> None:
         # Resampling is done in `_run`, not by the base class: the base class flushes its
         # resampler on every flush(), which emits stray tail frames after the utterance's own
         # flush sentinel and would open a phantom connection for them.
         super().__init__(stt=stt, conn_options=conn_options)
-        self._typhoon = stt
+        self._asr = stt
         self._resampler: _Mono16k | None = None
 
     async def _run(self) -> None:
@@ -212,7 +229,7 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                     await conn.send(_append_event(rtc.combine_audio_frames(chunks)))
                 except websockets.ConnectionClosed as e:
                     raise_if_reader_failed()
-                    raise APIConnectionError(f"Typhoon ASR connection lost: {e}") from e
+                    raise APIConnectionError(f"ASR connection lost: {e}") from e
 
         async def close_utterance() -> None:
             nonlocal ws, reader, completed
@@ -231,18 +248,18 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                         opened_at = time.perf_counter()
                         sent_samples = 0
                         pending, pending_samples = [], 0
-                        ws = await self._typhoon._open(self._conn_options)
+                        ws = await self._asr._open(self._conn_options)
                         self._event_ch.send_nowait(
                             stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
                         )
-                        reader = asyncio.create_task(read_events(ws), name="typhoon-stt-reader")
+                        reader = asyncio.create_task(read_events(ws), name="asr-stt-reader")
                     raise_if_reader_failed()
                     chunks = self._to_server_rate(item)
                     added = sum(c.samples_per_channel for c in chunks)
                     sent_samples += added
                     pending += chunks
                     pending_samples += added
-                    if pending_samples * 1000 >= _BATCH_MS * self._typhoon._sample_rate:
+                    if pending_samples * 1000 >= _BATCH_MS * self._asr._sample_rate:
                         await send_frames(ws, pending)
                         pending, pending_samples = [], 0
                     continue
@@ -261,16 +278,16 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
                     await ws.send(json.dumps({"type": _COMMIT}))
                 except websockets.ConnectionClosed as e:
                     raise_if_reader_failed()
-                    raise APIConnectionError(f"Typhoon ASR connection lost: {e}") from e
+                    raise APIConnectionError(f"ASR connection lost: {e}") from e
                 commit_at = time.perf_counter()
                 logger.debug(
-                    "typhoon commit",
-                    extra={"audio_ms": round(sent_samples / self._typhoon._sample_rate * 1000),
+                    "asr commit",
+                    extra={"audio_ms": round(sent_samples / self._asr._sample_rate * 1000),
                            "wall_ms": round((commit_at - opened_at) * 1000)},
                 )
                 transcript = await self._await_final(reader, completed)
                 logger.debug(
-                    "typhoon final",
+                    "asr final",
                     extra={"finalize_ms": round((time.perf_counter() - commit_at) * 1000)},
                 )
                 # always emitted, even when empty: it resolves LiveKit's commit wait (see above)
@@ -289,7 +306,7 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
 
     def _to_server_rate(self, frame: rtc.AudioFrame) -> list[rtc.AudioFrame]:
         if self._resampler is None or self._resampler.input_rate != frame.sample_rate:
-            self._resampler = _Mono16k(frame.sample_rate, self._typhoon._sample_rate)
+            self._resampler = _Mono16k(frame.sample_rate, self._asr._sample_rate)
         return self._resampler.push(frame)
 
     def _flush_resampler(self) -> list[rtc.AudioFrame]:
@@ -304,7 +321,7 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
     ) -> str:
         done, _ = await asyncio.wait(
             {reader, completed},
-            timeout=self._typhoon._commit_timeout,
+            timeout=self._asr._commit_timeout,
             return_when=asyncio.FIRST_COMPLETED,
         )
         if completed in done:
@@ -312,7 +329,7 @@ class TyphoonRecognizeStream(stt.RecognizeStream):
         if reader in done:
             if not reader.cancelled() and (exc := reader.exception()):
                 raise exc
-            raise APIConnectionError("Typhoon ASR closed the connection before the final transcript")
+            raise APIConnectionError("ASR closed the connection before the final transcript")
         raise APITimeoutError("timed out waiting for the final transcript")
 
 
@@ -351,5 +368,5 @@ def _append_event(frame: rtc.AudioFrame) -> str:
 
 def _status_error(event: dict[str, Any]) -> APIStatusError:
     err = event.get("error") or {}
-    message = err.get("message") or err.get("code") or "Typhoon ASR error"
+    message = err.get("message") or err.get("code") or "ASR error"
     return APIStatusError(str(message), status_code=-1, body=event)

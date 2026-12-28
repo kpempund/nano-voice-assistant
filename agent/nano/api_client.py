@@ -21,6 +21,8 @@ class UserSettings:
     efforts: dict[str, str] = field(default_factory=dict)  # model -> reasoning effort
     tts_provider: str = "paxa"
     particle: str = "ครับ"
+    stt_provider: str = "typhoon"
+    stt_boost: tuple[str, ...] = ()
 
     @property
     def model(self) -> str:
@@ -55,9 +57,11 @@ async def fetch_user_settings(
         return fallback
     known = {
         name: data[name]
-        for name in ("display_name", "llm_provider", "openai_model", "claude_model", "tts_provider", "particle")
+        for name in ("display_name", "llm_provider", "openai_model", "claude_model", "tts_provider", "particle", "stt_provider")
         if isinstance(data.get(name), str) and data[name]
     }
     if isinstance(data.get("efforts"), dict):
         known["efforts"] = data["efforts"]
+    if isinstance(data.get("stt_boost"), list):
+        known["stt_boost"] = tuple(w for w in data["stt_boost"] if isinstance(w, str))
     return replace(fallback, **known)

@@ -46,7 +46,7 @@ from nano.providers.llm_switch import SwitchableLLM, build_llm
 from nano.providers.tts_switch import SwitchableTTS, build_tts
 from nano.session_log import SessionLog
 from nano.speech_style import polite
-from nano.stt.typhoon import TyphoonSTT
+from nano.stt.asr import AsrSTT
 from nano.tools import ToolDeps, build_tools, make_executor, route_executors
 from nano.tts.thai_tokenizer import split_thai_sentences
 from nano.turns import APOLOGY_TH, TurnController
@@ -314,7 +314,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         active_tts.switch(user)
 
     session = AgentSession(
-        stt=TyphoonSTT(ws_url=s.asr_ws_url, commit_timeout=COMMIT_TIMEOUT_S),
+        stt=AsrSTT(ws_url=s.asr_ws_url, commit_timeout=COMMIT_TIMEOUT_S),
         llm=active_llm,
         tts=active_tts,
         turn_handling=TurnHandlingOptions(turn_detection="manual"),

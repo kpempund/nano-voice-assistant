@@ -80,3 +80,16 @@ async def test_particle_comes_from_the_settings(serve_app):
     base_url = serve_app(_make_settings_app({"particle": "ค่ะ"})).removesuffix("/mcp")
     assert (await fetch_user_settings(base_url, FALLBACK)).particle == "ค่ะ"
     assert FALLBACK.particle == "ครับ"
+
+
+async def test_speech_recognizer_comes_from_the_settings(serve_app):
+    payload = {"stt_provider": "poopeyasr", "stt_boost": ["ภูมิ", "spotify"]}
+    base_url = serve_app(_make_settings_app(payload)).removesuffix("/mcp")
+    user = await fetch_user_settings(base_url, FALLBACK)
+    assert user.stt_provider == "poopeyasr" and user.stt_boost == ("ภูมิ", "spotify")
+
+
+async def test_boost_words_that_are_not_a_list_keep_the_fallback(serve_app):
+    base_url = serve_app(_make_settings_app({"stt_boost": "ภูมิ"})).removesuffix("/mcp")
+    user = await fetch_user_settings(base_url, replace(FALLBACK, stt_boost=("เดิม",)))
+    assert user.stt_boost == ("เดิม",)

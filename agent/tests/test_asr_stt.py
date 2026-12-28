@@ -9,7 +9,7 @@ from livekit.agents import APIConnectionError, APIConnectOptions, APIError
 from livekit.agents.stt import SpeechEvent
 from livekit.agents.stt import SpeechEventType as T
 
-from nano.stt.typhoon import TyphoonSTT
+from nano.stt.asr import AsrSTT
 from tests.fakes.typhoon_server import FakeTyphoonServer
 
 NO_RETRY = APIConnectOptions(max_retry=0, timeout=2.0)
@@ -32,7 +32,7 @@ async def collect(stream) -> list[SpeechEvent]:
 
 
 async def run_utterances(
-    stt: TyphoonSTT, durations: list[float], conn_options: APIConnectOptions | None = None
+    stt: AsrSTT, durations: list[float], conn_options: APIConnectOptions | None = None
 ) -> list[SpeechEvent]:
     """Open one stream; for each duration push that much audio then flush; return all events."""
     kwargs = {"conn_options": conn_options} if conn_options is not None else {}
@@ -54,7 +54,7 @@ async def run_utterances(
 
 async def test_stream_emits_interim_then_final():
     async with FakeTyphoonServer(final_transcript="พรุ่งนี้มีประชุมไหม", interim_every=2) as srv:
-        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.5])
+        evs = await run_utterances(AsrSTT(ws_url=srv.url), [0.5])
         types = [e.type for e in evs]
         assert types[0] == T.START_OF_SPEECH and T.INTERIM_TRANSCRIPT in types
         assert types[-2:] == [T.FINAL_TRANSCRIPT, T.END_OF_SPEECH]
@@ -70,7 +70,7 @@ async def test_empty_commit_emits_empty_final():
     # LiveKit's commit_user_turn waits for a FINAL_TRANSCRIPT event (even an empty one) and
     # otherwise blocks for the whole transcript_timeout; it ignores empty text afterwards.
     async with FakeTyphoonServer(final_transcript="") as srv:
-        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.2])
+        evs = await run_utterances(AsrSTT(ws_url=srv.url), [0.2])
         assert [e.type for e in evs][-2:] == [T.FINAL_TRANSCRIPT, T.END_OF_SPEECH]
         assert evs[-2].alternatives[0].text == ""
 
@@ -78,7 +78,7 @@ async def test_empty_commit_emits_empty_final():
 async def test_audio_is_batched_and_the_short_tail_is_not_lost():
     # LiveKit delivers very short frames; they are grouped, and the last group must still be sent.
     async with FakeTyphoonServer(final_transcript="ok") as srv:
-        await run_utterances(TyphoonSTT(ws_url=srv.url), [1.05, 0.05])
+        await run_utterances(AsrSTT(ws_url=srv.url), [1.05, 0.05])
         assert srv.appends[0] <= 7
         assert abs(srv.audio_bytes[0] - 1.05 * 32000) <= 320
         assert abs(srv.audio_bytes[1] - 0.05 * 32000) <= 320  # shorter than one batch
@@ -86,7 +86,7 @@ async def test_audio_is_batched_and_the_short_tail_is_not_lost():
 
 async def test_each_utterance_uses_new_connection():
     async with FakeTyphoonServer(final_transcript="สวัสดีครับ") as srv:
-        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.3, 0.3])
+        evs = await run_utterances(AsrSTT(ws_url=srv.url), [0.3, 0.3])
         assert srv.connections == 2
         assert sum(e.type == T.FINAL_TRANSCRIPT for e in evs) == 2
 
@@ -94,7 +94,7 @@ async def test_each_utterance_uses_new_connection():
 async def test_recognize_batch_returns_final_transcript():
     async with FakeTyphoonServer(final_transcript="สวัสดีครับ") as srv:
         buffer = list(frames(0.3))
-        ev = await TyphoonSTT(ws_url=srv.url).recognize(buffer, conn_options=NO_RETRY)
+        ev = await AsrSTT(ws_url=srv.url).recognize(buffer, conn_options=NO_RETRY)
         assert ev.type == T.FINAL_TRANSCRIPT
         assert ev.alternatives[0].text == "สวัสดีครับ"
         assert srv.connections == 1
@@ -103,7 +103,7 @@ async def test_recognize_batch_returns_final_transcript():
 
 async def test_flush_without_audio_opens_no_connection():
     async with FakeTyphoonServer(final_transcript="x") as srv:
-        evs = await run_utterances(TyphoonSTT(ws_url=srv.url), [0.0])
+        evs = await run_utterances(AsrSTT(ws_url=srv.url), [0.0])
         assert srv.connections == 0
         # a tap with no audio still resolves the commit wait with an empty final
         assert evs and all(
@@ -114,13 +114,13 @@ async def test_flush_without_audio_opens_no_connection():
 async def test_server_busy_raises_api_error():
     async with FakeTyphoonServer(final_transcript="x", busy=True) as srv:
         with pytest.raises(APIError):
-            await run_utterances(TyphoonSTT(ws_url=srv.url), [0.3], conn_options=NO_RETRY)
+            await run_utterances(AsrSTT(ws_url=srv.url), [0.3], conn_options=NO_RETRY)
 
 
 async def test_unreachable_server_raises_connection_error():
     with pytest.raises(APIConnectionError):
         await run_utterances(
-            TyphoonSTT(ws_url="ws://127.0.0.1:9/v1/realtime"), [0.1], conn_options=NO_RETRY
+            AsrSTT(ws_url="ws://127.0.0.1:9/v1/realtime"), [0.1], conn_options=NO_RETRY
         )
 
 
@@ -138,7 +138,7 @@ async def test_real_container_transcribes_fixture():
     with wave.open(str(wav_path), "rb") as w:
         assert w.getnchannels() == 1 and w.getsampwidth() == 2
         rate, pcm = w.getframerate(), w.readframes(w.getnframes())
-    stt = TyphoonSTT(ws_url=ws_url)
+    stt = AsrSTT(ws_url=ws_url)
     stream = stt.stream()
     try:
         step = rate // 100 * 2  # 10 ms of pcm16 mono
@@ -157,7 +157,7 @@ async def test_real_container_transcribes_fixture():
 
 
 def test_reports_the_model_and_that_there_are_no_interim_transcripts():
-    stt = TyphoonSTT(ws_url="ws://unused")
+    stt = AsrSTT(ws_url="ws://unused")
     assert stt.model == "typhoon-asr-realtime"
     assert stt.capabilities.interim_results is False
 
@@ -165,4 +165,15 @@ def test_reports_the_model_and_that_there_are_no_interim_transcripts():
 def test_declares_manual_flush_so_manual_commits_flush_the_stream():
     # Without this, AgentSession.commit_user_turn pushes silence instead of flushing,
     # and the stream never sends input_audio_buffer.commit (found in S5).
-    assert TyphoonSTT(ws_url="ws://unused").capabilities.manual_flush is True
+    assert AsrSTT(ws_url="ws://unused").capabilities.manual_flush is True
+
+
+async def test_the_chosen_model_and_boost_words_go_with_each_utterance():
+    async with FakeTyphoonServer(final_transcript="ก") as srv:
+        stt_ = AsrSTT(ws_url=srv.url)
+        await run_utterances(stt_, [0.3])
+        stt_.configure("poopeyasr", ["ภูมิ"])
+        await run_utterances(stt_, [0.3])
+    sent = [u["session"]["audio"]["input"]["transcription"] for u in srv.session_updates]
+    assert sent == [{"model": "typhoon", "boost": []}, {"model": "poopeyasr", "boost": ["ภูมิ"]}]
+    assert stt_.model == "paxa-poopeyasr-50m" and stt_.provider == "paxa"
