@@ -30,12 +30,13 @@ import { DesktopBridge } from "./DesktopBridge"
 import { initialEvents, reduceEvent } from "@/agent/timeline"
 
 const rpc = vi.fn()
+const reconnect = vi.fn()
 const ptt = { state: "idle", press: vi.fn(), release: vi.fn(), cancel: vi.fn() }
 
 beforeEach(() => {
   desktop = true
   ptt.state = "idle"
-  nano = { status: "connected", agentIdentity: "agent", agentState: "idle", pttState: "idle", ptt, events: initialEvents, messages: [], rpc }
+  nano = { status: "connected", agentIdentity: "agent", agentState: "idle", pttState: "idle", ptt, events: initialEvents, messages: [], rpc, reconnect }
   settings = { data: { ptt_key: "Alt+KeyN" } }
   call.mockResolvedValue(undefined)
   rpc.mockResolvedValue("ok")
@@ -110,7 +111,7 @@ test("a key that cannot be registered is reported", async () => {
   call.mockRejectedValue("Alt+KeyN is already used by another program")
   render(<DesktopBridge />)
   await act(async () => {})
-  expect(toast.error).toHaveBeenCalledWith("Alt+KeyN is already used by another program")
+  expect(toast.error).toHaveBeenCalledWith("Alt+KeyN is already used by another program", { id: "nano-hotkey" })
 })
 
 test("in a browser it does nothing", () => {
@@ -193,7 +194,7 @@ test("a press that cannot be heard says so for a moment", () => {
   nano = { ...nano, status: "connecting", agentIdentity: undefined }
   render(<DesktopBridge />)
   act(() => bus.emit("ptt", "press"))
-  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "info", text: "Nano is not ready yet" })
+  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "info", text: "Nano is starting…" })
   act(() => void vi.advanceTimersByTime(2500))
   expect(sent().at(-1)).toEqual({ kind: "hidden" })
 })
@@ -231,4 +232,87 @@ test("stop ends the task, and a refusal or silence is shown", async () => {
   expect(sent().at(-1)).toEqual({ kind: "notice", tone: "error", text: "no task is running" })
   await act_({ type: "stop", id: "t1" })
   expect(sent().at(-1)).toEqual({ kind: "notice", tone: "error", text: "Nano didn't respond" })
+})
+
+/** What NanoSessionRoot does on reconnect is a remount, hence the new key. */
+function session() {
+  let id = 0
+  const view = render(<DesktopBridge key={id} />)
+  return {
+    set(next: Record<string, unknown>) {
+      nano = { ...nano, ...next }
+      view.rerender(<DesktopBridge key={id} />)
+    },
+    remount() {
+      view.rerender(<DesktopBridge key={++id} />)
+    },
+  }
+}
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+const lost = { status: "disconnected", agentIdentity: undefined }
+const ready = { status: "connected", agentIdentity: "agent" }
+const connecting = { status: "connecting", agentIdentity: undefined }
+
+test.each([
+  ["a lost connection", lost],
+  ["a failed connection", { status: "failed", failure: "connect", agentIdentity: undefined }],
+])("%s comes back by itself, slower each time until it is ready again", (_name, broken) => {
+  vi.useFakeTimers()
+  const s = session()
+  let tries = 0
+  const comesBackAfter = (ms: number) => {
+    s.set(broken)
+    pass(ms - 1)
+    expect(reconnect).toHaveBeenCalledTimes(tries)
+    pass(1)
+    expect(reconnect).toHaveBeenCalledTimes(++tries)
+    s.set(connecting)
+    s.remount()
+  }
+  for (const ms of [2000, 5000, 15000, 30000, 30000]) comesBackAfter(ms)
+  s.set(ready)
+  comesBackAfter(2000)
+})
+
+test("a blocked microphone is never retried by itself", () => {
+  vi.useFakeTimers()
+  const s = session()
+  s.set({ status: "failed", failure: "mic-blocked", agentIdentity: undefined })
+  pass(600_000)
+  expect(reconnect).not.toHaveBeenCalled()
+})
+
+test("a reconnect by hand drops the pending one", () => {
+  vi.useFakeTimers()
+  const s = session()
+  s.set(lost)
+  s.set(connecting)
+  s.remount()
+  pass(600_000)
+  expect(reconnect).not.toHaveBeenCalled()
+})
+
+test("a press while the session is gone says Nano is starting and retries now", () => {
+  vi.useFakeTimers()
+  const s = session()
+  s.set(lost)
+  act(() => bus.emit("ptt", "press"))
+  expect(reconnect).toHaveBeenCalledTimes(1)
+  expect(ptt.press).not.toHaveBeenCalled()
+  s.set(connecting)
+  emitTo.mockClear()
+  s.remount()
+  const starting = { kind: "notice", tone: "info", text: "Nano is starting…" }
+  expect(sent().at(-1)).toEqual(starting)
+  pass(2500)
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+  s.remount()
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+})
+
+test("a press while connecting only says so", () => {
+  nano = { ...nano, ...connecting }
+  render(<DesktopBridge />)
+  act(() => bus.emit("ptt", "press"))
+  expect(reconnect).not.toHaveBeenCalled()
 })

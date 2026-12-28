@@ -5,6 +5,7 @@ import { activeTaskId, type TranscriptMessage } from "@/agent/timeline"
 import { useSettings } from "@/api/queries"
 import { useActiveConfirm } from "@/components/transcript/useActiveConfirm"
 import { popupView, type PopupAction, type PopupInput, type PopupView } from "@/desktop/popupView"
+import { useAutoReconnect } from "@/desktop/reconnect"
 import { call, emitTo, isDesktop, listen } from "@/desktop/tauri"
 import { errorMessage } from "@/lib/errors"
 import { useNano, type NanoContextValue } from "@/session/NanoSessionProvider"
@@ -18,7 +19,8 @@ export function DesktopBridge() {
 }
 
 function Bridge() {
-  const { ptt, pttState, events, messages, agentState, rpc, localMicTrack, agentAudioTrack } = useNano()
+  const { status, failure, ptt, pttState, events, messages, agentState, rpc, reconnect, localMicTrack, agentAudioTrack } =
+    useNano()
   const { ready, gone, held, mood, label } = useNanoStatus()
   const settings = useSettings()
   const combo = settings.data?.ptt_key ?? (settings.isError ? "Ctrl+Space" : undefined)
@@ -44,9 +46,12 @@ function Bridge() {
   })
   usePopupView(view)
 
+  // A blocked microphone stays blocked until the user allows it, so it is not retried.
+  useAutoReconnect(status === "disconnected" || (status === "failed" && failure === "connect"), ready, reconnect)
+
   // So that the listeners are not remade, and an event lost, each time these change.
-  const live = useRef({ ready, gone, confirm, taskId, rpc })
-  live.current = { ready, gone, confirm, taskId, rpc }
+  const live = useRef({ ready, gone, confirm, taskId, rpc, reconnect })
+  live.current = { ready, gone, confirm, taskId, rpc, reconnect }
 
   useEffect(
     () =>
@@ -55,8 +60,11 @@ function Bridge() {
         else if (key === "cancel") ptt.cancel()
         else if (live.current.ready) ptt.press()
         else {
-          const text = live.current.gone ? "Nano is disconnected" : "Nano is not ready yet"
-          showNotice({ tone: "info", text })
+          const starting = { tone: "info", text: "Nano is starting…" } as const
+          showNotice(starting)
+          if (!live.current.gone) return
+          carriedNotice = starting
+          live.current.reconnect()
         }
       }),
     [ptt, showNotice],
@@ -91,7 +99,7 @@ function Bridge() {
 
   useEffect(() => {
     if (combo === undefined) return
-    call("set_hotkey", { combo }).catch((err: unknown) => toast.error(errorMessage(err)))
+    call("set_hotkey", { combo }).catch((err: unknown) => toast.error(errorMessage(err), { id: "nano-hotkey" }))
   }, [combo])
 
   const listening = view.kind === "listen" || (view.kind === "confirm" && view.listening)
@@ -146,8 +154,14 @@ function useDocumentFocus(): boolean {
   return focused
 }
 
+// A press that reconnects remounts this bridge, and its notice must still be read.
+let carriedNotice: PopupInput["notice"] = null
+
 function useNotice() {
-  const [notice, setNotice] = useState<PopupInput["notice"]>(null)
+  const [notice, setNotice] = useState(() => carriedNotice)
+  useEffect(() => {
+    carriedNotice = null
+  }, [])
   useEffect(() => {
     if (!notice) return
     const id = setTimeout(() => setNotice(null), LINGER_MS)

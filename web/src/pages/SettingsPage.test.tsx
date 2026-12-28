@@ -382,3 +382,28 @@ test("the old key is registered again when the save fails", async () => {
     ]),
   )
 })
+
+test("Save cannot be pressed again while the key is being registered", async () => {
+  desktop = true
+  let registered = () => {}
+  call.mockReturnValue(new Promise<void>((done) => (registered = done)))
+  render(<SettingsPage />)
+  captureF9()
+  await userEvent.setup().click(saveButton())
+  expect(saveButton()).toBeDisabled()
+  await userEvent.setup().click(saveButton())
+  registered()
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+  expect(call).toHaveBeenCalledTimes(1)
+})
+
+test("the key error goes as soon as another key is chosen", async () => {
+  desktop = true
+  call.mockRejectedValue("F9 is already used by another program")
+  render(<SettingsPage />)
+  captureF9()
+  await userEvent.setup().click(saveButton())
+  await screen.findByRole("alert")
+  fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code: "F8" })
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+})

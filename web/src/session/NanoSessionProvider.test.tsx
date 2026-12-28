@@ -7,7 +7,14 @@ const h = vi.hoisted(() => ({
   rooms: 0,
   canPlaybackAudio: true,
   startAudio: vi.fn(async () => {}),
+  desktop: false,
+  events: undefined as unknown,
+  end: vi.fn(async () => {}),
+  performRpc: vi.fn(async (_call: { method: string }) => "ok"),
+  toastError: vi.fn(),
 }))
+
+vi.mock("@/desktop/tauri", () => ({ isDesktop: () => h.desktop }))
 
 vi.mock("@livekit/components-react", () => ({
   RoomAudioRenderer: ({ room }: { room?: unknown }) => <div data-testid="audio-out" data-has-room={String(!!room)} />,
@@ -17,7 +24,7 @@ vi.mock("@livekit/components-react", () => ({
     start: vi.fn(async () => {
       if (h.startError) throw h.startError
     }),
-    end: vi.fn(async () => {}),
+    end: h.end,
     local: { microphoneTrack: undefined },
   }),
   useAgent: () => ({
@@ -29,18 +36,19 @@ vi.mock("@livekit/components-react", () => ({
   useSessionMessages: () => ({ messages: [] }),
 }))
 vi.mock("./useNanoEvents", () => ({
-  useNanoEvents: () => ({ events: { items: [] }, agentHealth: {}, clear: vi.fn() }),
+  useNanoEvents: () => ({ events: h.events, agentHealth: {}, clear: vi.fn() }),
 }))
 vi.mock("./room", () => ({
   makeRoom: () => {
     h.rooms += 1
-    return { state: "connected", canPlaybackAudio: h.canPlaybackAudio, startAudio: h.startAudio, localParticipant: { setMicrophoneEnabled: vi.fn(async () => {}), performRpc: vi.fn() } }
+    return { state: "connected", canPlaybackAudio: h.canPlaybackAudio, startAudio: h.startAudio, localParticipant: { setMicrophoneEnabled: vi.fn(async () => {}), performRpc: h.performRpc } }
   },
   applyStoredOutput: vi.fn(async () => {}),
 }))
 vi.mock("./token", () => ({ makeTokenSource: () => ({}) }))
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }))
+vi.mock("sonner", () => ({ toast: { error: h.toastError } }))
 
+import { initialEvents, reduceEvent } from "@/agent/timeline"
 import { NanoSessionRoot, useNano } from "./NanoSessionProvider"
 
 function Probe() {
@@ -51,6 +59,8 @@ function Probe() {
       <span data-testid="failure">{n.failure ?? ""}</span>
       <button onClick={n.reconnect}>reconnect</button>
       <button onClick={() => n.ptt.press()}>press</button>
+      <button onClick={() => n.ptt.release()}>release</button>
+      <button onClick={() => n.ptt.cancel()}>cancel</button>
     </div>
   )
 }
@@ -68,11 +78,17 @@ beforeEach(() => {
   h.rooms = 0
   h.canPlaybackAudio = true
   h.startAudio.mockClear()
+  h.desktop = false
+  h.events = initialEvents
+  h.end.mockClear()
+  h.performRpc.mockClear()
+  h.toastError.mockClear()
   vi.spyOn(console, "warn").mockImplementation(() => {})
 })
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 test("a failed agent triggers one fresh-room retry, then shows failed", async () => {
@@ -129,4 +145,111 @@ test.each([
   await act(async () => {})
   await act(async () => screen.getByText("press").click())
   expect(h.startAudio).toHaveBeenCalledTimes(calls)
+})
+
+const MIN = 60_000
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+const click = (name: string) => act(async () => screen.getByText(name).click())
+const newSessions = () => h.performRpc.mock.calls.filter(([c]) => c.method === "new_session").length
+const turn = async () => {
+  await click("press")
+  await click("release")
+}
+async function mountListening(desktop = true) {
+  vi.useFakeTimers()
+  h.desktop = desktop
+  h.agentState = "listening"
+  const view = mount()
+  await act(async () => {})
+  const rerender = () =>
+    act(async () =>
+      view.rerender(
+        <NanoSessionRoot>
+          <Probe />
+        </NanoSessionRoot>,
+      ),
+    )
+  return { rerender }
+}
+
+test("on the desktop 10 quiet minutes after a turn start a new session once, and keep it", async () => {
+  await mountListening()
+  await turn()
+  await wait(10 * MIN)
+  expect(newSessions()).toBe(1)
+  expect(h.end).not.toHaveBeenCalled()
+  await wait(10 * MIN)
+  expect(newSessions()).toBe(1)
+})
+
+test.each([
+  ["no press at all", async () => {}],
+  [
+    "only a cancelled press",
+    async () => {
+      await click("press")
+      await click("cancel")
+    },
+  ],
+])("on the desktop %s starts no new session", async (_name, act_) => {
+  await mountListening()
+  await act_()
+  await wait(20 * MIN)
+  expect(newSessions()).toBe(0)
+  expect(h.end).not.toHaveBeenCalled()
+})
+
+test("in a browser 10 quiet minutes end the session", async () => {
+  await mountListening(false)
+  await turn()
+  await wait(10 * MIN)
+  expect(screen.getByTestId("status").textContent).toBe("idle-disconnected")
+  expect(h.end).toHaveBeenCalledTimes(1)
+  expect(newSessions()).toBe(0)
+})
+
+const running = () =>
+  reduceEvent(
+    initialEvents,
+    { v: 1, type: "pc_task", id: "t1", app: "Spotify", goal: "g", state: "running", step: "", steps_done: 0 },
+    Date.now(),
+  )
+const asked = () =>
+  reduceEvent(
+    initialEvents,
+    { v: 1, type: "confirm", action: { id: "c1", tool: "x", summary: "s", details: {}, expires_in_s: 3600 } },
+    Date.now(),
+  )
+
+test.each([
+  ["thinking", () => (h.agentState = "thinking")],
+  ["speaking", () => (h.agentState = "speaking")],
+  ["waiting for an approval", () => (h.events = asked())],
+  ["running a PC task", () => (h.events = running())],
+])("while Nano is %s the 10 minutes wait, and count from the end of it", async (_name, busy) => {
+  const { rerender } = await mountListening()
+  await turn()
+  busy()
+  await rerender()
+  await wait(25 * MIN)
+  expect(newSessions()).toBe(0)
+  h.agentState = "listening"
+  h.events = initialEvents
+  await rerender()
+  await wait(10 * MIN - 1)
+  expect(newSessions()).toBe(0)
+  await wait(1)
+  expect(newSessions()).toBe(1)
+})
+
+test.each([
+  [true, { id: "nano-connect" }],
+  [false, { id: undefined }],
+])("repeated connection failures share one toast on the desktop only (desktop=%s)", async (desktop, id) => {
+  h.desktop = desktop
+  h.agentState = "listening"
+  h.startError = new Error("signal connection failed")
+  mount()
+  await act(async () => {})
+  expect(h.toastError).toHaveBeenCalledWith("Could not connect", expect.objectContaining(id))
 })

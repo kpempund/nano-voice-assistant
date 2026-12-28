@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { useSettings, useUpdateSettings } from "@/api/queries"
 import type { Settings } from "@/api/types"
@@ -27,6 +27,9 @@ export default function SettingsPage() {
   const nano = useMaybeNano()
   const [draft, setDraft] = useSettingsDraft()
   const [keyError, setKeyError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  // The error is about one key, so it goes with it.
+  useEffect(() => setKeyError(null), [draft.ptt_key])
   const settings = data ? withDraft(data, draft) : undefined
   const change = (patch: Partial<Settings>) => data && setDraft((d) => editDraft(data, d, patch))
   const invalid = draftError(draft)
@@ -61,6 +64,15 @@ export default function SettingsPage() {
   const setHotkey = (combo: string) => call("set_hotkey", { combo })
 
   const save = async () => {
+    setSaving(true)
+    try {
+      await send()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const send = async () => {
     if (!data) return
     const sent = draft
     // The desktop app must own a new key before it is saved: another program may hold it.
@@ -154,7 +166,7 @@ export default function SettingsPage() {
             ) : (
               <p className="text-sm text-muted-foreground">{dirty ? "Unsaved changes" : "All changes saved"}</p>
             )}
-            <Button onClick={() => void save()} disabled={!dirty || !!invalid || update.isPending}>
+            <Button onClick={() => void save()} disabled={!dirty || !!invalid || saving || update.isPending}>
               Save
             </Button>
           </div>

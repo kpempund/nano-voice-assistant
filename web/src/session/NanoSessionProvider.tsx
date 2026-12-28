@@ -18,7 +18,8 @@ import {
   type ReactNode,
 } from "react"
 import { toast } from "sonner"
-import type { EventsState, TranscriptMessage } from "@/agent/timeline"
+import { activeConfirmId, activeTaskId, type EventsState, type TranscriptMessage } from "@/agent/timeline"
+import { isDesktop } from "@/desktop/tauri"
 import { PttController, type PttMethod, type PttState } from "@/ptt/controller"
 import { errorMessage, toastNoResponse } from "@/lib/errors"
 import { IDLE_TIMEOUT_MS, IdleTimer } from "./idle"
@@ -114,6 +115,8 @@ function NanoSessionInner({
   // Serialises start/end so a StrictMode remount never overlaps them.
   const ops = useRef<Promise<void>>(Promise.resolve())
   const idle = useRef<IdleTimer | null>(null)
+  // A push-to-talk press that was not cancelled, since the last new session.
+  const hadTurn = useRef(false)
 
   const rpc = useCallback(
     async (method: string, payload: string, timeoutMs: number): Promise<string> => {
@@ -162,6 +165,7 @@ function NanoSessionInner({
     setPttState(ptt.state)
     return ptt.subscribe((s) => {
       setPttState(s)
+      if (s === "finishing") hadTurn.current = true
       if (s !== "holding") return
       idle.current?.touch()
       // Browsers block audio until a user gesture; the hold is one, so unblock the reply here.
@@ -185,6 +189,8 @@ function NanoSessionInner({
           } else {
             setStartFailed("connect")
             toast.error("Could not connect", {
+              // The desktop app retries for as long as it runs: one toast, not one per try.
+              id: isDesktop() ? "nano-connect" : undefined,
               description: err instanceof Error ? err.message.slice(0, 200) : undefined,
             })
           }
@@ -207,11 +213,35 @@ function NanoSessionInner({
     }
   }, [room])
 
-  // Idle disconnect.
+  const newSession = useCallback(async () => {
+    await rpc("new_session", "", 5000)
+    hadTurn.current = false
+    clear()
+  }, [rpc, clear])
+  const newSessionRef = useRef(newSession)
+  newSessionRef.current = newSession
+
+  // Read when the timer fires too, because an approval can expire without a render.
+  const isBusy = () =>
+    agent.state === "thinking" ||
+    agent.state === "speaking" ||
+    pttState === "holding" ||
+    activeConfirmId(events, Date.now()) !== null ||
+    activeTaskId(events) !== null
+  const isBusyRef = useRef(isBusy)
+  isBusyRef.current = isBusy
+
+  // Idle: the browser disconnects; the desktop app stays connected and starts a new session.
   useEffect(() => {
     const timer = new IdleTimer(IDLE_TIMEOUT_MS, () => {
-      setIdleDisconnected(true)
-      ops.current = ops.current.then(() => sessionRef.current.end()).catch(() => {})
+      if (!isDesktop()) {
+        setIdleDisconnected(true)
+        ops.current = ops.current.then(() => sessionRef.current.end()).catch(() => {})
+      } else if (isBusyRef.current()) {
+        timer.touch()
+      } else if (hadTurn.current) {
+        newSessionRef.current().catch((err) => console.warn("nano: could not start a new session", err))
+      }
     })
     idle.current = timer
     return () => {
@@ -222,6 +252,11 @@ function NanoSessionInner({
   useEffect(() => {
     if (agent.state === "thinking" || agent.state === "speaking") idle.current?.touch()
   }, [agent.state])
+  // On the desktop the 10 minutes count from the end of whatever Nano was doing.
+  const busy = isBusy()
+  useEffect(() => {
+    if (isDesktop()) idle.current?.touch()
+  }, [busy])
 
   const seenAt = useRef(new Map<string, number>())
   const messages = useMemo(
@@ -248,11 +283,6 @@ function NanoSessionInner({
   else if (session.connectionState === ConnectionState.Disconnected) status = "disconnected"
   else if (session.connectionState === ConnectionState.Connecting) status = "connecting"
   else status = "connected"
-
-  const newSession = useCallback(async () => {
-    await rpc("new_session", "", 5000)
-    clear()
-  }, [rpc, clear])
 
   const agentState = agent.state
   const agentIdentity = agent.identity
