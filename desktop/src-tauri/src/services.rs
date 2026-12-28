@@ -86,7 +86,10 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
     let livekit = Service {
         name: "livekit",
         program: data.join("bin/livekit-server.exe"),
-        args: words("--dev --bind 127.0.0.1 --node-ip 127.0.0.1"),
+        args: vec![
+            "--config".into(),
+            text(&home.code.join("infra/livekit.yaml")),
+        ],
         cwd: data.clone(),
         env: Vec::new(),
         port: LIVEKIT,
@@ -144,8 +147,8 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         )),
         cwd: api_code,
         env: python_env([
-            ("LIVEKIT_API_KEY", value("LIVEKIT_API_KEY", "devkey")),
-            ("LIVEKIT_API_SECRET", value("LIVEKIT_API_SECRET", "secret")),
+            ("LIVEKIT_API_KEY", "devkey".into()), // as in infra/livekit.yaml
+            ("LIVEKIT_API_SECRET", "secret".into()),
             ("ASR_WS_URL", asr_url.clone()),
             ("WORKSPACE_MCP_URL", google_url.clone()),
             ("PAXA_API_KEY", value("PAXA_API_KEY", "")), // voice samples in Settings
@@ -163,6 +166,8 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
     // Later ones win, so the addresses in .env do not count.
     agent_env.extend(python_env([
         ("LIVEKIT_URL", livekit_url),
+        ("LIVEKIT_API_KEY", "devkey".into()), // as in infra/livekit.yaml
+        ("LIVEKIT_API_SECRET", "secret".into()),
         ("ASR_WS_URL", asr_url),
         ("WAYU_URL", "http://127.0.0.1:8002".into()),
         ("WORKSPACE_MCP_URL", google_url),
@@ -299,7 +304,9 @@ mod tests {
     fn everything_listens_on_this_machine_only() {
         let services = all("bind", ENV, false);
         let of = |name| services.iter().find(|s| s.name == name).unwrap();
-        assert!(of("livekit").args.join(" ").contains("--bind 127.0.0.1"));
+        let livekit = include_str!("../../../infra/livekit.yaml");
+        assert!(livekit.contains("bind_addresses: [\"127.0.0.1\"]"));
+        assert!(livekit.contains("includes: [\"127.0.0.1/32\"]"));
         assert!(of("api").args.join(" ").contains("--host 127.0.0.1"));
         assert_eq!(
             env_of(of("workspace-mcp"))["WORKSPACE_MCP_HOST"],

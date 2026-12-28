@@ -1,0 +1,14 @@
+# LiveKit for the desktop app: everything on this machine only. (docker-compose.yml does not use it.)
+port: 7880
+bind_addresses: ["127.0.0.1"]
+keys:
+  devkey: secret
+logging:
+  level: info
+rtc:
+  udp_port: 7882
+  tcp_port: 0 # it would listen on every network, and Windows would show a firewall question
+  node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+  ips:
+    includes: ["127.0.0.1/32"]
