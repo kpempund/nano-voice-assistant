@@ -197,6 +197,18 @@ test.each([
   await waitFor(() => expect([...toast.success.mock.calls, ...toast.error.mock.calls]).toEqual([[message]]))
 })
 
+test.each([
+  [false, "Saved. Wayu is still starting: Nano has a voice again in about half a minute."],
+  [true, "Saved and in use now."],
+])("choosing Wayu on the desktop says whether it can speak yet: %s", async (ok, message) => {
+  desktop = true
+  call.mockResolvedValue(undefined)
+  const health = { components: { voice: { ok, detail: "" } } }
+  vi.spyOn(api, "health").mockResolvedValue(health as unknown as Awaited<ReturnType<typeof api.health>>)
+  await saved(() => pick("Voice engine", /Wayu/))
+  await waitFor(() => expect(toast.success.mock.calls).toEqual([[message]]))
+})
+
 test("an agent that does not answer is reported", async () => {
   rpc.mockRejectedValue(new Error("timeout"))
   await saved(toggleLatency)

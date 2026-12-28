@@ -15,7 +15,7 @@ const bus = vi.hoisted(() => {
 })
 const call = vi.hoisted(() => vi.fn())
 const emitTo = vi.hoisted(() => vi.fn())
-const toast = vi.hoisted(() => ({ error: vi.fn() }))
+const toast = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }))
 type Query = { state: { status: string } }
 const queryClient = vi.hoisted(() => ({ refetchQueries: vi.fn((_filters: { predicate: (q: Query) => boolean }) => {}) }))
 let desktop = true
@@ -31,6 +31,7 @@ vi.mock("sonner", () => ({ toast }))
 
 import { DesktopBridge } from "./DesktopBridge"
 import { initialEvents, reduceEvent } from "@/agent/timeline"
+import { trouble } from "@/lib/errors"
 
 const rpc = vi.fn()
 const reconnect = vi.fn()
@@ -110,11 +111,27 @@ test("without settings the default key is registered", () => {
   expect(call).toHaveBeenCalledWith("set_hotkey", { combo: "Ctrl+Space" })
 })
 
-test("a key that cannot be registered is reported", async () => {
-  call.mockRejectedValue("Alt+KeyN is already used by another program")
+test("a key that cannot be registered is reported once, and tried again", async () => {
+  vi.useFakeTimers()
+  const text = "Alt+KeyN is already used by another program"
+  call.mockRejectedValueOnce(text).mockRejectedValueOnce(text)
   render(<DesktopBridge />)
   await act(async () => {})
-  expect(toast.error).toHaveBeenCalledWith("Alt+KeyN is already used by another program", { id: "nano-hotkey" })
+  expect(toast.error.mock.calls).toEqual([[text, { id: "nano-hotkey", duration: Infinity }]])
+  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "error", text })
+  await act(() => vi.advanceTimersByTimeAsync(60_000))
+  expect(call).toHaveBeenCalledTimes(3)
+  expect(toast.error).toHaveBeenCalledOnce()
+  expect(toast.dismiss).toHaveBeenCalledWith("nano-hotkey")
+})
+
+test("what goes wrong is said in the popup, until the next press", () => {
+  render(<DesktopBridge />)
+  act(() => trouble("Speech recognition failed"))
+  expect(sent().at(-1)).toEqual({ kind: "notice", tone: "error", text: "Speech recognition failed" })
+  act(() => bus.emit("ptt", "press"))
+  expect(sent().at(-1)).toEqual({ kind: "hidden" })
+  expect(ptt.press).toHaveBeenCalledOnce()
 })
 
 test("what failed while the services started is asked again once Nano is ready", () => {
@@ -297,6 +314,14 @@ test("a blocked microphone is never retried by itself", () => {
   s.set({ status: "failed", failure: "mic-blocked", agentIdentity: undefined })
   pass(600_000)
   expect(reconnect).not.toHaveBeenCalled()
+})
+
+test("a press with a blocked microphone says so, and tries it again", () => {
+  const s = session()
+  s.set({ status: "failed", failure: "mic-blocked", agentIdentity: undefined })
+  act(() => bus.emit("ptt", "press"))
+  expect(sent().at(-1)).toMatchObject({ tone: "error", text: expect.stringContaining("microphone is blocked") })
+  expect(reconnect).toHaveBeenCalledOnce()
 })
 
 test("a reconnect by hand drops the pending one", () => {

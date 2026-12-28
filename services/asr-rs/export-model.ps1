@@ -2,6 +2,7 @@
 # It needs Docker once, with the asr image and volume of infra/docker-compose.yml.
 param([string]$DataHome = (Resolve-Path "$PSScriptRoot/../..").Path)
 $ErrorActionPreference = "Stop"
+$DataHome = (Resolve-Path $DataHome).Path # Docker needs the full path
 
 $image = "infra-asr"
 $volume = "infra_asr-models"
@@ -37,8 +38,16 @@ if ((Test-Path "$models/typhoon-asr-realtime/model.safetensors") -and
     exit 0
 }
 
-docker image inspect $image --format "{{.Id}}" | Out-Null
-if ($LASTEXITCODE -ne 0) {
+$ready = $false
+if (Get-Command docker -ErrorAction SilentlyContinue) {
+    docker image inspect $image --format "{{.Id}}" | Out-Null
+    $ready = $LASTEXITCODE -eq 0
+}
+if (-not $ready) {
+    if (Test-Path "$models/typhoon-asr-realtime/model.safetensors") {
+        Write-Output "Typhoon is there. PoopeyASR is not; to add it, start Docker with the $image image and run this again."
+        exit 0
+    }
     throw "The image $image is missing. Build it and start it once, so that it downloads the models: docker compose --env-file .env -f infra/docker-compose.yml up -d --build asr"
 }
 

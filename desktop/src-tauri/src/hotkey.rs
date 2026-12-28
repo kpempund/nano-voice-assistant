@@ -100,6 +100,12 @@ impl Combo {
         })
     }
 
+    /// Registered for every app, a key that types or moves would be lost to all of them.
+    fn leaves_typing_alone(&self) -> bool {
+        let function = (VK_F1.0..VK_F1.0 + 24).contains(&self.vk);
+        self.ctrl || self.alt || self.meta || function
+    }
+
     fn shortcut(&self) -> Shortcut {
         let mut mods = Modifiers::empty();
         mods.set(Modifiers::CONTROL, self.ctrl);
@@ -162,6 +168,8 @@ fn after_press(k: Keys) -> Option<Ptt> {
 #[derive(Default)]
 pub struct Hotkey {
     registered: Mutex<Option<Shortcut>>,
+    /// The last one that another program had.
+    refused: Mutex<Option<Shortcut>>,
     holding: Arc<AtomicBool>,
 }
 
@@ -178,6 +186,11 @@ impl Drop for Holding {
 pub fn set_hotkey(app: AppHandle, state: State<Hotkey>, combo: String) -> Result<(), String> {
     let parsed = Combo::parse(&combo)
         .ok_or_else(|| format!("{combo} is not a key combination Nano can use"))?;
+    if !parsed.leaves_typing_alone() {
+        return Err(format!(
+            "{combo} would stop working in your other apps. Add Ctrl or Alt, or use F1 to F24"
+        ));
+    }
     let shortcut = parsed.shortcut();
     let mut registered = state.registered.lock().map_err(|error| error.to_string())?;
     if *registered == Some(shortcut) {
@@ -199,7 +212,14 @@ pub fn set_hotkey(app: AppHandle, state: State<Hotkey>, combo: String) -> Result
             }
         })
         .map_err(|error| {
-            log::error(format!("could not register {combo}: {error}"));
+            // The page asks again every 30 s.
+            if state
+                .refused
+                .lock()
+                .is_ok_and(|mut last| last.replace(shortcut) != Some(shortcut))
+            {
+                log::error(format!("could not register {combo}: {error}"));
+            }
             format!("{combo} is already used by another program")
         })?;
 
@@ -316,6 +336,15 @@ mod tests {
             assert_eq!(combo.shortcut().key.to_string(), name);
             assert_ne!(combo.vk, 0, "{name}");
         }
+    }
+
+    #[test]
+    fn a_key_other_apps_need_is_not_taken_from_them() {
+        let ok = |text: &str| Combo::parse(text).unwrap().leaves_typing_alone();
+        assert!(["Ctrl+Space", "Alt+KeyA", "Meta+KeyN", "F9", "Shift+F24"]
+            .into_iter()
+            .all(ok));
+        assert!(!["Space", "KeyA", "Shift+KeyA", "Enter"].into_iter().any(ok));
     }
 
     #[test]

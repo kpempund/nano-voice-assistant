@@ -95,6 +95,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(hotkey::Hotkey::default())
         .manage(popup::Shown::default())
+        .manage(Services::default())
         .invoke_handler(tauri::generate_handler![
             hotkey::set_hotkey,
             popup::popup_layout,
@@ -106,10 +107,9 @@ pub fn run() {
             open_main_window(app, !start_hidden(&args))?;
             popup::build(app)?;
             tray::build(app.handle())?;
-            // After the tray, which shows what goes wrong.
-            app.manage(Services::default());
             let handle = app.handle().clone();
-            // Aside, because it may wait for Docker and for an answer.
+            // After the tray, which shows what goes wrong. Aside, because it may wait for Docker and
+            // for an answer.
             thread::spawn(move || {
                 let in_docker = !replace_containers();
                 let supervisor = start_services(&handle, &home, in_docker);
@@ -198,17 +198,20 @@ fn port_open(port: u16) -> bool {
 
 fn start_services(app: &AppHandle, home: &Home, in_docker: bool) -> Supervisor {
     let services = services::services(home, in_docker);
-    let failed: Vec<(&str, bool)> = services.iter().map(|s| (s.name, false)).collect();
-    let failed = Mutex::new(failed);
+    let states: Vec<State> = services
+        .iter()
+        .map(|s| (s.name, s.port, Status::Waiting))
+        .collect();
+    let states = Mutex::new(states);
     let app = app.clone();
     Supervisor::start(services, home.logs(), move |name, status| {
-        let Ok(mut failed) = failed.lock() else {
+        let Ok(mut states) = states.lock() else {
             return;
         };
-        for service in failed.iter_mut().filter(|(n, _)| *n == name) {
-            service.1 = *status == Status::Failed;
+        for state in states.iter_mut().filter(|(n, ..)| *n == name) {
+            state.2 = *status;
         }
-        let text = tooltip(&failed);
+        let text = tooltip(&states, in_docker);
         // Not waited for: the main thread waits for this one when Nano quits.
         let handle = app.clone();
         if let Err(error) = app.run_on_main_thread(move || tray::set_status(&handle, &text)) {
@@ -217,10 +220,20 @@ fn start_services(app: &AppHandle, home: &Home, in_docker: bool) -> Supervisor {
     })
 }
 
-fn tooltip(failed: &[(&str, bool)]) -> String {
-    match failed.iter().find(|(_, failed)| *failed) {
-        Some((name, _)) => format!("Nano: {name} is not running"),
-        None => "Nano".to_string(),
+type State = (&'static str, u16, Status);
+
+fn tooltip(states: &[State], in_docker: bool) -> String {
+    if let Some((name, ..)) = states.iter().find(|s| s.2 == Status::Failed) {
+        return format!("Nano: {name} is not running");
+    }
+    // These two may well be running already, for Nano in the browser.
+    let foreign =
+        |s: &&State| s.2 == Status::External && !["pc-control", "host-stats"].contains(&s.0);
+    match states.iter().find(foreign) {
+        Some((name, port, _)) if !in_docker => {
+            format!("Nano: another program uses port {port}, which {name} needs")
+        }
+        _ => "Nano".to_string(),
     }
 }
 
@@ -325,11 +338,28 @@ mod tests {
 
     #[test]
     fn the_tooltip_names_the_first_service_that_failed() {
-        assert_eq!(tooltip(&[("a", false)]), "Nano");
+        let states = |b, c| [("a", 1, Status::Running), ("b", 2, b), ("c", 3, c)];
+        let text = |b, c| tooltip(&states(b, c), false);
+        assert_eq!(text(Status::Waiting, Status::Running), "Nano");
         assert_eq!(
-            tooltip(&[("a", false), ("b", true), ("c", true)]),
+            text(Status::Failed, Status::Failed),
             "Nano: b is not running"
         );
+        assert_eq!(
+            text(Status::External, Status::Failed),
+            "Nano: c is not running"
+        );
+    }
+
+    #[test]
+    fn the_tooltip_tells_of_a_port_taken_by_another_program() {
+        let taken = |name| [(name, 8081, Status::External)];
+        assert_eq!(
+            tooltip(&taken("agent"), false),
+            "Nano: another program uses port 8081, which agent needs"
+        );
+        assert_eq!(tooltip(&taken("agent"), true), "Nano"); // it is Nano's container
+        assert_eq!(tooltip(&taken("pc-control"), false), "Nano");
     }
 
     #[test]

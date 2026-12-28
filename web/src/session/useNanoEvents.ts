@@ -5,6 +5,7 @@ import { errorText } from "@/agent/errors"
 import { toast } from "sonner"
 import { parseNanoEvent } from "@/agent/events"
 import type { AgentHealth } from "@/agent/health"
+import { trouble } from "@/lib/errors"
 import { clearBefore, initialEvents, loseTasks, reduceEvent, type EventsState } from "@/agent/timeline"
 
 function isJson(t: string): boolean {
@@ -57,6 +58,8 @@ export function useNanoEvents(room: Room, agentIdentity: string | undefined) {
         setAgentHealth((h) => ({ ...h, [component]: { ok, detail, at } }))
       } else if (ev.type === "error") {
         toast.error(errorText(ev.code), { description: ev.message.slice(0, 200) })
+        // Without a voice the popup's text is the reply, and must stay readable.
+        if (!ev.code.startsWith("tts_")) trouble(errorText(ev.code))
       }
     }
   }, [textStreams, agentIdentity, room])

@@ -21,12 +21,12 @@ import { toast } from "sonner"
 import { activeConfirmId, activeTaskId, type EventsState, type TranscriptMessage } from "@/agent/timeline"
 import { isDesktop } from "@/desktop/tauri"
 import { PttController, type PttMethod, type PttState } from "@/ptt/controller"
-import { errorMessage, toastNoResponse } from "@/lib/errors"
+import { errorMessage, toastNoResponse, trouble } from "@/lib/errors"
 import { IDLE_TIMEOUT_MS, IdleTimer } from "./idle"
 import { RetryBudget, shouldAutoRetry } from "./retry"
 import { applyStoredOutput, makeRoom } from "./room"
 import { servicesUp } from "./servicesUp"
-import { isMicPermissionError } from "./startError"
+import { isMicPermissionError, MIC_BLOCKED } from "./startError"
 import { makeTokenSource } from "./token"
 import { toTranscriptMessages } from "./transcripts"
 import { useNanoEvents, type AgentHealthMap } from "./useNanoEvents"
@@ -191,6 +191,7 @@ function NanoSessionInner({
           if (isMicPermissionError(err)) {
             setStartFailed("mic-blocked")
             toast.error("Microphone blocked", { description: "Allow microphone access, then press Reconnect." })
+            trouble(MIC_BLOCKED)
           } else {
             setStartFailed("connect")
             toast.error("Could not connect", {
@@ -207,6 +208,7 @@ function NanoSessionInner({
           toast.error("Microphone unavailable", {
             description: errorMessage(err).slice(0, 200),
           })
+          trouble("Microphone unavailable")
         }
         await applyStoredOutput(room)
         setStarted(true)

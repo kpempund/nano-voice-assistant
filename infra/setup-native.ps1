@@ -3,6 +3,7 @@
 #   -LocalVoice  also installs the Wayu voice: 5.5 GB, needs an NVIDIA GPU, non-commercial use only
 param([string]$DataHome = (Resolve-Path "$PSScriptRoot/..").Path, [switch]$LocalVoice)
 $ErrorActionPreference = "Stop"
+$DataHome = (Resolve-Path $DataHome).Path
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = "SilentlyContinue" # its progress bar makes downloads many times slower
 

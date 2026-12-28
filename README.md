@@ -34,7 +34,7 @@ What it does:
 - A port that already answers is used as it is. If Nano's containers are running, it asks once whether to stop them; it never starts Docker.
 - Windows may ask whether `livekit-server.exe` may use the network. Either answer works: Nano only needs the sound to reach this PC.
 - The services come from the checkout it was built from, or from `NANO_HOME`. `.env`, `secrets/` and `data/` are read there too, unless `NANO_DATA_HOME` names another checkout; set it when you build to make it the default.
-- Logs are in `data/logs/`. The tray tooltip names a service that Nano gave up on, or that has not answered on its port for 60 s. The second one is left running, and the tooltip clears when it answers.
+- Logs are in `data/logs/`. The tray tooltip names a service that is not running (Nano gave up on it, or it has not answered on its port for 60 s), or a port that another program uses.
 
 ### Required `.env` keys
 

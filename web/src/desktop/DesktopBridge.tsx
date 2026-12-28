@@ -8,11 +8,14 @@ import { useActiveConfirm } from "@/components/transcript/useActiveConfirm"
 import { popupView, type PopupAction, type PopupInput, type PopupView } from "@/desktop/popupView"
 import { useAutoReconnect } from "@/desktop/reconnect"
 import { call, emitTo, isDesktop, listen } from "@/desktop/tauri"
-import { errorMessage } from "@/lib/errors"
+import { errorMessage, onTrouble } from "@/lib/errors"
 import { useNano, type NanoContextValue } from "@/session/NanoSessionProvider"
+import { MIC_BLOCKED } from "@/session/startError"
 import { useNanoStatus } from "@/session/useNanoStatus"
 
 const LINGER_MS = 2500
+const ERROR_LINGER_MS = 5000
+const KEY_RETRY_MS = 30_000
 
 /** Connects the desktop app to the session. It does nothing in a browser. */
 export function DesktopBridge() {
@@ -57,20 +60,27 @@ function Bridge() {
   useAutoReconnect(status === "disconnected" || (status === "failed" && failure === "connect"), ready, reconnect)
 
   // So that the listeners are not remade, and an event lost, each time these change.
-  const live = useRef({ ready, gone, confirm, taskId, rpc, reconnect })
-  live.current = { ready, gone, confirm, taskId, rpc, reconnect }
+  const live = useRef({ ready, gone, failure, confirm, taskId, rpc, reconnect })
+  live.current = { ready, gone, failure, confirm, taskId, rpc, reconnect }
+
+  useEffect(() => onTrouble((text) => showNotice({ tone: "error", text })), [showNotice])
 
   useEffect(
     () =>
       listen<"press" | "release" | "cancel">("ptt", (key) => {
         if (key === "release") ptt.release()
         else if (key === "cancel") ptt.cancel()
-        else if (live.current.ready) ptt.press()
-        else {
-          const starting = { tone: "info", text: "Nano is starting…" } as const
-          showNotice(starting)
+        else if (live.current.ready) {
+          showNotice(null)
+          ptt.press()
+        } else {
+          const why: PopupInput["notice"] =
+            live.current.failure === "mic-blocked"
+              ? { tone: "error", text: MIC_BLOCKED }
+              : { tone: "info", text: "Nano is starting…" }
+          showNotice(why)
           if (!live.current.gone) return
-          carriedNotice = starting
+          carriedNotice = why
           live.current.reconnect()
         }
       }),
@@ -110,8 +120,32 @@ function Bridge() {
 
   useEffect(() => {
     if (combo === undefined) return
-    call("set_hotkey", { combo }).catch((err: unknown) => toast.error(errorMessage(err), { id: "nano-hotkey" }))
-  }, [combo])
+    let stopped = false
+    let told = false
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const register = async () => {
+      try {
+        await call("set_hotkey", { combo })
+        if (told) toast.dismiss("nano-hotkey")
+      } catch (err) {
+        if (stopped) return
+        const text = errorMessage(err)
+        if (!told) {
+          // Without its key Nano seems dead, so this stays until the key is Nano's.
+          toast.error(text, { id: "nano-hotkey", duration: Infinity })
+          showNotice({ tone: "error", text })
+        }
+        told = true
+        retry = setTimeout(register, KEY_RETRY_MS) // the other program may have let go of it
+      }
+    }
+    void register()
+    return () => {
+      stopped = true
+      clearTimeout(retry)
+      if (told) toast.dismiss("nano-hotkey")
+    }
+  }, [combo, showNotice])
 
   const listening = view.kind === "listen" || (view.kind === "confirm" && view.listening)
   // The orb speaks before the text arrives, while the popup still says "Speaking".
@@ -177,7 +211,7 @@ function useNotice() {
   }, [])
   useEffect(() => {
     if (!notice) return
-    const id = setTimeout(() => setNotice(null), LINGER_MS)
+    const id = setTimeout(() => setNotice(null), notice.tone === "error" ? ERROR_LINGER_MS : LINGER_MS)
     return () => clearTimeout(id)
   }, [notice])
   return [notice, setNotice] as const

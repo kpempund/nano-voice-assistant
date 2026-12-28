@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+import { api } from "@/api/client"
 import { useSettings, useUpdateSettings } from "@/api/queries"
 import type { Settings } from "@/api/types"
 import { ApiErrorNotice } from "@/components/ApiErrorNotice"
@@ -20,6 +21,14 @@ import { Switch } from "@/components/ui/switch"
 import { call, isDesktop } from "@/desktop/tauri"
 import { errorMessage } from "@/lib/errors"
 import { useMaybeNano } from "@/session/NanoSessionProvider"
+
+async function wayuReady(): Promise<boolean> {
+  try {
+    return (await api.health()).components.voice?.ok ?? true
+  } catch {
+    return true // not known, and not what the message is about
+  }
+}
 
 export default function SettingsPage() {
   const { data, error } = useSettings()
@@ -42,7 +51,7 @@ export default function SettingsPage() {
   ]
 
   /** Tell the running agent; without one, it reads the settings when it joins. */
-  const apply = async () => {
+  const apply = async (toWayu: boolean) => {
     if (nano?.status !== "connected" || !nano.agentIdentity) {
       toast.success("Saved. Nano uses it when it connects.")
       return
@@ -53,6 +62,10 @@ export default function SettingsPage() {
         toast.error(
           "Saved, but that speech recognizer isn't installed, so Nano keeps the old one. See services/asr/README.md.",
         )
+        return
+      }
+      if (toWayu && !(await wayuReady())) {
+        toast.success("Saved. Wayu is still starting: Nano has a voice again in about half a minute.")
         return
       }
       toast.success(outcome === "later" ? "Saved. Nano switches after this reply." : "Saved and in use now.")
@@ -97,7 +110,7 @@ export default function SettingsPage() {
     }
     // keep only what was changed while the save was under way
     setDraft((d) => (d === sent ? {} : editDraft(saved, d, {})))
-    await apply()
+    await apply(isDesktop() && sent.tts_provider === "wayu")
   }
 
   return (

@@ -58,6 +58,19 @@ async def test_check_livekit(serve_app):
         def root():
             return Response("OK", media_type="text/plain")
 
+        @app.get("/worker")
+        def worker():
+            return {"worker_type": "JT_ROOM", "active_jobs": 0}
+
+        return app
+
+    def build_other():
+        app = FastAPI()
+
+        @app.get("/{path:path}")
+        def page(path: str):
+            return Response("a dev server that answers everything", media_type="text/html")
+
         return app
 
     def build_err():
@@ -76,6 +89,8 @@ async def test_check_livekit(serve_app):
     assert (await check_livekit(err_url))[0] is False
     assert (await check_agent(ok_url))[0] is True
     assert (await check_agent(err_url))[0] is False
+    other_url = serve_app(build_other).removesuffix("/mcp") + "/"
+    assert await check_agent(other_url) == (False, "another program answers on this port")
 
 
 async def test_check_asr():

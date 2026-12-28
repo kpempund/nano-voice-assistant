@@ -2,6 +2,7 @@
 # The volume is only read, and files that are there already are never overwritten.
 param([string]$DataHome = (Resolve-Path "$PSScriptRoot/..").Path)
 $ErrorActionPreference = "Stop"
+$DataHome = (Resolve-Path $DataHome).Path # Docker needs the full path
 
 $target = Join-Path $DataHome "data/google/credentials"
 if (Get-ChildItem "$target/*" -ErrorAction SilentlyContinue) {

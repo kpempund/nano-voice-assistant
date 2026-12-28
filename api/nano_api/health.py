@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect as ws_connect
 Check = Callable[[], Awaitable[tuple[bool, str]]]
 
 
-async def check_http(url: str, *, require_body: str | None = None) -> tuple[bool, str]:
+async def check_http(url: str, *, require_body: str | None = None, contains: str = "") -> tuple[bool, str]:
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             resp = await client.get(url)
@@ -24,6 +24,8 @@ async def check_http(url: str, *, require_body: str | None = None) -> tuple[bool
         return False, f"HTTP {resp.status_code}"
     if require_body is not None and resp.text.strip() != require_body:
         return False, "unexpected response"
+    if contains not in resp.text:
+        return False, "another program answers on this port"
     return True, "ok"
 
 
@@ -32,7 +34,8 @@ async def check_livekit(url: str) -> tuple[bool, str]:
 
 
 async def check_agent(url: str) -> tuple[bool, str]:
-    return await check_http(url)
+    """Its own page, not just any program on that port: a room without an agent never answers."""
+    return await check_http(f"{url.rstrip('/')}/worker", contains='"worker_type"')
 
 
 async def check_asr(ws_url: str) -> tuple[bool, str]:
