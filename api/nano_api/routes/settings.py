@@ -23,9 +23,11 @@ class SettingsPatch(BaseModel):
     claude_model: str | None = None
     efforts: dict[str, str] | None = None
     tts_provider: str | None = None
+    stt_provider: str | None = None
+    stt_boost: list[str] | None = None
     particle: str | None = None
 
-    @field_validator(*CHOICES, "efforts")
+    @field_validator(*CHOICES, "efforts", "stt_boost")
     @classmethod
     def known_choice(cls, value: Any, info: ValidationInfo) -> Any:
         if value is not None:

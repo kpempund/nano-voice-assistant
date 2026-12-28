@@ -19,6 +19,10 @@ EFFORTS: dict[str, tuple[str, ...]] = {
     "claude-opus-5-6": _LEVELS,
 }
 
+# Keep in step with web/src/components/settings/draft.ts
+MAX_BOOST_WORDS = 50
+MAX_BOOST_CHARS = 50
+
 DEFAULTS: dict[str, Any] = {
     "ptt_key": "Ctrl+Space",
     "latency_overlay": False,
@@ -28,12 +32,15 @@ DEFAULTS: dict[str, Any] = {
     "claude_model": "claude-haiku-5-5",
     "efforts": dict.fromkeys(EFFORTS, "low"),  # reasoning effort, remembered per model
     "tts_provider": "paxa",  # wayu is the local server in services/wayu-tts
+    "stt_provider": "typhoon",  # both recognizers are served by services/asr
+    "stt_boost": [],  # words to listen for; only PoopeyASR uses them
     "particle": "ครับ",  # how Nano ends polite sentences
 }
 
 CHOICES: dict[str, tuple[str, ...]] = {
     "llm_provider": ("openai", "claude_code"),
     "tts_provider": ("paxa", "wayu"),
+    "stt_provider": ("typhoon", "poopeyasr"),
     "particle": ("ครับ", "ค่ะ"),
     "openai_model": ("gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"),
     "claude_model": ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"),
@@ -54,6 +61,15 @@ def validate_setting(key: str, value: Any) -> None:
     elif key in CHOICES:
         if value not in CHOICES[key]:
             raise ValueError(f"{key} must be one of {', '.join(CHOICES[key])}")
+    elif key == "stt_boost":
+        if not (
+            isinstance(value, list)
+            and len(value) <= MAX_BOOST_WORDS
+            and all(isinstance(w, str) and w.strip() and len(w) <= MAX_BOOST_CHARS for w in value)
+        ):
+            raise ValueError(
+                f"stt_boost must be at most {MAX_BOOST_WORDS} words of 1 to {MAX_BOOST_CHARS} characters"
+            )
     elif key == "efforts":
         if not isinstance(value, dict):
             raise ValueError("efforts must map model names to effort levels")

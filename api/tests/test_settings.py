@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from nano_api.app import create_app
@@ -118,3 +119,27 @@ def test_particle_choice_persists(client, settings):
     assert TestClient(create_app(settings)).get("/settings").json()["particle"] == "ค่ะ"
     for bad in ("คะ", "", None):
         assert client.put("/settings", json={"particle": bad}).status_code == 422, bad
+
+
+def test_speech_recognition_settings(client):
+    assert client.get("/settings").json()["stt_provider"] == "typhoon"
+    resp = client.put("/settings", json={"stt_provider": "poopeyasr", "stt_boost": ["ภูมิ", "spotify"]})
+    assert resp.json()["stt_provider"] == "poopeyasr"
+    assert resp.json()["stt_boost"] == ["ภูมิ", "spotify"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"stt_provider": "whisper"},
+        {"stt_boost": "ภูมิ"},
+        {"stt_boost": [""]},
+        {"stt_boost": [" "]},
+        {"stt_boost": ["x" * 51]},
+        {"stt_boost": ["a"] * 51},
+        {"stt_boost": [1]},
+        {"stt_boost": None},
+    ],
+)
+def test_bad_speech_recognition_settings_are_refused(client, bad):
+    assert client.put("/settings", json=bad).status_code == 422
