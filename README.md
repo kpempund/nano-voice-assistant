@@ -1,6 +1,6 @@
 # Nano (นาโน)
 
-Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon ASR, OpenAI Responses or Claude Code, Paxa or local Wayu TTS, and `workspace-mcp`.
+Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon or Paxa PoopeyASR, OpenAI Responses or Claude Code, Paxa or local Wayu TTS, and `workspace-mcp`.
 
 ## Run with docker compose
 
@@ -19,9 +19,21 @@ Copy `.env.example` to `.env` and fill in at least:
 - `USER_GOOGLE_EMAIL` — Google account email for `workspace-mcp`
 - `GOOGLE_CLIENT_SECRET_PATH` — path to your Google OAuth client secret JSON (`secrets/google_client_secret.json`)
 
+### Settings and Save
+
+Changes on the Settings page are kept as a draft until you press **Save**. The running Nano then
+uses them at once and keeps the conversation; if it is replying, it switches after that reply.
+Microphone and speaker apply as soon as you choose them.
+
+### Speech recognition: Typhoon or PoopeyASR
+
+Settings → **Speech recognition** picks the recognizer. Both run on your GPU in the `asr`
+service. PoopeyASR (by Paxa Labs, CC BY-SA 4.0) also takes boost words, such as names. Its
+weights are gated: see `services/asr/README.md` for the one-time download.
+
 ### AI model: OpenAI or Claude Code
 
-Settings → **AI model** picks the provider and model; press **New session** to apply it. OpenAI (the default) uses `OPENAI_API_KEY`.
+Settings → **AI model** picks the provider and model. OpenAI (the default) uses `OPENAI_API_KEY`.
 
 Claude Code runs the official Claude Code CLI inside the `agent` container on your own Claude plan. Sign in once: run `claude setup-token` on your machine, put the result in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, then recreate the agent (`docker compose --env-file .env -f infra/docker-compose.yml up -d agent`). It is for personal use and shares your plan's limits. The CLI gets Nano's tools only: no shell, files, web or browser.
 
@@ -29,9 +41,9 @@ The `api` container does not receive `.env` (`OPENAI_API_KEY` / `PAXA_API_KEY` s
 
 ### Voice: Paxa or Wayu
 
-Settings → **Voice** picks the TTS engine; press **New session** to apply it. Paxa (the default) is a paid cloud voice. Wayu runs on your GPU (`services/wayu-tts/README.md`); its weights are for non-commercial use only.
+Settings → **Voice** picks the TTS engine. Paxa (the default) is a paid cloud voice. Wayu runs on your GPU (`services/wayu-tts/README.md`); its weights are for non-commercial use only.
 
-Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It changes how Nano refers to itself and ends sentences, not the voice, so match it to the voice you chose. Press **New session** to apply it.
+Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It changes how Nano refers to itself and ends sentences, not the voice, so match it to the voice you chose.
 
 ### PC control (optional)
 
@@ -52,7 +64,7 @@ If `connected` is `false` and `consent_url` is set, open `consent_url` in a brow
 All published ports are bound to `127.0.0.1` only:
 
 - `127.0.0.1:7880`, `7881`, `7882/udp` — LiveKit server
-- `127.0.0.1:8000` — Typhoon ASR
+- `127.0.0.1:8000` — ASR (Typhoon and PoopeyASR)
 - `127.0.0.1:8001` — `workspace-mcp`
 - `127.0.0.1:8002` — Wayu TTS
 - `127.0.0.1:8080` — `nano-api`

@@ -36,7 +36,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D3 | Agent runtime | Python, LiveKit Agents ≥ 1.9 (`uv`). |
 | D4 | LiveKit server | **Self-hosted** `livekit-server` in Docker. |
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
-| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-realtime`** as a separate GPU service (`services/asr`, our own small WS server) plus a thin custom LiveKit STT plugin. The whole utterance is transcribed on release. Replaced `typhoon-asr-streaming-115m` on 2026-12-27: it was much less accurate, and push-to-talk does not need its interim text. |
+| D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-realtime`** as a separate GPU service (`services/asr`, our own small WS server) plus a thin custom LiveKit STT plugin. The whole utterance is transcribed on release. Replaced `typhoon-asr-streaming-115m` on 2026-12-27: it was much less accurate, and push-to-talk does not need its interim text. Since 2026-12-28 Settings can choose **Paxa PoopeyASR** instead; the same service loads both and Typhoon stays the default (S8). |
 | D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). **Selectable since 2026-12-27:** Settings picks OpenAI or Claude Code, and the model (§5.3.1); `gpt-6-luna` stays the default. |
 | D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
@@ -66,7 +66,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 │    History                │                     ┌─────────▼──────────────────────────┐
 └────────────┬─────────────┘                     │ agent/  LiveKit Agents worker (Py) │
              │ HTTP (token, history)            │  - AgentSession (manual turns)     │
-┌────────────▼─────────────┐   access token      │  - TyphoonSTT plugin ──WS──┐       │
+┌────────────▼─────────────┐   access token      │  - AsrSTT plugin ──WS──┐       │
 │ api/  FastAPI            │◄────────────────────│  - openai.LLM (gpt-6-luna) │       │
 │  - LiveKit tokens        │   session JSON       │  - PaxaTTS (WS live)    + │       │
 │  - settings (SQLite)     │   (shared volume)    │    Thai splitter          │       │
@@ -102,7 +102,7 @@ user holds PTT ──► RPC start_turn
                      session.clear_user_turn()
                      stt stream reset (new utterance)
                      session.input.set_audio_enabled(True)
-   (audio frames → TyphoonSTT → ASR service)
+   (audio frames → AsrSTT → ASR service)
 user releases  ──► RPC end_turn
                      session.input.set_audio_enabled(False)
                      await session.commit_user_turn(transcript_timeout=…, stt_flush_duration=small)
@@ -121,12 +121,24 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - **Why not the streaming 115M:** on the same six TTS phrases (2026-12-27) mean CER was 1.2% against 7.6%, 6.9% against 10.9% with a quiet mic, and 6.9% against 9.2% with room noise. It also writes English words in Latin script more often.
 - **Cost (RTX 4050 Laptop):** about 1 GB of VRAM; 51 ms for 2 s of audio, 74 ms for 20 s. CPU with 4 threads also works (0.15–0.8 s).
 - **Service (`services/asr/serve.py`):** a subset of the OpenAI Realtime transcription events: `input_audio_buffer.append` (base64 PCM16, 16 kHz) / `commit` → `…transcription.completed`. No interim deltas. Several connections may be open; one utterance is transcribed at a time. The model loads before the port opens.
-- **Plugin (`agent/nano/stt/typhoon.py`):** a `stt.STT` with `streaming=True, interim_results=False`. It opens **one WS per utterance** and closes it after the final. Audio goes up in 200 ms groups while the button is held. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`. The commit timeout is 2.5 s. The agent sends a silent warm-up utterance at worker start.
+- **Plugin (`agent/nano/stt/asr.py`):** a `stt.STT` with `streaming=True, interim_results=False`. It opens **one WS per utterance** and closes it after the final. Audio goes up in 200 ms groups while the button is held. A LiveKit flush (from `commit_user_turn`) sends `commit`, and `.completed` maps to `FINAL_TRANSCRIPT` + `END_OF_SPEECH`. The commit timeout is 2.5 s. The agent sends a silent warm-up utterance at worker start.
 - **Known limits:**
   - No live text while the user is speaking.
   - Numbers come out as Thai words, and English words are sometimes misspelled or written in Thai. The LLM prompt says so explicitly.
   - Recipients and app names are resolved by lookup, never by spelling (D13).
   - Losing the first 200 ms of speech drops the first word. The agent only takes audio once `start_turn` arrives, so speaking the instant the button goes down may clip it (not yet measured).
+
+**PoopeyASR (2026-12-28).** `paxalabs/paxa-poopeyasr-50m` (50M, CC BY-SA 4.0, self-hosted: it is not on
+the Paxa API) is the second choice. `session.update` names the model and its boost words in
+`session.audio.input.transcription`. The weights are gated and downloaded once into the
+`asr-models` volume; without them the service serves Typhoon alone. On the phrase fixtures it was
+more accurate and faster than Typhoon (`docs/spikes/S8-poopeyasr.md`); not yet judged on a real
+voice.
+
+**Applying settings (2026-12-28).** The Settings page saves a draft in one request, then calls the
+agent RPC `apply_settings`. The agent re-reads the settings and switches ASR, LLM, voice, particle
+and name without clearing the conversation. While it is replying it answers `later` and switches
+when the reply is over, because switching would cut the reply off.
 
 ### 5.3 LLM — OpenAI `gpt-6-luna`
 
@@ -155,14 +167,14 @@ user presses Esc ► RPC cancel_turn → set_audio_enabled(False); clear_user_tu
 - **LiveKit still runs the tools.** A tool call from Claude is emitted as a normal function call while its MCP request stays open; the next `chat()` brings the output back. The gate, cards, fillers and session log are unchanged.
 - **Interruptions:** the CLI turn is interrupted; what the user heard and any finished tool output go in front of their next words. If the process dies, a new one gets the whole conversation.
 - **Locked down:** no built-in tools, user settings, CLAUDE.md, browser or saved sessions. It refuses to run if the CLI lists a tool that is not Nano's (a host config was seen adding browser control).
-- **Switching:** `SwitchableLLM` re-reads the settings on connect and on New session. Error codes `llm_auth` and `llm_limit` tell the user to fix the sign-in or switch provider.
+- **Switching:** `SwitchableLLM` is rebuilt from the settings on connect, on Save (when the LLM or the instructions changed) and on New session. Error codes `llm_auth` and `llm_limit` tell the user to fix the sign-in or switch provider.
 - Measured through these classes (5 warm turns per model, median): time to first output Luna 0.62 s, GPT-6.2 Sol 0.86 s, GPT-6.1 Terra 1.11 s, Haiku 5.5 0.94 s, Sonnet 5.6 0.89 s, Opus 5.6 1.27 s; answer after tools 1.23, 2.25, 3.11, 2.45, 3.17, 4.64 s. The live behaviour tests pass 9/9 on Luna and the three Claude models.
 
 - **The same lockdown runs the worker of `pc_task`** (§6.3): `locked_options` is shared, with the worker's six tools instead of Nano's.
 
 #### 5.3.2 Reasoning effort per model (S6, 2026-12-27)
 
-Settings keeps one effort per model (default `low`); New session applies it. OpenAI's output cap grows with effort, because reasoning counts as output and 500 tokens would run out before any speech.
+Settings keeps one effort per model (default `low`); Save applies it. OpenAI's output cap grows with effort, because reasoning counts as output and 500 tokens would run out before any speech.
 
 Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; medians of 4-5 chat turns and 5-6 tool turns; canned instant tool results). Hearing it takes about 0.4 s more (release tail, ASR, TTS), and a real Google call adds its own time before the answer. Columns are separate medians, so they need not add up.
 
