@@ -227,7 +227,7 @@ Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; median
   - Enforce a max chunk of ~80 chars, falling back to a PyThaiNLP word boundary.
 - Paxa `language` stays at `auto`, so English words in Thai keep their English reading.
 - **Free-tier limits (account in use):** 10 requests/min, 1 concurrent, 100 credits. Every clause is one request, so a 2–3 clause reply uses 2–3 of the 10. In S5, the 5th–6th replies in a minute hit `rate_limited`, and one reply stopped mid-sentence. A paid plan lifts both limits; v1 should also speak a short apology on a 429 and avoid splitting short replies into many clauses.
-- **Local alternative (2026-12-27):** Settings → Voice can swap Paxa for `wayu` (`services/wayu-tts`, Wayu-Paxa-TTS-Edge, voice `f_young_warm`, CC-BY-NC weights). It does not stream, so `WayuTTS` sits behind `tts.StreamAdapter` with the same Thai splitter. `SwitchableTTS` applies the choice at **New session**. On the RTX 4050 the model alone took about 0.2 s for a 3.5 s sentence.
+- **Local alternative (2026-12-27):** Settings → Voice can swap Paxa for `wayu` (`services/wayu-tts`, Wayu-Paxa-TTS-Edge, voice `f_young_warm`, CC-BY-NC weights). It does not stream, so `WayuTTS` sits behind `tts.StreamAdapter` with the same Thai splitter. `SwitchableTTS` applies the choice on Save or **New session**. On the RTX 4050 the model alone took about 0.2 s for a 3.5 s sentence.
 - **Pending:** how `kaprao` pronounces mixed Thai/English (`p6.wav`) hasn't been listened to yet.
 - **Fallback:** the earlier TokenMe path (`nano/providers/tokenme.py`, `wav` via `audio.speech` behind a `StreamAdapter`) still exists and is tested, but isn't wired in.
 
@@ -407,7 +407,7 @@ nano-voice-assistant/
 │   ├── nano/
 │   │   ├── main.py            # worker entry, AgentSession, PTT RPCs
 │   │   ├── persona.py         # prompt + static profile
-│   │   ├── stt/typhoon.py     # Typhoon WS STT plugin
+│   │   ├── stt/asr.py         # WS STT plugin for services/asr
 │   │   ├── tts/thai_tokenizer.py
 │   │   ├── mcp/               # loader, result shaping, elicitation
 │   │   ├── gate/              # PendingAction state machine + tools

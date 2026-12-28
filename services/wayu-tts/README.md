@@ -1,6 +1,6 @@
 # wayu-tts
 
-Local Thai TTS ([Wayu-Paxa-TTS-Edge](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge), 82M parameters, Thai and English) for the agent's **Wayu** voice engine. Pick it on the Settings page, then press **New session**.
+Local Thai TTS ([Wayu-Paxa-TTS-Edge](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge), 82M parameters, Thai and English) for the agent's **Wayu** voice engine. Pick it on the Settings page and press **Save**.
 
 The weights are **CC-BY-NC-4.0: non-commercial use only**. Paxa stays the default.
 
