@@ -27,7 +27,10 @@ machine only (`127.0.0.1:8091`).
 
 ## Start and stop
 
-Start it in the background (PowerShell, repo root):
+The desktop app starts it when `NANO_PC_TOKEN` is set, and stops it on Quit; its output goes to
+`data/logs/pc-control.log`. Apps that it opened stay open.
+
+To use Nano in the browser only, start it in the background (PowerShell, repo root):
 
 ```powershell
 Start-Process "services\pc-control\.venv\Scripts\pythonw.exe" -ArgumentList "-m pc_control"

@@ -2,6 +2,31 @@
 
 Thai push-to-talk voice assistant built on LiveKit Agents, Typhoon or Paxa PoopeyASR, OpenAI Responses or Claude Code, Paxa or local Wayu TTS, and `workspace-mcp`.
 
+## Desktop app
+
+The main way to run Nano on Windows. It has its own window and tray icon, listens for Ctrl+Space in any app, and starts `pc-control` and `host-stats` itself, hidden. It restarts them if they stop, and ends them when you choose **Quit** in the tray. A port that already answers is used as it is.
+
+Once:
+
+```powershell
+uv sync --project services/pc-control
+pnpm --dir web install
+pnpm --dir desktop install
+```
+
+Start the containers ([below](#run-with-docker-compose); the `web` one is not needed), then build and start the app:
+
+```powershell
+pnpm --dir desktop tauri build --no-bundle
+desktop\src-tauri\target\release\nano-desktop.exe
+```
+
+For development, `pnpm --dir desktop tauri dev`.
+
+The app runs the services from the checkout it was built from, or from `NANO_HOME`. It reads `.env`, `secrets/` and `data/` there too, unless `NANO_DATA_HOME` names another checkout; set it when you build to make it the default. Logs are in `data/logs/`. The tray tooltip names a service that is not running.
+
+The browser still works, as described next.
+
 ## Run with docker compose
 
 Start `livekit`, `asr`, `workspace-mcp`, `agent`, `api` and `web` with one command (the local voice, `wayu-tts`, is [started separately](#voice-paxa-or-wayu)):
@@ -57,7 +82,7 @@ Settings → **Persona** → **Particle** picks ครับ or ค่ะ. It ch
 
 ### PC control (optional)
 
-Nano can open apps, control music and volume, and type dictated text on this Windows PC, with its own cursor. With a Claude sign-in it can also do several steps inside one app, such as finding a song and playing it, or drafting a chat message that you send yourself. It asks the first time it uses an app and remembers your answer in `data/pc-apps.json`; delete the app there to be asked again. Pictures of that app's window are sent to Claude while it works. It needs `NANO_PC_TOKEN` in `.env` and a small Windows program running outside Docker: see `services/pc-control/README.md`. Press Esc twice to stop Nano.
+Nano can open apps, control music and volume, and type dictated text on this Windows PC, with its own cursor. With a Claude sign-in it can also do several steps inside one app, such as finding a song and playing it, or drafting a chat message that you send yourself. It asks the first time it uses an app and remembers your answer in `data/pc-apps.json`; delete the app there to be asked again. Pictures of that app's window are sent to Claude while it works. It needs `NANO_PC_TOKEN` in `.env` and a small Windows program running outside Docker (the desktop app starts it): see `services/pc-control/README.md`. Press Esc twice to stop Nano.
 
 ### First-time Google consent
 
@@ -86,7 +111,7 @@ The compose `web` service serves the built UI at http://localhost:5173 (open tha
 
 ### LiveKit notes
 
-- The System panel's CPU and RAM come from a small Windows process; see `services/host-stats/README.md` to start it.
+- The System panel's CPU and RAM come from a small Windows process; the desktop app starts it, and `services/host-stats/README.md` shows how to do it by hand.
 - `agent` shares `livekit`'s network namespace. If `livekit` is recreated, restart `agent` too (`docker compose restart agent`).
 - `livekit` runs with `--dev`, so `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` must stay `devkey` / `secret`.
 

@@ -6,6 +6,7 @@ import ctypes
 import os
 import shlex
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -66,6 +67,7 @@ TOKEN_ELEVATION = 20
 MIN_WIDTH = 200  # smaller ones are tooltips and hidden helpers
 FRONT_WAIT_S = 0.3
 NOT_FOR_APPS = ("ELECTRON_RUN_AS_NODE", "NANO_PC_TOKEN")
+SHELL_WAIT_S = 15
 
 
 class _FlashInfo(ctypes.Structure):
@@ -193,6 +195,26 @@ def _window_id(hwnd: int) -> str:
         return ""
 
 
+def _launch(args: list[str], env: dict[str, str]) -> subprocess.Popen:
+    """Starts a program that stays open when Nano's desktop app quits and ends everything in its job."""
+    apart = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:
+        return subprocess.Popen(
+            args, env=env, cwd=Path.home(), creationflags=apart | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+    except PermissionError:  # started by hand, inside a job that nothing may leave
+        return subprocess.Popen(args, env=env, cwd=Path.home(), creationflags=apart)
+
+
+def _open_in_shell(target: str, env: dict[str, str]) -> None:
+    # os.startfile has no way out of the job, so a second Python outside it does the opening
+    helper = _launch([sys.executable, "-I", "-c", "import os, sys; os.startfile(sys.argv[1])", target], env)
+    try:
+        if helper.wait(SHELL_WAIT_S):
+            raise FileNotFoundError(target)
+    except subprocess.TimeoutExpired:
+        pass  # Windows is still asking you something
+
+
 class Desktop:
     def windows(self, process: str) -> list[Window]:
         """A program's windows, the one used last first."""
@@ -228,10 +250,10 @@ class Desktop:
     def start(self, start: Start) -> None:
         if not (start.shell or start.aumid or start.exe):
             raise FileNotFoundError("not installed")
+        # an Electron app started with this variable runs as plain Node and shows no window
+        env = {k: v for k, v in os.environ.items() if k not in NOT_FOR_APPS}
         if start.shell:
-            for name in NOT_FOR_APPS:
-                os.environ.pop(name, None)  # Windows hands our own variables on
-            os.startfile(f"shell:AppsFolder\\{start.shell}")
+            _open_in_shell(f"shell:AppsFolder\\{start.shell}", env)
             return
         if start.aumid:
             try:
@@ -240,12 +262,7 @@ class Desktop:
             except comtypes.COMError as exc:
                 raise FileNotFoundError(start.aumid) from exc
             return
-        # an Electron app started with this variable runs as plain Node and shows no window
-        env = {k: v for k, v in os.environ.items() if k not in NOT_FOR_APPS}
-        subprocess.Popen(
-            [os.path.expandvars(start.exe), *shlex.split(start.args)], env=env, cwd=Path.home(),
-            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
-        )
+        _launch([os.path.expandvars(start.exe), *shlex.split(start.args)], env)
 
     def bring_forward(self, hwnd: int) -> bool:
         if user32.IsIconic(hwnd):

@@ -1,12 +1,24 @@
 mod esc_hook;
+mod home;
 mod hotkey;
+mod log;
 mod popup;
+mod services;
+mod supervisor;
 mod tray;
 
+use std::sync::Mutex;
+
+use home::Home;
+use supervisor::{Status, Supervisor};
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{App, AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    App, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_opener::OpenerExt;
+use windows::core::{w, HSTRING};
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
 // Passing any argument replaces wry's own list, so its --disable-features is repeated here.
 // Every window needs this exact string: WebView2 rejects two windows that differ.
@@ -18,7 +30,16 @@ const APP_ORIGIN: &str = "http://tauri.localhost";
 const DEV_ORIGIN: &str = "http://localhost:5173";
 const HIDDEN_FLAG: &str = "--hidden";
 
+/// Kept so that Quit can stop the services and a command can later turn one on or off.
+struct Services(Mutex<Option<Supervisor>>);
+
 pub fn run() {
+    let home = match Home::find() {
+        Ok(home) => home,
+        Err(message) => return show_error(&message),
+    };
+    log::init(&home.logs());
+
     tauri::Builder::default()
         // Must come first, so a second launch stops before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -44,11 +65,16 @@ pub fn run() {
             popup::popup_layout,
             popup::popup_hide
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let args: Vec<String> = std::env::args().collect();
             open_main_window(app, !start_hidden(&args))?;
             popup::build(app)?;
             tray::build(app.handle())?;
+            // After the tray, which shows what goes wrong.
+            app.manage(Services(Mutex::new(Some(start_services(
+                app.handle(),
+                &home,
+            )))));
             Ok(())
         })
         // Neither window is destroyed by closing it: the main one holds the voice session and only
@@ -60,12 +86,59 @@ pub fn run() {
                     return;
                 }
                 if let Err(error) = window.hide() {
-                    eprintln!("could not hide the window: {error}");
+                    log::error(format!("could not hide the window: {error}"));
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Nano");
+        .build(tauri::generate_context!())
+        .expect("error while running Nano")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let services = app.try_state::<Services>();
+                if let Some(supervisor) = services.and_then(|s| s.0.lock().ok()?.take()) {
+                    supervisor.stop();
+                }
+            }
+        });
+}
+
+fn start_services(app: &AppHandle, home: &Home) -> Supervisor {
+    let services = services::services(home);
+    let failed: Vec<(&str, bool)> = services.iter().map(|s| (s.name, false)).collect();
+    let failed = Mutex::new(failed);
+    let app = app.clone();
+    Supervisor::start(services, home.logs(), move |name, status| {
+        let Ok(mut failed) = failed.lock() else {
+            return;
+        };
+        for service in failed.iter_mut().filter(|(n, _)| *n == name) {
+            service.1 = *status == Status::Failed;
+        }
+        let text = tooltip(&failed);
+        // Not waited for: the main thread waits for this one when Nano quits.
+        let handle = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || tray::set_status(&handle, &text)) {
+            log::error(format!("could not set the tray tooltip: {error}"));
+        }
+    })
+}
+
+fn tooltip(failed: &[(&str, bool)]) -> String {
+    match failed.iter().find(|(_, failed)| *failed) {
+        Some((name, _)) => format!("Nano: {name} is not running"),
+        None => "Nano".to_string(),
+    }
+}
+
+fn show_error(message: &str) {
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(message),
+            w!("Nano"),
+            MB_OK | MB_ICONERROR,
+        );
+    }
 }
 
 fn start_hidden(args: &[String]) -> bool {
@@ -81,7 +154,7 @@ fn show_main(app: &AppHandle) {
         .and_then(|()| window.show())
         .and_then(|()| window.set_focus());
     if let Err(error) = shown {
-        eprintln!("could not show the window: {error}");
+        log::error(format!("could not show the window: {error}"));
     }
 }
 
@@ -104,7 +177,7 @@ fn open_main_window(app: &App, visible: bool) -> tauri::Result<()> {
         .on_new_window(move |url, _| {
             if is_web_link(&url) {
                 if let Err(error) = handle.opener().open_url(url.as_str(), None::<&str>) {
-                    eprintln!("could not open the browser: {error}");
+                    log::error(format!("could not open the browser: {error}"));
                 }
             }
             NewWindowResponse::Deny
@@ -154,6 +227,15 @@ mod tests {
     fn the_dev_server_counts_only_in_debug() {
         assert!(is_app_url(&url("http://localhost:5173/"), true));
         assert!(!is_app_url(&url("http://localhost:5173/"), false));
+    }
+
+    #[test]
+    fn the_tooltip_names_the_first_service_that_failed() {
+        assert_eq!(tooltip(&[("a", false)]), "Nano");
+        assert_eq!(
+            tooltip(&[("a", false), ("b", true), ("c", true)]),
+            "Nano: b is not running"
+        );
     }
 
     #[test]

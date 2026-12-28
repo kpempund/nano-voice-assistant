@@ -13,6 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use crate::esc_hook::{self, EscHook};
+use crate::log;
 
 const POLL: Duration = Duration::from_millis(10);
 const ESC_UP_LIMIT: Duration = Duration::from_secs(5);
@@ -198,13 +199,13 @@ pub fn set_hotkey(app: AppHandle, state: State<Hotkey>, combo: String) -> Result
             }
         })
         .map_err(|error| {
-            eprintln!("could not register {combo}: {error}");
+            log::error(format!("could not register {combo}: {error}"));
             format!("{combo} is already used by another program")
         })?;
 
     if let Some(old) = registered.replace(shortcut) {
         if let Err(error) = app.global_shortcut().unregister(old) {
-            eprintln!("could not release the old key: {error}");
+            log::error(format!("could not release the old key: {error}"));
         }
     }
     Ok(())
@@ -241,7 +242,7 @@ fn watch<R: FnMut() -> Reading>(
 fn keyboard(combo: Combo) -> impl FnMut() -> Reading {
     // Without the hook the hold still works, but Esc also reaches Windows.
     let hook = EscHook::install()
-        .map_err(|error| eprintln!("could not hook Esc: {error}"))
+        .map_err(|error| log::error(format!("could not hook Esc: {error}")))
         .ok();
     move || {
         esc_hook::pump(POLL);
@@ -264,7 +265,7 @@ fn is_down(vk: u16) -> bool {
 
 fn send(app: &AppHandle, event: Ptt) {
     if let Err(error) = app.emit_to("main", "ptt", event.name()) {
-        eprintln!("could not send the key event: {error}");
+        log::error(format!("could not send the key event: {error}"));
     }
 }
 

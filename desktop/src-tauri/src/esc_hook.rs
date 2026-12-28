@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WH_KEYBOARD_LL,
 };
 
+use crate::log;
+
 #[derive(Clone, Copy, Default)]
 struct Esc {
     pressed: bool,
@@ -56,7 +58,7 @@ impl EscHook {
 impl Drop for EscHook {
     fn drop(&mut self) {
         if let Err(error) = unsafe { UnhookWindowsHookEx(self.0) } {
-            eprintln!("could not remove the Esc hook: {error}");
+            log::error(format!("could not remove the Esc hook: {error}"));
         }
     }
 }

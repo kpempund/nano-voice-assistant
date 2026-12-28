@@ -4,11 +4,11 @@
 |---|---|
 | Status | Draft v1.1 — decisions settled 2026-12-05; spikes S2–S5 run 2026-12-06/07 (results in §13.1); S1 (Google MCP) run 2026-12-07: partial pass |
 | Scope | v1: Thai push-to-talk voice assistant with Google Calendar + Gmail over MCP, web frontend |
-| Later | Hands-free VAD, Drive, more MCP servers, desktop app |
+| Later | Hands-free VAD, Drive, more MCP servers |
 
 ## 1. Summary
 
-Nano is a personal, single-user voice assistant that speaks Thai. It is a **cascaded pipeline** (STT → LLM → TTS) built on **LiveKit Agents (Python)**. It reaches external systems **only through MCP servers**, starting with Google Calendar and Gmail. v1 runs entirely on one laptop with docker compose. The web app is a Vite + React SPA, built so that a Tauri/Electron shell can wrap it later.
+Nano is a personal, single-user voice assistant that speaks Thai. It is a **cascaded pipeline** (STT → LLM → TTS) built on **LiveKit Agents (Python)**. It reaches external systems **only through MCP servers**, starting with Google Calendar and Gmail. v1 runs entirely on one laptop with docker compose. The web app is a Vite + React SPA. On Windows a Tauri app wraps it (D18); it also runs in a browser.
 
 ## 2. Goals and non-goals
 
@@ -24,7 +24,6 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 - Hands-free VAD turn-taking and wake word.
 - Memory across sessions (beyond a static profile).
 - Google Drive (v1.1), other MCP servers (later).
-- Desktop app (later; the shell choice is deferred).
 - Dictating raw email addresses.
 
 ## 3. Decisions
@@ -48,7 +47,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D15 | Tool scaling | A flat agent (~10 tools) for now. Past ~12 tools, a router hands off to per-domain agents. |
 | D16 | Memory | None across sessions in v1. A static profile only. |
 | D17 | Frontend | Vite + React SPA, Tailwind + shadcn/ui + LiveKit Agents UI. |
-| D18 | Desktop | Deferred. The SPA stays shell-agnostic. |
+| D18 | Desktop | A **Tauri 2** app (`desktop/`) on Windows is the main way to run Nano; the browser still works. It wraps `web/` and starts and watches the helper programs ([spec](superpowers/specs/2026-12-28-desktop-app-design.md)). |
 | D19 | Repo | Monorepo: `agent/`, `api/`, `web/`, `services/asr/`, `infra/`. |
 | D20 | Testing | pytest text-mode agent tests (MCP mocked) plus unit tests. Manual voice testing on top. |
 | D21 | Session history | One JSON file per session on disk, served by the API. |
@@ -88,6 +87,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | `web/` | The UI (§10). Gets a LiveKit token from `api`, joins the room, publishes the mic track, and calls PTT RPCs. Renders transcriptions, state, and cards from agent text streams. Sends confirm decisions. |
 | `api/` | FastAPI. `POST /token` (LiveKit JWT, localhost only), Google connection status and consent link (the sign-in itself belongs to `workspace-mcp`, §8), health aggregation, session-history listing and reading. SQLite for connections and settings. |
 | `agent/` | LiveKit worker. Session setup, PTT RPC handlers, persona prompt, MCP integration layer, confirm gate, UI event emission, session-log writer, latency metrics. |
+| `desktop/` | The Windows app: the window and popup, the global key, the tray, and a supervisor that starts `services/pc-control` and `services/host-stats`, restarts them, and ends them with Nano. A port that already answers is used as it is. The containers are still started by hand. |
 | `services/asr/` | `typhoon-asr-realtime` on NeMo in a CUDA container, behind `serve.py` (WebSocket). Model revision pinned. |
 | `services/pc-control/` | Runs on Windows, not in Docker. MCP server on `127.0.0.1:8091`; the only part that touches Windows apps. Enforces what may be touched and draws Nano's cursor (§6.3). Optional. |
 | `livekit-server` | Official image with a dev config (`--dev` keys from `.env`), bound to localhost. No TURN needed on localhost. |
@@ -362,7 +362,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 └────────────────────────── floor grid ──────────────────────────────────┘
 ```
 
-- **PTT:** hold the button or hold **Ctrl+Space** (window focused, not in a text field). Releasing either key ends the turn, and **Esc** while holding cancels. Pressing while Nano speaks barges in. The button fills and shows the mic level while held. The key is configurable in Settings. A global hotkey arrives with the desktop app.
+- **PTT:** hold the button or hold **Ctrl+Space** (window focused, not in a text field). Releasing either key ends the turn, and **Esc** while holding cancels. Pressing while Nano speaks barges in. The button fills and shows the mic level while held. The key is configurable in Settings. In the desktop app the same key works in any app, with a small popup.
 - **Orb** (`web/src/orb/`): 2,100 linked nodes in plain WebGL. Listening shrinks it and pulls waves in with the mic level, thinking spins and twists it, speaking pushes waves out with Nano's voice, waiting for approval turns the core amber. Without hardware WebGL it is a still glow.
 - **Conversation:** the user's final text, agent text, tool steps in plain words, event and email lists, past approvals, and an optional latency row. Only the messages scroll; **Latest** appears when scrolled up.
 - **Approval:** the action waiting for a decision sits at the top of the right column. Once decided or expired it moves into the conversation.
@@ -378,7 +378,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 - **Settings:** mic and speaker selection, PTT key, dev latency overlay toggle, voice engine and voice with a sample button (`docs/superpowers/specs/2026-12-28-voice-picker-design.md`), and a persona view (name, voice, particle).
 - **Session history:** a list of past sessions (date, duration, turns, tools used). Opening one gives a read-only replay of the transcript with tool calls and results, confirm decisions, and per-turn timings.
 
-**Desktop-readiness rules:** the backend is reached only through `VITE_API_BASE_URL` and the LiveKit SDK. Nothing important lives in browser storage; `localStorage` is used only for UI preferences.
+**Shell-agnostic rules:** the backend is reached only through `VITE_API_BASE_URL` and the LiveKit SDK. Nothing important lives in browser storage; `localStorage` is used only for UI preferences.
 
 ## 11. Data
 
@@ -419,6 +419,8 @@ nano-voice-assistant/
 ├── web/                       # Vite + React (pnpm)
 ├── services/asr/              # Dockerfile, pinned vendored server
 ├── services/pc-control/       # Windows program for PC control (uv project)
+├── services/host-stats/       # CPU and RAM of the Windows machine
+├── desktop/                   # Tauri 2 app for Windows
 ├── infra/docker-compose.yml   # livekit-server, asr, workspace-mcp, agent, api, web
 ├── docs/design.md
 └── .env.example
@@ -479,7 +481,7 @@ Details are in `docs/spikes/`.
 
 - **v1:** everything above (Calendar + Gmail + People lookup).
 - **v1.1:** Drive (search, summarize a doc), hands-free VAD mode (Silero, tuned silence; optionally A/B LiveKit turn detector `v1` on Thai). Paxa direct WebSocket TTS is already in v1.
-- **Later:** more MCP servers through config (router and handoffs past ~12 tools), cross-session memory, desktop app (Tauri vs Electron, global hotkey, wake word), remote access (TLS, TURN, auth).
+- **Later:** more MCP servers through config (router and handoffs past ~12 tools), cross-session memory, wake word, remote access (TLS, TURN, auth).
 
 ## 17. References
 

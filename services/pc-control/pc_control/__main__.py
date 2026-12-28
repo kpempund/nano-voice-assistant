@@ -45,13 +45,18 @@ def read_token(env: Mapping[str, str | None]) -> str:
     return token
 
 
+def data_home(env: Mapping[str, str | None]) -> Path:
+    """The folder with `.env` and `data/`: the desktop app may keep them outside this checkout."""
+    return Path(env.get("NANO_DATA_HOME") or REPO)
+
+
 def serve(app, port: int) -> None:
     # log_config=None: under pythonw there is no stdout and uvicorn's default config fails on it
     uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
 
 
 def log_to_file() -> None:
-    path = REPO / "data" / "pc-control.log"
+    path = data_home(os.environ) / "data" / "pc-control.log"
     path.parent.mkdir(exist_ok=True)
     handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
@@ -66,12 +71,13 @@ def sweep(task: Task) -> None:
 def main() -> None:
     log_to_file()
     try:
-        token = read_token({**dotenv_values(REPO / ".env"), **os.environ})
+        data = data_home(os.environ)
+        token = read_token({**dotenv_values(data / ".env"), **os.environ})
         known = load_apps(HERE / "apps.yaml")
         apps = Catalog(known, InstalledApps())
         stop, desktop, keyboard, cursor = StopFlag(), Desktop(), Keyboard(), Overlay()
         actions = Actions(
-            apps=apps, allowed=Allowed(REPO / "data" / "pc-apps.json"), desktop=desktop, media=Media(), volume=Volume(),
+            apps=apps, allowed=Allowed(data / "data" / "pc-apps.json"), desktop=desktop, media=Media(), volume=Volume(),
             keyboard=keyboard, cursor=cursor, stop=stop,
         )
         task = Task(actions=actions, desktop=desktop, screen=Screen(), quiet=Quiet(desktop), keyboard=keyboard,

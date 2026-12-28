@@ -1,3 +1,4 @@
+use crate::log;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
@@ -45,11 +46,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)] // the service supervisor, not written yet, reports through this
 pub fn set_status(app: &AppHandle, text: &str) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         if let Err(error) = tray.set_tooltip(Some(text)) {
-            eprintln!("could not set the tray tooltip: {error}");
+            log::error(format!("could not set the tray tooltip: {error}"));
         }
     }
 }
@@ -66,10 +66,10 @@ fn toggle_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {
         autolaunch.enable()
     };
     if let Err(error) = result {
-        eprintln!("could not change Start with Windows: {error}");
+        log::error(format!("could not change Start with Windows: {error}"));
     }
     // The click has already flipped the mark, so read back what really happened.
     if let Err(error) = item.set_checked(starts_with_windows(app)) {
-        eprintln!("could not update the tray menu: {error}");
+        log::error(format!("could not update the tray menu: {error}"));
     }
 }
