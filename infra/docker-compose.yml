@@ -86,6 +86,8 @@ services:
       - AGENT_HEALTH_URL=http://livekit:8081/
       - ASR_WS_URL=ws://asr:8000/v1/realtime
       - WORKSPACE_MCP_URL=http://workspace-mcp:8001/mcp
+      - PAXA_API_KEY=${PAXA_API_KEY:-} # voice samples on the Settings page
+      - WAYU_URL=http://wayu-tts:8002
       - MCP_CONFIG_PATH=/config/mcp_servers.yaml
       - SESSIONS_DIR=/data/sessions
       - NANO_DB_PATH=/data/nano.db

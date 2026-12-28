@@ -25,6 +25,8 @@ Changes on the Settings page are kept as a draft until you press **Save**. The r
 uses them at once and keeps the conversation; if it is replying, it switches after that reply.
 Microphone and speaker apply as soon as you choose them.
 
+Under **Voice**, pick the engine (Paxa or the local Wayu) and one of its voices; **Listen** plays a sample before you save. A Paxa sample costs about 0.1 credit.
+
 ### Speech recognition: Typhoon or PoopeyASR
 
 Settings → **Speech recognition** picks the recognizer. Both run on the CPU in the `asr`

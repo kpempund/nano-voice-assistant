@@ -38,7 +38,7 @@ Nano is a personal, single-user voice assistant that speaks Thai. It is a **casc
 | D5 | Runtime location | Everything on this laptop via **docker compose** (RTX 4050 Laptop, 6 GB). |
 | D6 | STT | Self-hosted **`typhoon-ai/typhoon-asr-realtime`** as a separate GPU service (`services/asr`, our own small WS server) plus a thin custom LiveKit STT plugin. The whole utterance is transcribed on release. Replaced `typhoon-asr-streaming-115m` on 2026-12-27: it was much less accurate, and push-to-talk does not need its interim text. Since 2026-12-28 Settings can choose **Paxa PoopeyASR** instead; the same service loads both and Typhoon stays the default (S8). |
 | D7 | LLM | **OpenAI `gpt-6-luna`**, called directly on the **Responses API** with `reasoning effort "low"` (**revised 2026-12-07** from DeepSeek V4.1 Flash via TokenMe, whose time to first token was 2.4 s; S3/S3b; Responses + `low` chosen by you after S3c). **Selectable since 2026-12-27:** Settings picks OpenAI or Claude Code, and the model (§5.3.1); `gpt-6-luna` stays the default. |
-| D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
+| D8 | TTS | **`paxa-tts-flash-v2`** called directly over its live WebSocket (**revised 2026-12-07**, was TokenMe `audio.speech`), voice **`kaprao`** (male) by default and chosen on the Settings page (**2026-12-28**), `pcm` 24 kHz. Text is chunked by a Thai-aware splitter. About 100 ms to first audio (S2b). |
 | D9 | Turn-taking | **Push-to-talk** (`turn_detection="manual"`). Pressing PTT barges in. VAD is deferred. |
 | D10 | Integrations | **MCP for everything**, declared in `mcp_servers.yaml`. |
 | D11 | Google | **`workspace-mcp`** (taylorwilsdon/google_workspace_mcp, pinned, local single-user server over streamable HTTP) for Gmail, Calendar and Contacts. **Revised 2026-12-07** (you chose it, Option B): Google's own Gmail MCP hides all received mail for a personal account (S1), while `workspace-mcp` shows it (S1b). |
@@ -217,7 +217,7 @@ Seconds until a clause is ready for the TTS (`agent/spikes/s6_effort.py`; median
 
 (Revised 2026-12-07: the TokenMe route took 2.3 s to first audio, S2; the direct API takes ~100 ms, S2b.)
 
-- `PaxaTTS` (`agent/nano/tts/paxa_direct.py`) is a streaming `livekit.agents.tts.TTS` over `wss://api.paxalabs.com/v1/tts/live`. `start` frame: `model="paxa-tts-flash-v2"`, `voice="kaprao"`, `format="pcm"`, `sample_rate=24000`. Auth is `Authorization: Bearer $PAXA_API_KEY`.
+- `PaxaTTS` (`agent/nano/tts/paxa_direct.py`) is a streaming `livekit.agents.tts.TTS` over `wss://api.paxalabs.com/v1/tts/live`. `start` frame: `model="paxa-tts-flash-v2"`, `voice` from the `paxa_voice` setting (default `kaprao`), `format="pcm"`, `sample_rate=24000`. Auth is `Authorization: Bearer $PAXA_API_KEY`.
 - **One socket per reply, opened as soon as the stream is created,** so the connection setup overlaps the LLM's time to first token. LLM text goes through the Thai splitter, and each clause is sent as `text` + `flush` (one synthesis leg per clause); the audio frames are pushed as they arrive. After the last clause the plugin sends `end` and waits for `done`.
 - **Barge-in:** an interrupted reply sends `cancel` and closes the socket. This matters because an open socket holds one of the account's concurrent slots (the free plan has one), so the next reply could not connect while the old socket is still open.
 - **Errors:** an `error` event carries `code` (for example `{"type":"error","code":"rate_limited","retry_after":15}`) and maps to `APIStatusError` (429 for `rate_limited` and `concurrency_limited`). LiveKit retries only when no audio was sent yet.
@@ -375,7 +375,7 @@ All event payloads are versioned with `{"v":1,"type":…}`.
 
 **Other screens**
 - **Connections:** Google connect/disconnect and account email, plus each MCP server's status, tool count, and last error.
-- **Settings:** mic and speaker selection, PTT key, dev latency overlay toggle, and a read-only persona view (name, voice `kaprao`, particle ครับ).
+- **Settings:** mic and speaker selection, PTT key, dev latency overlay toggle, voice engine and voice with a sample button (`docs/superpowers/specs/2026-12-28-voice-picker-design.md`), and a persona view (name, voice, particle).
 - **Session history:** a list of past sessions (date, duration, turns, tools used). Opening one gives a read-only replay of the transcript with tool calls and results, confirm decisions, and per-turn timings.
 
 **Desktop-readiness rules:** the backend is reached only through `VITE_API_BASE_URL` and the LiveKit SDK. Nothing important lives in browser storage; `localStorage` is used only for UI preferences.
