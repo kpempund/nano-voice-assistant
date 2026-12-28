@@ -1,5 +1,8 @@
+mod tray;
+
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
-use tauri::{App, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_opener::OpenerExt;
 
 // Passing any argument replaces wry's own list, so its --disable-features is repeated here.
@@ -10,24 +13,70 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 const APP_ORIGIN: &str = "http://tauri.localhost";
 const DEV_ORIGIN: &str = "http://localhost:5173";
+const HIDDEN_FLAG: &str = "--hidden";
 
 pub fn run() {
     tauri::Builder::default()
+        // Must come first, so a second launch stops before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !start_hidden(&args) {
+                show_main(app);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN_FLAG]),
+        ))
         .plugin(
             // Its click script needs a permission we do not give; on_new_window handles links.
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .setup(|app| Ok(open_main_window(app)?))
+        .setup(|app| {
+            let args: Vec<String> = std::env::args().collect();
+            open_main_window(app, !start_hidden(&args))?;
+            tray::build(app.handle())?;
+            Ok(())
+        })
+        // The window holds the voice session, so closing it only hides it.
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if let Err(error) = window.hide() {
+                    eprintln!("could not hide the window: {error}");
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Nano");
 }
 
-fn open_main_window(app: &App) -> tauri::Result<()> {
+fn start_hidden(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == HIDDEN_FLAG)
+}
+
+fn show_main(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let shown = window
+        .unminimize()
+        .and_then(|()| window.show())
+        .and_then(|()| window.set_focus());
+    if let Err(error) = shown {
+        eprintln!("could not show the window: {error}");
+    }
+}
+
+fn open_main_window(app: &App, visible: bool) -> tauri::Result<()> {
     let handle = app.handle().clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Nano")
+        .visible(visible)
         .inner_size(1280.0, 800.0)
         .min_inner_size(420.0, 600.0)
         .additional_browser_args(BROWSER_ARGS)
@@ -64,6 +113,12 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn starts_hidden_only_with_the_flag() {
+        assert!(start_hidden(&["nano.exe".into(), "--hidden".into()]));
+        assert!(!start_hidden(&["nano.exe".into()]));
     }
 
     #[test]
