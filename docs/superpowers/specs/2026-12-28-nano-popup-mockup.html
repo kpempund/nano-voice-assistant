@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nano popup</title>
+<style>
+@import url("https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&display=swap");
+:root{--acc:#45d6cf;--acc2:#c9fff9;--deep:#0a5c62;--warm:#ffb454;--ink:#eaf5ff;--dim:#8fabc7}
+*{box-sizing:border-box;margin:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 16px}
+figure{min-width:0}figure.wide{grid-column:1/-1}
+figcaption{font-size:14px;line-height:1.5;margin-top:8px;color:var(--foreground,#ddd)}
+figcaption b{font-weight:600}figcaption span{color:var(--muted-foreground,#999)}
+/* a piece of the user's desktop: an ordinary light document, so contrast is honest */
+.desk{height:190px;border-radius:var(--radius,10px);overflow:hidden;position:relative;display:flex;justify-content:center;align-items:flex-end;padding-bottom:44px;background:#dfe5ec}
+.desk::before{content:"";position:absolute;inset:16px 14% 0;background:repeating-linear-gradient(#fff 0 14px,#d4dae2 14px 18px,#fff 18px 26px);border:14px solid #fff;border-bottom:0;border-radius:4px 4px 0 0}
+.desk::after{content:"";position:absolute;inset:auto 0 0;height:28px;background:#1d2530}
+.desk.tall{height:330px}
+/* ---- the popup */
+.pop{position:relative;z-index:1;font-family:"Chakra Petch","IBM Plex Sans Thai",sans-serif;color:var(--ink);background:color-mix(in srgb,var(--deep) 20%,#02070d);border:1px solid color-mix(in srgb,var(--tone,var(--acc)) 30%,transparent);border-radius:12px;box-shadow:0 10px 30px rgb(2 6 13/.42);--tone:var(--acc)}
+.pop.warm{--tone:var(--warm);background:color-mix(in srgb,var(--warm) 9%,#04080f)}
+.pop::before,.pop::after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--tone);pointer-events:none}
+.pop::before{left:-1px;top:-1px;border-right:0;border-bottom:0;border-top-left-radius:12px}
+.pop::after{right:-1px;bottom:-1px;border-left:0;border-top:0;border-bottom-right-radius:12px}
+.row{display:flex;align-items:center;gap:12px;height:52px;padding:0 18px 0 6px}
+.row canvas{width:44px;height:44px;flex:none}
+.lab{font-size:15px;font-weight:500;color:var(--acc2);white-space:nowrap}
+.wave{display:flex;gap:3px;align-items:center;height:24px}
+.wave i{width:3px;height:100%;border-radius:2px;background:var(--acc);transform:scaleY(.15)}
+.say{width:min(360px,calc(100% - 24px));display:flex;gap:12px;padding:6px 18px 8px 6px;align-items:center}
+.say canvas{width:44px;height:44px;flex:none}
+.say p{font-size:15.5px;line-height:1.6;padding:4px 0;text-wrap:pretty}
+.ask{width:min(360px,calc(100% - 24px));padding:14px 16px}
+.ask header{display:flex;justify-content:space-between;font-weight:600;color:var(--warm);font-size:15px}
+.ask header span:last-child{font-variant-numeric:tabular-nums}
+.ask dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:14.5px;line-height:1.5;margin:8px 0 14px}
+.ask dt{color:var(--dim)}
+.btns{display:flex;gap:10px}
+.btns button{flex:1;min-height:40px;font:inherit;font-size:15px;color:var(--ink);border-radius:6px;background:none;border:1px solid color-mix(in srgb,var(--tone) 45%,transparent)}
+.btns button.go{background:var(--warm);color:#231500;font-weight:600}
+.task{width:min(360px,calc(100% - 24px));display:flex;align-items:center;gap:12px;padding:6px 8px 6px 6px}
+.task canvas{width:44px;height:44px;flex:none}
+.task div{flex:1;min-width:0;font-size:15px;line-height:1.4}.task small{display:block;color:var(--dim);font-size:13.5px}
+.task button{min-height:36px;padding:0 14px;font:inherit;font-size:14.5px;color:var(--ink);background:none;border:1px solid color-mix(in srgb,var(--acc) 45%,transparent);border-radius:6px}
+@media(max-width:560px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<div class="grid">
+<figure><div class="desk"><div class="pop row"><canvas data-m="listen"></canvas><span class="wave"></span><span class="lab">Listening</span></div></div><figcaption><b>กดค้าง</b> <span>คลื่นขยับตามเสียงคุณ ปล่อยเพื่อส่ง กด Esc เพื่อยกเลิก</span></figcaption></figure>
+<figure><div class="desk"><div class="pop row"><canvas data-m="think"></canvas><span class="lab">Checking your calendar…</span></div></div><figcaption><b>กำลังคิด</b> <span>orb หมุน และบอกว่ากำลังทำอะไร</span></figcaption></figure>
+<figure><div class="desk"><div class="pop say"><canvas data-m="speak"></canvas><p>พรุ่งนี้มี 2 นัดครับ นัดแรกประชุมทีมตอนสิบโมงเช้า</p></div></div><figcaption><b>กำลังตอบ</b> <span>แสดงข้อความที่พูด แล้วจางหายหลังพูดจบ</span></figcaption></figure>
+<figure><div class="desk"><div class="pop task"><canvas data-m="think"></canvas><div>Spotify<small>Searching for Bodyslam</small></div><button>Stop</button></div></div><figcaption><b>ทำงานบนเครื่อง</b> <span>เห็นขั้นตอน และกดหยุดได้</span></figcaption></figure>
+<figure class="wide"><div class="desk tall"><div class="pop warm ask"><header><span>Send this email?</span><span>52 s</span></header><dl><dt>To</dt><dd>boss@example.com</dd><dt>Subject</dt><dd>ขอเลื่อนประชุม</dd><dt>Message</dt><dd>ขอเลื่อนประชุมเป็นบ่ายสามโมงนะครับ</dd></dl><div class="btns"><button>Cancel</button><button class="go">Approve</button></div></div></div><figcaption><b>รออนุมัติ</b> <span>เปลี่ยนเป็นสีอำพัน กดปุ่มหรือตอบด้วยเสียงก็ได้</span></figcaption></figure>
+</div>
+<script>
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const N=70,pts=Array.from({length:N},(_,i)=>{const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),a=i*2.39996;return[Math.cos(a)*r,y,Math.sin(a)*r]});
+const links=[];for(let i=0;i<N;i++)for(let j=i+1;j<N;j++){const d=Math.hypot(...pts[i].map((v,k)=>v-pts[j][k]));if(d<.42)links.push([i,j])}
+const orbs=[...document.querySelectorAll("canvas")].map(c=>{c.width=c.height=132;return{g:c.getContext("2d"),m:c.dataset.m}});
+const waves=[...document.querySelectorAll(".wave")].map(w=>Array.from({length:13},()=>w.appendChild(document.createElement("i"))));
+function frame(ms){const t=ms/1000,lv=.45+.35*Math.sin(t*3.1)*Math.sin(t*1.7);
+ for(const{g,m}of orbs){g.clearRect(0,0,132,132);const sp={listen:.4,think:2.2,speak:.7}[m],a=t*sp;
+  const p=pts.map(([x,y,z],i)=>{const tw=m==="think"?y*1.1*Math.sin(t*1.6):0,ca=Math.cos(a+tw),sa=Math.sin(a+tw),w=m==="speak"?1+.16*lv*Math.sin(t*7+y*5):m==="listen"?.86-.14*lv*Math.sin(t*8-y*6):.94;return[66+(x*ca-z*sa)*46*w,66+y*46*w,x*sa+z*ca]});
+  g.lineWidth=1.5;for(const[i,j]of links){const d=(p[i][2]+p[j][2])/4+.5;g.strokeStyle=`rgba(69,214,207,${.1+.45*d})`;g.beginPath();g.moveTo(p[i][0],p[i][1]);g.lineTo(p[j][0],p[j][1]);g.stroke()}
+  for(const q of p){const d=q[2]/2+.5;g.fillStyle=`rgba(201,255,249,${.25+.75*d})`;g.beginPath();g.arc(q[0],q[1],1.2+1.8*d,0,7);g.fill()}}
+ for(const w of waves)w.forEach((b,i)=>b.style.transform=`scaleY(${(.12+.88*lv*(.35+.65*Math.abs(Math.sin(lv*9+i*1.9+t*2)))*(1-Math.abs(i-6)/9)).toFixed(3)})`);
+ if(!still)requestAnimationFrame(frame)}
+frame(900);
+</script></body></html>
