@@ -1,0 +1,90 @@
+use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::{App, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
+
+// Passing any argument replaces wry's own list, so its --disable-features is repeated here.
+// Every window needs this exact string: WebView2 rejects two windows that differ.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+const APP_ORIGIN: &str = "http://tauri.localhost";
+const DEV_ORIGIN: &str = "http://localhost:5173";
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(
+            // Its click script needs a permission we do not give; on_new_window handles links.
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
+        .setup(|app| Ok(open_main_window(app)?))
+        .run(tauri::generate_context!())
+        .expect("error while running Nano");
+}
+
+fn open_main_window(app: &App) -> tauri::Result<()> {
+    let handle = app.handle().clone();
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .title("Nano")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(420.0, 600.0)
+        .additional_browser_args(BROWSER_ARGS)
+        // The request carries no origin; on_navigation is what keeps other pages out.
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
+        .on_navigation(|url| is_app_url(url, cfg!(debug_assertions)))
+        .on_new_window(move |url, _| {
+            if is_web_link(&url) {
+                if let Err(error) = handle.opener().open_url(url.as_str(), None::<&str>) {
+                    eprintln!("could not open the browser: {error}");
+                }
+            }
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
+}
+
+fn is_app_url(url: &Url, debug: bool) -> bool {
+    let origin = url.origin().ascii_serialization();
+    origin == APP_ORIGIN || (debug && origin == DEV_ORIGIN)
+}
+
+fn is_web_link(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn the_window_stays_on_the_app() {
+        assert!(is_app_url(&url("http://tauri.localhost/settings"), false));
+        assert!(!is_app_url(&url("https://accounts.google.com/o/oauth2/auth"), false));
+        assert!(!is_app_url(&url("http://tauri.localhost.evil.example/"), false));
+        assert!(!is_app_url(&url("http://localhost:8080/"), true));
+    }
+
+    #[test]
+    fn the_dev_server_counts_only_in_debug() {
+        assert!(is_app_url(&url("http://localhost:5173/"), true));
+        assert!(!is_app_url(&url("http://localhost:5173/"), false));
+    }
+
+    #[test]
+    fn only_web_links_go_to_the_browser() {
+        assert!(is_web_link(&url("https://accounts.google.com/")));
+        assert!(is_web_link(&url("http://localhost:8000/authorize")));
+        assert!(!is_web_link(&url("file:///C:/Windows/System32/calc.exe")));
+        assert!(!is_web_link(&url("ms-settings:privacy")));
+    }
+}

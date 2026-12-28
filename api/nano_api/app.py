@@ -20,6 +20,10 @@ from nano_api.settings_store import SettingsStore
 from nano_api.system import SystemMonitor
 
 
+# Not a setting: existing .env files already set WEB_ORIGIN, and the app needs both.
+DESKTOP_ORIGIN = "http://tauri.localhost"
+
+
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     resolved = settings or load_api_settings()
@@ -35,7 +39,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[resolved.web_origin],
+        allow_origins=[resolved.web_origin, DESKTOP_ORIGIN],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

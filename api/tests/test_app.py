@@ -27,6 +27,12 @@ def test_cors_allows_web_origin_only(client):
     assert "access-control-allow-origin" not in bad.headers
 
 
+def test_cors_allows_the_desktop_app(client):
+    r = client.options("/healthz", headers={
+        "Origin": "http://tauri.localhost", "Access-Control-Request-Method": "GET"})
+    assert r.headers.get("access-control-allow-origin") == "http://tauri.localhost"
+
+
 def test_settings_from_env():
     s = load_api_settings({"LIVEKIT_PUBLIC_URL": "ws://x:1", "SESSIONS_DIR": "/s"})
     assert s.livekit_public_url == "ws://x:1"

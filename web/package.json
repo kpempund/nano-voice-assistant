@@ -16,6 +16,7 @@
     "@fontsource/ibm-plex-sans-thai": "^5.3.1",
     "@livekit/components-react": "^2.9",
     "@tanstack/react-query": "^5.108.6",
+    "@tauri-apps/api": "^2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "livekit-client": "^2.26",

@@ -14,3 +14,6 @@ web/node_modules/
 web/dist/
 web/test-results/
 web/playwright-report/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
