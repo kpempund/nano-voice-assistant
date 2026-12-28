@@ -51,7 +51,7 @@ Same sentences, each length new, sent to both services (2026-12-28, medians; `se
 | ONNX on CUDA | 315–338 ms | 143–172 ms |
 | PyTorch 2.6 cu124 on Windows | **181–188 ms** | 145–186 ms |
 
-The limit was the container plus 50 ms. A warm-up over many lengths, `HEURISTIC` and `nc1d` did not save ONNX, so Nano runs the same PyTorch code as the container. It costs 5.1 GB on disk, is ready in 16–30 s, and sounds the same: the clips have equal length and level.
+The limit was the container plus 50 ms. A warm-up over many lengths, `HEURISTIC` and `nc1d` did not save ONNX, so Nano runs the same PyTorch code as the container. It costs 5.1 GB on disk, is ready in 16–30 s, and sounds the same: five of five clips were identical byte for byte.
 
 ## Everything without Docker (2026-12-29)
 
