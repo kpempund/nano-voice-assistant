@@ -1,0 +1,30 @@
+[package]
+name = "nano-asr"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "nano_asr"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.7", features = ["ws"] }
+base64 = "0.22"
+num_cpus = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync"] }
+# The revision tested in docs/spikes/S9-desktop.md
+typhoon-asr = { git = "https://github.com/pongib/typhoon-asr-inference", rev = "3b1d21c5219dcd9a8fc72ff7c6e854a09e2d0c1b", default-features = false }
+
+[dev-dependencies]
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tokio-tungstenite = "0.24"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# Speech recognition is unusably slow without this, also in tests.
+[profile.dev.package."*"]
+opt-level = 3
