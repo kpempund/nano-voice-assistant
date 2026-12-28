@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { toast } from "sonner"
 import { useSettings, useUpdateSettings } from "@/api/queries"
 import type { Settings } from "@/api/types"
@@ -10,6 +9,7 @@ import { ModelCard } from "@/components/settings/ModelCard"
 import { ParticleField } from "@/components/settings/ParticleField"
 import { PttKeyField } from "@/components/settings/PttKeyField"
 import { SpeechCard } from "@/components/settings/SpeechCard"
+import { useSettingsDraft } from "@/components/settings/useSettingsDraft"
 import { VOICE_ENGINES, VoiceCard } from "@/components/settings/VoiceCard"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -21,7 +21,7 @@ export default function SettingsPage() {
   const { data, error } = useSettings()
   const update = useUpdateSettings()
   const nano = useMaybeNano()
-  const [draft, setDraft] = useState<Partial<Settings>>({})
+  const [draft, setDraft] = useSettingsDraft()
   const settings = data ? withDraft(data, draft) : undefined
   const change = (patch: Partial<Settings>) => data && setDraft((d) => editDraft(data, d, patch))
   const invalid = draftError(draft)
@@ -39,6 +39,12 @@ export default function SettingsPage() {
     }
     try {
       const outcome = await nano.rpc("apply_settings", "", 5000)
+      if (outcome === "no_model") {
+        toast.error(
+          "Saved, but that speech recognizer isn't installed, so Nano keeps the old one. See services/asr/README.md.",
+        )
+        return
+      }
       toast.success(outcome === "later" ? "Saved. Nano switches after this reply." : "Saved and in use now.")
     } catch {
       toast.error("Saved, but Nano didn't take it. Press New session.")

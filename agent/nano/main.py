@@ -29,7 +29,7 @@ from livekit.agents import (
 from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
 from nano.announce import Announcer
-from nano.api_client import UserSettings, fetch_user_settings
+from nano.api_client import UserSettings, fetch_user_settings, refresh_user_settings
 from nano.config import Settings, load_settings
 from nano.gate import Gate, PendingAction, State
 from nano.mcp.client import McpClient, McpUnavailable
@@ -316,20 +316,26 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     def llm_choice() -> tuple:  # what a running LLM was built from
         return user.llm_provider, user.model, user.effort, agent.instructions
 
-    async def apply_user_choice(*, new_conversation: bool) -> None:
+    async def apply_user_choice(*, new_conversation: bool) -> str | None:
+        """"no_model" when the chosen recognizer is not installed; the old one stays."""
         nonlocal user
         before = llm_choice()
-        user = await fetch_user_settings(s.api_url, user)
+        user = await refresh_user_settings(
+            s.api_url, user, default_name=s.user_display_name, strict=not new_conversation)
         await agent.update_instructions(
             persona(user.display_name, user.particle, pc=pc is not None, tasks=tasks is not None))
         if new_conversation or llm_choice() != before:
             active_llm.switch(user)  # builds from agent.instructions
         active_tts.switch(user)
+        if not await stt.available(user.stt_provider):
+            return "no_model"
         stt.configure(user.stt_provider, user.stt_boost)
+        return None
 
-    async def apply_saved_settings() -> None:
-        await apply_user_choice(new_conversation=False)
+    async def apply_saved_settings() -> str | None:
+        outcome = await apply_user_choice(new_conversation=False)
         safe_log(controller.log.set_config, log_config())
+        return outcome
 
     session = AgentSession(
         stt=stt,

@@ -3,7 +3,14 @@ import socket
 import time
 from dataclasses import replace
 
-from nano.api_client import UserSettings, fetch_user_settings
+import pytest
+
+from nano.api_client import (
+    SettingsUnavailable,
+    UserSettings,
+    fetch_user_settings,
+    refresh_user_settings,
+)
 
 
 FALLBACK = UserSettings(display_name="Fallback", claude_model="kept")
@@ -93,3 +100,16 @@ async def test_boost_words_that_are_not_a_list_keep_the_fallback(serve_app):
     base_url = serve_app(_make_settings_app({"stt_boost": "ภูมิ"})).removesuffix("/mcp")
     user = await fetch_user_settings(base_url, replace(FALLBACK, stt_boost=("เดิม",)))
     assert user.stt_boost == ("เดิม",)
+
+
+async def test_refreshing_reads_the_saved_settings_and_lets_the_name_be_cleared(serve_app):
+    base_url = serve_app(_make_settings_app({"display_name": "", "particle": "ค่ะ"})).removesuffix("/mcp")
+    user = await refresh_user_settings(base_url, FALLBACK, default_name="", strict=True)
+    assert user.display_name == "" and user.particle == "ค่ะ" and user.claude_model == "kept"
+
+
+async def test_a_strict_refresh_fails_instead_of_keeping_the_old_settings():
+    url = f"http://127.0.0.1:{_unused_port()}"
+    with pytest.raises(SettingsUnavailable):
+        await refresh_user_settings(url, FALLBACK, default_name="", strict=True)
+    assert await refresh_user_settings(url, FALLBACK, default_name="", strict=False) == FALLBACK

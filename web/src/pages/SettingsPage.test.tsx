@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import SettingsPage from "./SettingsPage"
+import { SettingsDraftProvider } from "@/components/settings/useSettingsDraft"
 import { ApiError } from "@/api/client"
 import { usePttKeyboard } from "@/components/usePttKeyboard"
 import { parseCombo } from "@/ptt/keys"
@@ -176,10 +177,15 @@ test.each([
   ["a reply is under way", () => rpc.mockResolvedValue("later"), "Saved. Nano switches after this reply."],
   ["Nano is not connected", () => (nano = { status: "idle-disconnected", rpc }), "Saved. Nano uses it when it connects."],
   ["the agent has not joined", () => (nano = { status: "connected", rpc }), "Saved. Nano uses it when it connects."],
+  [
+    "the recognizer is not installed",
+    () => rpc.mockResolvedValue("no_model"),
+    "Saved, but that speech recognizer isn't installed, so Nano keeps the old one. See services/asr/README.md.",
+  ],
 ])("the message says so when %s", async (_name, arrange, message) => {
   arrange()
   await saved(toggleLatency)
-  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(message))
+  await waitFor(() => expect([...toast.success.mock.calls, ...toast.error.mock.calls]).toEqual([[message]]))
 })
 
 test("an agent that does not answer is reported", async () => {
@@ -223,4 +229,17 @@ test("boost words show only for PoopeyASR, one per line", async () => {
       await userEvent.setup().type(screen.getByLabelText("Boost words"), " ภูมิ {Enter}{Enter} spotify {Enter}")
     }),
   ).toEqual({ stt_provider: "poopeyasr", stt_boost: ["ภูมิ", "spotify"] })
+})
+
+test("unsaved changes survive the page being mounted again", async () => {
+  const page = (key: string) => (
+    <SettingsDraftProvider>
+      <SettingsPage key={key} />
+    </SettingsDraftProvider>
+  )
+  const { rerender } = render(page("first"))
+  await toggleLatency()
+  rerender(page("second")) // a reconnect, or coming back from another page
+  expect(screen.getByRole("switch", { name: "Latency overlay" })).toHaveAttribute("aria-checked", "true")
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
 })

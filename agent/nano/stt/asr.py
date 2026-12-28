@@ -73,6 +73,17 @@ class AsrSTT(stt.STT):
         """The recognizer and the words it listens for, from the next utterance on."""
         self._choice, self._boost = model, list(boost)
 
+    async def available(self, model: str) -> bool:
+        """Whether the server loaded `model`; True when it cannot be asked, so that the
+        turn itself reports what is wrong."""
+        try:
+            async with asyncio.timeout(2.0):
+                async with connect(self._ws_url, subprotocols=[_SUBPROTOCOL]) as ws:
+                    loaded = json.loads(await ws.recv()).get("session", {}).get("models")
+        except (OSError, TimeoutError, ValueError, websockets.WebSocketException):
+            return True
+        return not loaded or model in loaded
+
     @property
     def model(self) -> str:
         return _MODELS[self._choice][0]

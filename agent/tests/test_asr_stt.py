@@ -177,3 +177,16 @@ async def test_the_chosen_model_and_boost_words_go_with_each_utterance():
     sent = [u["session"]["audio"]["input"]["transcription"] for u in srv.session_updates]
     assert sent == [{"model": "typhoon", "boost": []}, {"model": "poopeyasr", "boost": ["ภูมิ"]}]
     assert stt_.model == "paxa-poopeyasr-50m" and stt_.provider == "paxa"
+
+
+async def test_a_recognizer_the_server_did_not_load_is_not_available():
+    async with FakeTyphoonServer(models=["typhoon"]) as srv:
+        stt_ = AsrSTT(ws_url=srv.url)
+        assert await stt_.available("typhoon")
+        assert not await stt_.available("poopeyasr")
+
+
+async def test_availability_is_assumed_when_the_server_cannot_say():
+    async with FakeTyphoonServer() as srv:
+        assert await AsrSTT(ws_url=srv.url).available("poopeyasr")
+    assert await AsrSTT(ws_url="ws://127.0.0.1:9/v1/realtime").available("poopeyasr")

@@ -2,6 +2,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from nano.gate import Gate, State
 from nano.metrics import TurnTimer
 from nano.session_log import SessionLog
@@ -46,7 +48,8 @@ class FakeSession:
         self.calls.append("generate_reply")
 
 
-def make(tmp_path, *, executed=None, transcript="สวัสดีครับ", clock=None, applied=None):
+def make(tmp_path, *, executed=None, transcript="สวัสดีครับ", clock=None, applied=None,
+         outcome=None, sent_events=None):
     calls: list = []
     session = FakeSession(calls, transcript)
     sent: list[dict] = []
@@ -74,9 +77,16 @@ def make(tmp_path, *, executed=None, transcript="สวัสดีครับ"
     async def on_apply_settings():
         if applied is not None:
             applied.append(1)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    if sent_events is not None:
+        sent = sent_events
 
     ctl = TurnController(session, gate=gate, events=UiEvents(sink), new_log=new_log,
                          timer=TurnTimer(), sleep=sleep, on_apply_settings=on_apply_settings,
+                         on_new_session=on_apply_settings,
                          **({"clock": clock} if clock else {}))
     return ctl, session, gate, calls, logs
 
@@ -283,3 +293,38 @@ async def test_closing_drops_a_save_that_is_still_waiting(tmp_path):
     session.agent_state = "listening"
     await settle()
     assert applied == []
+
+
+def errors_in(sent: list[dict]) -> list[str]:
+    return [e["code"] for e in sent if e["type"] == "error"]
+
+
+async def test_a_recognizer_that_is_not_installed_is_answered_to_the_save(tmp_path):
+    sent: list[dict] = []
+    ctl, *_ = make(tmp_path, outcome="no_model", sent_events=sent)
+    assert await ctl.apply_settings() == "no_model"
+    assert errors_in(sent) == []  # the page says it itself
+
+
+async def test_a_save_that_fails_at_once_reaches_the_page(tmp_path):
+    ctl, *_ = make(tmp_path, outcome=RuntimeError("api down"))
+    with pytest.raises(RuntimeError):
+        await ctl.apply_settings()
+
+
+@pytest.mark.parametrize("outcome, code", [("no_model", "stt_unavailable"), (RuntimeError("x"), "apply_failed")])
+async def test_a_delayed_save_that_does_not_take_is_reported(tmp_path, outcome, code):
+    sent: list[dict] = []
+    ctl, session, *_ = make(tmp_path, outcome=outcome, sent_events=sent)
+    session.agent_state = "speaking"
+    assert await ctl.apply_settings() == "later"
+    session.agent_state = "listening"
+    await settle()
+    assert errors_in(sent) == [code]
+
+
+async def test_new_session_reports_a_recognizer_that_is_not_installed(tmp_path):
+    sent: list[dict] = []
+    ctl, *_ = make(tmp_path, outcome="no_model", sent_events=sent)
+    assert await ctl.new_session() == "ok"
+    assert errors_in(sent) == ["stt_unavailable"]

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter, Route, Routes } from "react-router"
 import Header from "@/components/Header"
+import { SettingsDraftProvider } from "@/components/settings/useSettingsDraft"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import ConnectionsPage from "@/pages/ConnectionsPage"
@@ -17,18 +18,20 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <BrowserRouter>
-          <NanoSessionRoot>
-            <div className="hud">
-              <Header />
-              <Routes>
-                <Route path="/" element={<MainPage />} />
-                <Route path="/connections" element={<ConnectionsPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/history" element={<HistoryPage />} />
-                <Route path="/history/:sessionId" element={<SessionDetailPage />} />
-              </Routes>
-            </div>
-          </NanoSessionRoot>
+          <SettingsDraftProvider>
+            <NanoSessionRoot>
+              <div className="hud">
+                <Header />
+                <Routes>
+                  <Route path="/" element={<MainPage />} />
+                  <Route path="/connections" element={<ConnectionsPage />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/history" element={<HistoryPage />} />
+                  <Route path="/history/:sessionId" element={<SessionDetailPage />} />
+                </Routes>
+              </div>
+            </NanoSessionRoot>
+          </SettingsDraftProvider>
         </BrowserRouter>
         <Toaster />
       </TooltipProvider>

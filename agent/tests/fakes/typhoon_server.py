@@ -25,11 +25,13 @@ class FakeTyphoonServer:
         interim_every: int = 5,
         busy: bool = False,
         port: int = 0,
+        models: list[str] | None = None,
     ) -> None:
         self._port = port
         self.final_transcript = final_transcript
         self.interim_every = interim_every
         self.busy = busy
+        self.models = models
         self.connections = 0
         self.session_updates: list[dict[str, Any]] = []
         self.audio_bytes: list[int] = []
@@ -56,7 +58,8 @@ class FakeTyphoonServer:
         appends = 0
         deltas = 0
         try:
-            await ws.send(json.dumps({"type": "session.created", "session": {"id": "sess_fake"}}))
+            session = {"id": "sess_fake"} | ({"models": self.models} if self.models else {})
+            await ws.send(json.dumps({"type": "session.created", "session": session}))
             async for raw in ws:
                 event = json.loads(raw)
                 kind = event.get("type")

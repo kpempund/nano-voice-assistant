@@ -35,14 +35,14 @@ class TurnController:
         events: UiEvents,
         new_log: Callable[[], SessionLog],
         timer: TurnTimer,
-        on_new_session: Callable[[], Awaitable[None]] | None = None,
+        on_new_session: Callable[[], Awaitable[str | None]] | None = None,
         commit_timeout_s: float = 2.5,
         stt_flush_s: float = 0.2,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
         polite: Callable[[str], str] = lambda text: text,
         stop_task: Callable[[], Awaitable[bool]] | None = None,
-        on_apply_settings: Callable[[], Awaitable[None]] | None = None,
+        on_apply_settings: Callable[[], Awaitable[str | None]] | None = None,
     ) -> None:
         self._session = session
         self._gate = gate
@@ -135,13 +135,12 @@ class TurnController:
 
     async def apply_settings(self) -> str:
         """Use the saved settings now, keeping the conversation; "later" while a reply is under way,
-        which switching would cut off."""
+        which switching would cut off. "no_model": the chosen recognizer is not installed."""
         if self._replying():
             if self._waiting_to_apply is None:
                 self._waiting_to_apply = asyncio.create_task(self._apply_after_the_reply())
             return "later"
-        await self._apply()
-        return "ok"
+        return await self._apply() or "ok"
 
     def _replying(self) -> bool:
         session = self._session
@@ -153,15 +152,22 @@ class TurnController:
                 await self._sleep(APPLY_POLL_S)
         finally:
             self._waiting_to_apply = None  # a Save from here on needs its own turn
+        # the page was answered "later", so what goes wrong now is sent to it
         try:
-            await self._apply()
-        except Exception:
+            await self._report(await self._apply())
+        except Exception as exc:
             logger.exception("could not apply the saved settings")
+            await self._events.error("apply_failed", str(exc)[:200])
 
-    async def _apply(self) -> None:
-        if self._on_apply_settings is not None:
-            async with self._switching:
-                await self._on_apply_settings()
+    async def _apply(self) -> str | None:
+        if self._on_apply_settings is None:
+            return None
+        async with self._switching:
+            return await self._on_apply_settings()
+
+    async def _report(self, outcome: str | None) -> None:
+        if outcome == "no_model":
+            await self._events.error("stt_unavailable", "the chosen recognizer is not installed")
 
     async def aclose(self) -> None:
         if (task := self._waiting_to_apply) is not None:
@@ -175,7 +181,8 @@ class TurnController:
         await self._session.current_agent.update_chat_ctx(ChatContext.empty())
         if self._on_new_session is not None:
             async with self._switching:
-                await self._on_new_session()
+                outcome = await self._on_new_session()
+            await self._report(outcome)
         self.log.close()
         self.log = self._new_log()
         return "ok"

@@ -10,6 +10,10 @@ import aiohttp
 logger = logging.getLogger("nano")
 
 
+class SettingsUnavailable(RuntimeError):
+    """nano-api did not give the settings."""
+
+
 @dataclass(frozen=True)
 class UserSettings:
     """The part of the Settings page the agent uses; nano-api validates the values."""
@@ -38,23 +42,26 @@ async def fetch_user_settings(
     fallback: UserSettings,
     *,
     timeout_s: float = 1.0,
+    strict: bool = False,
 ) -> UserSettings:
-    """Read GET {api_url}/settings; anything missing or unreachable keeps the fallback value."""
+    """Read GET {api_url}/settings; anything missing keeps the fallback value. So does an
+    unreachable api, unless `strict`, which raises `SettingsUnavailable`."""
     url = f"{api_url.rstrip('/')}/settings"
     timeout = aiohttp.ClientTimeout(total=timeout_s)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url) as resp:
                 if resp.status != 200:
-                    logger.warning("GET %s returned HTTP %s; keeping %s", url, resp.status, fallback)
-                    return fallback
+                    raise SettingsUnavailable(f"HTTP {resp.status}")
                 data = await resp.json()
+        if not isinstance(data, dict):
+            raise SettingsUnavailable("not a settings object")
     except Exception as exc:
+        if strict:
+            raise SettingsUnavailable(f"could not read the settings: {exc}") from exc
         logger.warning("could not fetch %s (%s); keeping %s", url, exc, fallback)
         return fallback
 
-    if not isinstance(data, dict):
-        return fallback
     known = {
         name: data[name]
         for name in ("display_name", "llm_provider", "openai_model", "claude_model", "tts_provider", "particle", "stt_provider")
@@ -65,3 +72,19 @@ async def fetch_user_settings(
     if isinstance(data.get("stt_boost"), list):
         known["stt_boost"] = tuple(w for w in data["stt_boost"] if isinstance(w, str))
     return replace(fallback, **known)
+
+
+async def refresh_user_settings(
+    api_url: str, current: UserSettings, *, default_name: str, strict: bool
+) -> UserSettings:
+    """The settings for a running agent. A display name that was cleared goes back to
+    `default_name`, not to the one in use."""
+    try:
+        return await fetch_user_settings(
+            api_url, replace(current, display_name=default_name), strict=True
+        )
+    except SettingsUnavailable as exc:
+        if strict:
+            raise
+        logger.warning("%s; keeping %s", exc, current)
+        return current
