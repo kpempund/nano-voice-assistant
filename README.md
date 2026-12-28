@@ -14,12 +14,14 @@ pnpm --dir web install
 pnpm --dir desktop install
 ```
 
-Start the containers ([below](#run-with-docker-compose); the `web` one is not needed), then build and start the app:
+Start the containers ([below](#run-with-docker-compose); the `web` one is not needed), then build and install the app:
 
 ```powershell
-pnpm --dir desktop tauri build --no-bundle
-desktop\src-tauri\target\release\nano-desktop.exe
+pnpm --dir desktop tauri build
+desktop\src-tauri\target\release\bundle\nsis\Nano_0.1.0_x64-setup.exe
 ```
+
+It installs for you only, without administrator rights. The installer holds the app, not the services: keep the checkout.
 
 For development, `pnpm --dir desktop tauri dev`.
 
