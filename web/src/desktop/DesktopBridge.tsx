@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useTrackVolume } from "@livekit/components-react"
+import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { activeTaskId, type TranscriptMessage } from "@/agent/timeline"
 import { useSettings } from "@/api/queries"
@@ -24,6 +25,12 @@ function Bridge() {
   const { ready, gone, held, mood, label } = useNanoStatus()
   const settings = useSettings()
   const combo = settings.data?.ptt_key ?? (settings.isError ? "Ctrl+Space" : undefined)
+
+  // What was asked before the services were up has failed by now, and is not asked again by itself.
+  const queries = useQueryClient()
+  useEffect(() => {
+    if (ready) void queries.refetchQueries({ predicate: (q) => q.state.status === "error" })
+  }, [ready, queries])
 
   const confirm = useActiveConfirm()
   const taskId = activeTaskId(events)

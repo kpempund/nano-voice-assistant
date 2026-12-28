@@ -8,7 +8,7 @@ RUN pip install --no-cache-dir "torch==2.6.0" "kokoro==0.9.4" "misaki[en]==0.9.4
     "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" \
     "git+https://github.com/wayu-research/wayu-tts-inference@07ab898d516649313926f0b843b809a962f993ad"
 WORKDIR /opt/wayu-tts
-ENV HF_HOME=/models/.hf
+ENV HF_HOME=/models/.hf WAYU_HOST=0.0.0.0
 COPY serve.py /opt/wayu-tts/serve.py
 EXPOSE 8002
 HEALTHCHECK --interval=15s --timeout=3s --start-period=180s CMD curl -fs http://localhost:8002/health || exit 1

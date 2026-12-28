@@ -38,6 +38,8 @@ pub struct Service {
     pub port: u16,
     /// Ports that must answer before it is started.
     pub needs: Vec<u16>,
+    /// Started only after `Supervisor::want`.
+    pub on_demand: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,7 +140,7 @@ impl Supervisor {
         Self { commands, thread }
     }
 
-    /// Starts or stops one service while Nano runs. All are wanted at the start.
+    /// Starts or stops one service while Nano runs.
     pub fn want(&self, name: &str, on: bool) {
         let _ = self.commands.send(Message::Want(name.to_string(), on));
     }
@@ -218,9 +220,9 @@ impl Slot {
     fn new(service: Service, timing: Timing) -> Self {
         let now = Instant::now();
         Self {
+            wanted: !service.on_demand,
             service,
             timing,
-            wanted: true,
             status: Status::Waiting,
             reported: Status::Waiting,
             child: None,
@@ -234,6 +236,9 @@ impl Slot {
     }
 
     fn want(&mut self, on: bool) {
+        if on == self.wanted {
+            return;
+        }
         if !on {
             self.end();
         }
@@ -471,6 +476,7 @@ mod tests {
             env: Vec::new(),
             port,
             needs,
+            on_demand: false,
         }
     }
 
@@ -596,6 +602,20 @@ mod tests {
     }
 
     #[test]
+    fn a_service_on_demand_waits_until_it_is_wanted() {
+        let dir = logs("on-demand");
+        let log = dir.join("ping.log");
+        let mut service = pinger(free_port(), Vec::new());
+        service.on_demand = true;
+        let (supervisor, _statuses) = start(service, &dir);
+        sleep(Duration::from_millis(500));
+        assert!(!log.exists());
+        supervisor.want("ping", true);
+        assert!(pinging(&log));
+        supervisor.stop();
+    }
+
+    #[test]
     fn a_missing_program_fails_and_says_why() {
         let dir = logs("missing");
         let mut service = pinger(free_port(), Vec::new());
@@ -635,11 +655,18 @@ mod tests {
         let mut service = pinger(free_port(), Vec::new());
         service.args = ["/c", "echo", "ran"].map(String::from).to_vec();
         let (supervisor, statuses) = start_quick(service, &dir);
-        assert_eq!(next(&statuses), Status::Failed);
+        let runs = || {
+            let log = fs::read_to_string(dir.join("ping.log")).unwrap_or_default();
+            log.matches("ran").count()
+        };
+        // Not only until it fails: on a busy PC one slow run is reported as well.
+        assert!(within(Duration::from_secs(10), || runs() == 5));
+        assert!(within(Duration::from_secs(5), || {
+            statuses.try_iter().last() == Some(Status::Failed)
+        }));
         sleep(Duration::from_millis(300));
         supervisor.stop();
-        let log = fs::read_to_string(dir.join("ping.log")).unwrap();
-        assert_eq!(log.matches("ran").count(), 5);
+        assert_eq!(runs(), 5);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # Installs what Nano needs to run without Docker. Safe to run again: it skips what is there.
-#   -DataHome  the folder that has .env, secrets\ and data\ (default: this checkout)
-param([string]$DataHome = (Resolve-Path "$PSScriptRoot/..").Path)
+#   -DataHome    the folder that has .env, secrets\ and data\ (default: this checkout)
+#   -LocalVoice  also installs the Wayu voice: 5.5 GB, needs an NVIDIA GPU, non-commercial use only
+param([string]$DataHome = (Resolve-Path "$PSScriptRoot/..").Path, [switch]$LocalVoice)
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = "SilentlyContinue" # its progress bar makes downloads many times slower
@@ -48,6 +49,15 @@ foreach ($project in "agent", "api", "services/workspace-mcp", "services/pc-cont
 }
 Invoke-Tool "Speech recognition" { cargo build --quiet --release --locked --manifest-path (Join-Path $code "services/asr-rs/Cargo.toml") }
 & (Join-Path $code "services/asr-rs/export-model.ps1") -DataHome $DataHome
+
+if ($LocalVoice) {
+    $wayu = Join-Path $code "services/wayu-tts"
+    Invoke-Tool "Python packages for services/wayu-tts" { uv sync --quiet --frozen --no-dev --inexact --project $wayu }
+    $env:HF_HOME = Join-Path $DataHome "data/models/.hf"
+    $env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
+    # The same revision as in serve.py.
+    Invoke-Tool "The Wayu voice" { & "$wayu/.venv/Scripts/hf.exe" download wayu-ai/wayu-paxa-tts-edge --revision 8196688df56a8d08ccfa186505343adff412ab6b --quiet }
+}
 
 if (-not (Get-ChildItem (Join-Path $DataHome "data/google/credentials/*.json") -ErrorAction SilentlyContinue)) {
     Write-Output "Google: connect it on the Connections page, or bring the login over from Docker with infra\import-google-login.ps1."

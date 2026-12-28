@@ -79,17 +79,26 @@ def create_app(synthesize: Synthesize) -> FastAPI:
     return app
 
 
+def model_folder(download: Callable[..., str]) -> str:
+    """The files on disk, without asking the internet for them on each start."""
+    try:
+        return download(MODEL_REPO, revision=MODEL_REVISION, local_files_only=True)
+    except FileNotFoundError:
+        return download(MODEL_REPO, revision=MODEL_REVISION)
+
+
 def load_model() -> Synthesize:
+    import torch
     import wayu_tts.tts as wayu
     from huggingface_hub import snapshot_download
 
+    if not torch.cuda.is_available():  # the CPU would take about a second for each sentence
+        raise SystemExit("Wayu needs an NVIDIA GPU with a current driver")
     voice = os.environ.get("WAYU_VOICE", "f_young_warm")
     speed = float(os.environ.get("WAYU_SPEED", "1.0"))
     seed = int(os.environ.get("WAYU_SEED", "0"))
     wayu.JOIN_SILENCE_SECONDS = float(os.environ.get("WAYU_PAUSE", "0"))
-    model = wayu.ThaiTTS.from_pretrained(
-        snapshot_download(MODEL_REPO, revision=MODEL_REVISION), device="cuda"
-    )
+    model = wayu.ThaiTTS.from_pretrained(model_folder(snapshot_download), device="cuda")
     model.load_voice(voice)  # a wrong voice name fails here, not on the first reply
 
     def synthesize(text: str, asked: str | None) -> np.ndarray:
@@ -106,4 +115,5 @@ if __name__ == "__main__":
     synthesize = load_model()
     synthesize("สวัสดีครับ hello", None)  # the first call, and the English frontend, are much slower
     print(f"wayu-tts preload: model ready in {time.monotonic() - started:.1f}s", flush=True)
-    uvicorn.run(create_app(synthesize), host="0.0.0.0", port=8002)
+    uvicorn.run(create_app(synthesize), host=os.environ.get("WAYU_HOST") or "127.0.0.1",
+                port=int(os.environ.get("WAYU_PORT") or 8002))

@@ -23,6 +23,20 @@ test("goes on as soon as the agent answers", async () => {
   expect(health).toHaveBeenCalledTimes(3)
 })
 
+test("waits for the local voice, but only once if it does not come", async () => {
+  health.mockResolvedValue({ components: { ...answer(true).components, voice: { ok: false } } })
+  const first = vi.fn()
+  void servicesUp(() => false).then(first)
+  await vi.advanceTimersByTimeAsync(40_000)
+  expect(first).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(6_000)
+  expect(first).toHaveBeenCalledOnce()
+  const second = vi.fn()
+  void servicesUp(() => false).then(second)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(second).toHaveBeenCalledOnce()
+})
+
 test("gives up after a minute", async () => {
   health.mockResolvedValue(answer(false))
   const failed = expect(servicesUp(() => false)).rejects.toThrow("did not start")

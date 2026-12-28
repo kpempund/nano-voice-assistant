@@ -6,7 +6,7 @@
 import numpy as np
 from fastapi.testclient import TestClient
 
-from serve import create_app
+from serve import create_app, model_folder
 
 
 class FakeModel:
@@ -63,3 +63,19 @@ def test_rejects_a_voice_the_model_does_not_have():
 def test_health():
     reply = client(FakeModel(np.zeros(1))).get("/health")
     assert reply.json() == {"ok": True, "service": "wayu-tts"}
+
+
+def test_the_model_is_downloaded_only_when_it_is_not_there():
+    asked = []
+
+    def download(_repo, revision, local_files_only=False):
+        asked.append(local_files_only)
+        if local_files_only and not there:
+            raise FileNotFoundError  # what huggingface_hub's own error derives from
+        return "folder"
+
+    there = True
+    assert model_folder(download) == "folder" and asked == [True]
+    asked.clear()
+    there = False
+    assert model_folder(download) == "folder" and asked == [True, False]

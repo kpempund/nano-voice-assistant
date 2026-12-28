@@ -5,6 +5,7 @@ import { SettingsDraftProvider } from "@/components/settings/useSettingsDraft"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopBridge } from "@/desktop/DesktopBridge"
+import { LocalVoice } from "@/desktop/LocalVoice"
 import ConnectionsPage from "@/pages/ConnectionsPage"
 import HistoryPage from "@/pages/HistoryPage"
 import MainPage from "@/pages/MainPage"
@@ -22,6 +23,7 @@ export default function App() {
           <SettingsDraftProvider>
             <NanoSessionRoot>
               <DesktopBridge />
+              <LocalVoice />
               <div className="hud">
                 <Header />
                 <Routes>

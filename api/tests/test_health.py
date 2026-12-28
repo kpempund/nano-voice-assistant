@@ -121,3 +121,13 @@ def test_health_google_hang_reports_unreachable(settings, hanging_server):
     google = body["components"]["google"]
     assert google["ok"] is False
     assert google["detail"].startswith("workspace-mcp unreachable")
+
+
+def test_the_local_voice_counts_only_while_it_is_used(settings):
+    from dataclasses import replace
+
+    app = create_app(replace(settings, wayu_url=f"http://127.0.0.1:{_unused_port()}"))
+    client = TestClient(app)
+    assert "voice" not in client.get("/health").json()["components"]
+    client.put("/settings", json={"tts_provider": "wayu"})
+    assert client.get("/health").json()["components"]["voice"]["ok"] is False

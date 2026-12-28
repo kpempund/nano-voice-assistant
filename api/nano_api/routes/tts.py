@@ -20,8 +20,8 @@ PAXA_MODEL = "paxa-tts-flash-v2"
 _VOICES = {"paxa": PAXA_VOICES, "wayu": WAYU_VOICES}
 _UNREACHABLE = {
     "paxa": "Cannot reach Paxa",
-    "wayu": "Wayu is not running. Start it with: "
-    "docker compose --env-file .env -f infra/docker-compose.yml up -d wayu-tts",
+    "wayu": "Wayu is not ready. The Nano app starts it when you choose it, which takes about half "
+    "a minute. With Docker, start it first (see README).",
 }
 
 

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 
 from nano_api.config import ApiSettings
 from nano_api.google import GoogleConnection
-from nano_api.health import Check, check_agent, check_asr, check_livekit, gather_health
+from nano_api.health import Check, check_agent, check_asr, check_http, check_livekit, gather_health
 
 router = APIRouter()
 
@@ -32,4 +32,7 @@ async def get_health(request: Request) -> dict[str, Any]:
             "asr": lambda: check_asr(settings.asr_ws_url),
             "google": _check_google,
         }
+        # Only while Nano speaks with it: otherwise it is not meant to run.
+        if request.app.state.settings_store.get_all()["tts_provider"] == "wayu":
+            checks["voice"] = lambda: check_http(f"{settings.wayu_url.rstrip('/')}/health")
     return await gather_health(checks, timeout_s=2.0)

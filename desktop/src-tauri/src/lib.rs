@@ -10,6 +10,7 @@ mod supervisor;
 mod tray;
 
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -37,8 +38,35 @@ const APP_ORIGIN: &str = "http://tauri.localhost";
 const DEV_ORIGIN: &str = "http://localhost:5173";
 const HIDDEN_FLAG: &str = "--hidden";
 
-/// Kept so that Quit can stop the services and a command can later turn one on or off.
-struct Services(Mutex<Option<Supervisor>>);
+/// Kept so that Quit can stop the services and the page can turn the local voice on or off.
+#[derive(Default)]
+struct Services {
+    supervisor: Mutex<Option<Supervisor>>,
+    /// Also what the page asked for before the services were started.
+    local_voice: AtomicBool,
+}
+
+impl Services {
+    fn set(&self, supervisor: Supervisor) {
+        if let Ok(mut current) = self.supervisor.lock() {
+            supervisor.want(
+                services::LOCAL_VOICE,
+                self.local_voice.load(Ordering::SeqCst),
+            );
+            *current = Some(supervisor);
+        }
+    }
+}
+
+#[tauri::command]
+fn use_local_voice(on: bool, services: tauri::State<Services>) {
+    if let Ok(supervisor) = services.supervisor.lock() {
+        services.local_voice.store(on, Ordering::SeqCst);
+        if let Some(supervisor) = supervisor.as_ref() {
+            supervisor.want(services::LOCAL_VOICE, on);
+        }
+    }
+}
 
 pub fn run() {
     let home = match Home::find() {
@@ -70,7 +98,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             hotkey::set_hotkey,
             popup::popup_layout,
-            popup::popup_hide
+            popup::popup_hide,
+            use_local_voice
         ])
         .setup(move |app| {
             let args: Vec<String> = std::env::args().collect();
@@ -78,15 +107,13 @@ pub fn run() {
             popup::build(app)?;
             tray::build(app.handle())?;
             // After the tray, which shows what goes wrong.
-            app.manage(Services(Mutex::new(None)));
+            app.manage(Services::default());
             let handle = app.handle().clone();
             // Aside, because it may wait for Docker and for an answer.
             thread::spawn(move || {
                 let in_docker = !replace_containers();
                 let supervisor = start_services(&handle, &home, in_docker);
-                if let Ok(mut services) = handle.state::<Services>().0.lock() {
-                    *services = Some(supervisor);
-                }
+                handle.state::<Services>().set(supervisor);
                 if !in_docker {
                     follow_network(&handle);
                 }
@@ -111,7 +138,7 @@ pub fn run() {
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 let services = app.try_state::<Services>();
-                if let Some(supervisor) = services.and_then(|s| s.0.lock().ok()?.take()) {
+                if let Some(supervisor) = services.and_then(|s| s.supervisor.lock().ok()?.take()) {
                     supervisor.stop();
                 }
             }
@@ -153,7 +180,7 @@ fn follow_network(app: &AppHandle) {
             continue;
         }
         let services = app.state::<Services>();
-        let Ok(services) = services.0.lock() else {
+        let Ok(services) = services.supervisor.lock() else {
             return;
         };
         let Some(supervisor) = services.as_ref() else {

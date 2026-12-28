@@ -1,0 +1,38 @@
+[project]
+name = "nano-wayu-tts"
+version = "0.1.0"
+description = "The Wayu voice as a Windows program"
+requires-python = ">=3.12,<3.13"
+# The same versions as in the Dockerfile.
+dependencies = [
+    "en-core-web-sm",
+    "fastapi>=0.115.0",
+    "huggingface-hub",
+    "kokoro==0.9.4",
+    "misaki[en]==0.9.4",
+    "numpy==2.2.2",
+    "pythainlp==5.4.1",
+    "soundfile",
+    "tltk==1.16",
+    "torch==2.6.0",
+    "transformers==4.57.3",
+    "uvicorn>=0.30.0",
+    "wayu-tts",
+]
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'win32'"]
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch" }
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+wayu-tts = { git = "https://github.com/wayu-research/wayu-tts-inference", rev = "07ab898d516649313926f0b843b809a962f993ad" }

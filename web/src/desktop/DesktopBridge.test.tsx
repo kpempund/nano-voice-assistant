@@ -16,6 +16,8 @@ const bus = vi.hoisted(() => {
 const call = vi.hoisted(() => vi.fn())
 const emitTo = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ error: vi.fn() }))
+type Query = { state: { status: string } }
+const queryClient = vi.hoisted(() => ({ refetchQueries: vi.fn((_filters: { predicate: (q: Query) => boolean }) => {}) }))
 let desktop = true
 let nano: Record<string, unknown>
 let settings: { data?: { ptt_key: string }; isError?: boolean }
@@ -23,6 +25,7 @@ let settings: { data?: { ptt_key: string }; isError?: boolean }
 vi.mock("@/desktop/tauri", () => ({ isDesktop: () => desktop, call, emitTo, listen: bus.listen }))
 vi.mock("@livekit/components-react", () => ({ useTrackVolume: () => 0.4 }))
 vi.mock("@/session/NanoSessionProvider", () => ({ useNano: () => nano }))
+vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => queryClient }))
 vi.mock("@/api/queries", () => ({ useSettings: () => settings }))
 vi.mock("sonner", () => ({ toast }))
 
@@ -112,6 +115,20 @@ test("a key that cannot be registered is reported", async () => {
   render(<DesktopBridge />)
   await act(async () => {})
   expect(toast.error).toHaveBeenCalledWith("Alt+KeyN is already used by another program", { id: "nano-hotkey" })
+})
+
+test("what failed while the services started is asked again once Nano is ready", () => {
+  const ready = nano
+  nano = { ...nano, status: "connecting", agentIdentity: undefined }
+  const { rerender } = render(<DesktopBridge />)
+  expect(queryClient.refetchQueries).not.toHaveBeenCalled()
+  nano = ready
+  rerender(<DesktopBridge />)
+  rerender(<DesktopBridge />)
+  expect(queryClient.refetchQueries).toHaveBeenCalledOnce()
+  const { predicate } = queryClient.refetchQueries.mock.calls[0][0]
+  expect(predicate({ state: { status: "error" } })).toBe(true)
+  expect(predicate({ state: { status: "success" } })).toBe(false)
 })
 
 test("in a browser it does nothing", () => {

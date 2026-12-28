@@ -9,10 +9,14 @@ use crate::supervisor::Service;
 const LIVEKIT: u16 = 7880;
 const ASR: u16 = 8000;
 const GOOGLE: u16 = 8001;
+const WAYU: u16 = 8002;
 const API: u16 = 8080;
 const AGENT: u16 = 8081;
 const HOST_STATS: u16 = 8090;
 const PC_CONTROL: u16 = 8091;
+
+/// Runs only while it is the voice that Nano uses, or that Settings shows.
+pub const LOCAL_VOICE: &str = "wayu-tts";
 
 /// What Nano starts. With `in_docker`, only what never runs in a container.
 pub fn services(home: &Home, in_docker: bool) -> Vec<Service> {
@@ -21,7 +25,8 @@ pub fn services(home: &Home, in_docker: bool) -> Vec<Service> {
         services.extend(instead_of_docker(home));
     }
     for service in &services {
-        if !service.program.is_file() {
+        // An optional service says so when it is started.
+        if !service.on_demand && !service.program.is_file() {
             log::error(format!(
                 "{} is not installed: run infra\\setup-native.ps1 in {}",
                 service.name,
@@ -52,6 +57,7 @@ fn beside_docker(home: &Home) -> Vec<Service> {
             env: python_env([("NANO_DATA_HOME", text(&home.data))]),
             port: PC_CONTROL,
             needs: Vec::new(),
+            on_demand: false,
         });
     } else {
         log::error("pc-control not started: no NANO_PC_TOKEN in .env");
@@ -64,6 +70,7 @@ fn beside_docker(home: &Home) -> Vec<Service> {
         env: python_env([]),
         port: HOST_STATS,
         needs: Vec::new(),
+        on_demand: false,
     });
     services
 }
@@ -94,6 +101,7 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         env: Vec::new(),
         port: LIVEKIT,
         needs: Vec::new(),
+        on_demand: false,
     };
     let asr = Service {
         name: "asr",
@@ -105,6 +113,7 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         env: Vec::new(),
         port: ASR,
         needs: Vec::new(),
+        on_demand: false,
     };
     let workspace = home.code.join("services/workspace-mcp");
     let secret = value(
@@ -136,6 +145,7 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         ]),
         port: GOOGLE,
         needs: Vec::new(),
+        on_demand: false,
     };
     let api_code = home.code.join("api");
     let api = Service {
@@ -160,6 +170,7 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         ]),
         port: API,
         needs: Vec::new(),
+        on_demand: false,
     };
     let agent_code = home.code.join("agent");
     let mut agent_env: Vec<(String, String)> = set.into_iter().collect();
@@ -169,7 +180,7 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         ("LIVEKIT_API_KEY", "devkey".into()), // as in infra/livekit.yaml
         ("LIVEKIT_API_SECRET", "secret".into()),
         ("ASR_WS_URL", asr_url),
-        ("WAYU_URL", "http://127.0.0.1:8002".into()),
+        ("WAYU_URL", format!("http://127.0.0.1:{WAYU}")),
         ("WORKSPACE_MCP_URL", google_url),
         ("API_URL", format!("http://127.0.0.1:{API}")),
         ("NANO_PC_URL", format!("http://127.0.0.1:{PC_CONTROL}/mcp")),
@@ -184,8 +195,27 @@ fn instead_of_docker(home: &Home) -> Vec<Service> {
         env: agent_env,
         port: AGENT,
         needs: vec![LIVEKIT, API],
+        on_demand: false,
     };
-    vec![livekit, asr, workspace_mcp, api, agent]
+    let wayu_code = home.code.join("services/wayu-tts");
+    let wayu = Service {
+        name: LOCAL_VOICE,
+        program: wayu_code.join(".venv/Scripts/python.exe"),
+        args: words("serve.py"),
+        cwd: wayu_code,
+        env: python_env([
+            ("WAYU_VOICE", "f_young_warm".into()),
+            ("WAYU_SPEED", "1.0".into()),
+            ("WAYU_PAUSE", "0".into()),
+            ("WAYU_SEED", "0".into()),
+            ("HF_HOME", text(&data.join("models/.hf"))),
+        ]),
+        port: WAYU,
+        needs: Vec::new(),
+        // It takes 2 GB of RAM and 0.7 GB on the GPU.
+        on_demand: true,
+    };
+    vec![livekit, asr, workspace_mcp, api, agent, wayu]
 }
 
 fn python_env<const N: usize>(more: [(&str, String); N]) -> Vec<(String, String)> {
@@ -267,8 +297,18 @@ mod tests {
                 ("workspace-mcp", 8001, none),
                 ("api", 8080, none),
                 ("agent", 8081, &[7880, 8080]),
+                ("wayu-tts", 8002, none),
             ]
         );
+        let on_demand: Vec<_> = services.iter().filter(|s| s.on_demand).collect();
+        assert_eq!(on_demand.len(), 1);
+        assert_eq!(on_demand[0].name, LOCAL_VOICE);
+        let env = env_of(on_demand[0]);
+        assert_eq!(
+            (env["WAYU_VOICE"], env["WAYU_SPEED"]),
+            ("f_young_warm", "1.0")
+        );
+        assert_eq!((env["WAYU_PAUSE"], env["WAYU_SEED"]), ("0", "0"));
     }
 
     #[test]

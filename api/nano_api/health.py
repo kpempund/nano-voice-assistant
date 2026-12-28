@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect as ws_connect
 Check = Callable[[], Awaitable[tuple[bool, str]]]
 
 
-async def _check_http(url: str, *, require_body: str | None = None) -> tuple[bool, str]:
+async def check_http(url: str, *, require_body: str | None = None) -> tuple[bool, str]:
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             resp = await client.get(url)
@@ -28,11 +28,11 @@ async def _check_http(url: str, *, require_body: str | None = None) -> tuple[boo
 
 
 async def check_livekit(url: str) -> tuple[bool, str]:
-    return await _check_http(url, require_body="OK")
+    return await check_http(url, require_body="OK")
 
 
 async def check_agent(url: str) -> tuple[bool, str]:
-    return await _check_http(url)
+    return await check_http(url)
 
 
 async def check_asr(ws_url: str) -> tuple[bool, str]:
