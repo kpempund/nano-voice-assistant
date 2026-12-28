@@ -57,6 +57,11 @@ export function useNano(): NanoContextValue {
   return v
 }
 
+/** For pages that also work without a session. */
+export function useMaybeNano(): NanoContextValue | null {
+  return useContext(NanoContext)
+}
+
 export function NanoSessionRoot({ children }: { children: ReactNode }) {
   const [connectionId, setConnectionId] = useState(0)
   // One automatic fresh-room retry per failure episode (e.g. a cold agent that missed the first room).

@@ -136,15 +136,21 @@ test("connections and history render", async ({ page, request }) => {
 test("settings round trip", async ({ page }) => {
   await page.goto("/settings")
   const sw = page.getByRole("switch", { name: /latency overlay/i })
+  const save = page.getByRole("button", { name: "Save" })
   await expect(sw).toBeVisible()
-  const initial = await sw.getAttribute("aria-checked")
-  await sw.click()
-  const flipped = initial === "true" ? "false" : "true"
-  await expect(sw).toHaveAttribute("aria-checked", flipped)
-  await page.reload()
-  await expect(page.getByRole("switch", { name: /latency overlay/i })).toHaveAttribute("aria-checked", flipped)
-  await page.getByRole("switch", { name: /latency overlay/i }).click()
-  await expect(page.getByRole("switch", { name: /latency overlay/i })).toHaveAttribute("aria-checked", initial ?? "true")
-  await page.reload()
-  await expect(page.getByRole("switch", { name: /latency overlay/i })).toHaveAttribute("aria-checked", initial ?? "true")
+  const initial = (await sw.getAttribute("aria-checked")) ?? "true"
+
+  /** Flip, save, and check that a reload shows it. */
+  const flip = async (to: string) => {
+    await sw.click()
+    await expect(sw).toHaveAttribute("aria-checked", to)
+    const put = page.waitForResponse((r) => r.url().endsWith("/settings") && r.request().method() === "PUT")
+    await save.click()
+    expect((await put).ok()).toBe(true)
+    await expect(save).toBeDisabled()
+    await page.reload()
+    await expect(sw).toHaveAttribute("aria-checked", to)
+  }
+  await flip(initial === "true" ? "false" : "true")
+  await flip(initial)
 })

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import SettingsPage from "./SettingsPage"
 import { ApiError } from "@/api/client"
@@ -8,15 +8,20 @@ import { parseCombo } from "@/ptt/keys"
 
 type Q = { data?: unknown; error: unknown }
 let settings: Q
-const LLM = { particle: "ครับ", tts_provider: "paxa", llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
+const LLM = { stt_provider: "typhoon", stt_boost: [], particle: "ครับ", tts_provider: "paxa", llm_provider: "openai", openai_model: "gpt-6-luna", claude_model: "claude-haiku-5-5", efforts: { "gpt-6-luna": "none", "claude-haiku-5-5": "high" } }
 const update = vi.fn()
+const rpc = vi.fn()
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+let nano: unknown
 let updateError: unknown = null
 const setActive = vi.fn()
 
 vi.mock("@/api/queries", () => ({
   useSettings: () => settings,
-  useUpdateSettings: () => ({ mutate: update, isPending: false, error: updateError }),
+  useUpdateSettings: () => ({ mutateAsync: update, isPending: false, error: updateError }),
 }))
+vi.mock("sonner", () => ({ toast }))
+vi.mock("@/session/NanoSessionProvider", () => ({ useMaybeNano: () => nano }))
 vi.mock("@livekit/components-react", () => ({
   useMaybeSessionContext: () => undefined,
   useMediaDeviceSelect: () => ({
@@ -28,38 +33,108 @@ vi.mock("@livekit/components-react", () => ({
 }))
 
 beforeEach(() => {
+  nano = { status: "connected", agentIdentity: "agent", rpc }
+  update.mockResolvedValue({})
+  rpc.mockResolvedValue("ok")
+  // jsdom lacks what the Radix select uses to open
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.scrollIntoView ??= () => {}
   settings = { data: { ptt_key: "Space", latency_overlay: false, display_name: "Kim", ...LLM }, error: null }
 })
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   update.mockReset()
+  rpc.mockReset()
+  toast.success.mockReset()
+  toast.error.mockReset()
   updateError = null
   setActive.mockReset()
   window.localStorage.clear()
 })
 
-test("renders selects, persona and note", () => {
+const saveButton = () => screen.getByRole("button", { name: "Save" })
+
+async function pick(field: string, option: string | RegExp) {
+  const user = userEvent.setup()
+  screen.getByRole("combobox", { name: field }).focus()
+  await user.keyboard("{Enter}")
+  await user.click(screen.getByRole("option", { name: option }))
+}
+
+/** What one Save sends after the change made by `edit`. */
+async function saved(edit: () => unknown) {
+  render(<SettingsPage />)
+  await edit()
+  await userEvent.setup().click(saveButton())
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+  return update.mock.calls[0][0]
+}
+
+test("renders selects and persona", () => {
   render(<SettingsPage />)
   expect(screen.getByText("Microphone")).toBeInTheDocument()
   expect(screen.getByText("Speaker")).toBeInTheDocument()
   expect(screen.getByText("Nano (นาโน)")).toBeInTheDocument()
   expect(screen.getByText("kaprao")).toBeInTheDocument()
   expect(screen.getByRole("combobox", { name: "Particle" })).toHaveTextContent("ครับ")
-  expect(screen.getByText("Used from the next session")).toBeInTheDocument()
+  expect(screen.getByRole("combobox", { name: "Engine" })).toHaveTextContent("Typhoon")
+  expect(saveButton()).toBeDisabled()
+  expect(screen.getByText("All changes saved")).toBeInTheDocument()
 })
 
-test("captured combo is saved formatted", () => {
+test("nothing is sent until Save, then one request and apply_settings", async () => {
   render(<SettingsPage />)
-  const field = screen.getByPlaceholderText("Press a key combination…")
-  fireEvent.keyDown(field, { code: "KeyT", ctrlKey: true })
-  expect(update).toHaveBeenCalledWith({ ptt_key: "Ctrl+KeyT" })
-})
-
-test("modifier-only press is ignored", () => {
-  render(<SettingsPage />)
-  fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code: "ControlLeft", ctrlKey: true })
+  const user = userEvent.setup()
+  await pick("Particle", /ค่ะ/)
+  await user.click(screen.getByRole("switch", { name: "Latency overlay" }))
   expect(update).not.toHaveBeenCalled()
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
+  await user.click(saveButton())
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved and in use now."))
+  expect(update.mock.calls).toEqual([[{ particle: "ค่ะ", latency_overlay: true }]])
+  expect(rpc).toHaveBeenCalledWith("apply_settings", "", 5000)
+  expect(saveButton()).toBeDisabled()
+})
+
+test("Save is disabled after a change is put back", async () => {
+  render(<SettingsPage />)
+  const user = userEvent.setup()
+  const toggle = screen.getByRole("switch", { name: "Latency overlay" })
+  await user.click(toggle)
+  expect(saveButton()).toBeEnabled()
+  await user.click(toggle)
+  expect(saveButton()).toBeDisabled()
+})
+
+test("a display name over 40 characters cannot be saved", async () => {
+  render(<SettingsPage />)
+  const user = userEvent.setup()
+  await user.type(screen.getByLabelText("Display name"), "x".repeat(41))
+  expect(saveButton()).toBeDisabled()
+  expect(screen.getByRole("alert")).toHaveTextContent("40")
+})
+
+test("the display name is trimmed when saved", async () => {
+  expect(
+    await saved(async () => {
+      const input = screen.getByLabelText("Display name")
+      const user = userEvent.setup()
+      await user.clear(input)
+      await user.type(input, "Pim Jai ")
+    }),
+  ).toEqual({ display_name: "Pim Jai" })
+})
+
+test("a captured key combination is saved formatted", async () => {
+  const field = () => screen.getByPlaceholderText("Press a key combination…")
+  expect(await saved(() => fireEvent.keyDown(field(), { code: "KeyT", ctrlKey: true }))).toEqual({ ptt_key: "Ctrl+KeyT" })
+})
+
+test.each(["ControlLeft", "Escape"])("%s in the capture field changes nothing", (code) => {
+  render(<SettingsPage />)
+  fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code, ctrlKey: code === "ControlLeft" })
+  expect(saveButton()).toBeDisabled()
 })
 
 test("pressing the current combo in the capture field does not start a turn", () => {
@@ -77,33 +152,6 @@ test("pressing the current combo in the capture field does not start a turn", ()
   )
   fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code: "Space" })
   expect(press).not.toHaveBeenCalled()
-  expect(update).toHaveBeenCalledWith({ ptt_key: "Space" })
-})
-
-test("display name over 40 chars is not sent", async () => {
-  const user = userEvent.setup()
-  render(<SettingsPage />)
-  const input = screen.getByLabelText("Display name")
-  await user.clear(input)
-  await user.type(input, "x".repeat(41))
-  await user.keyboard("{Enter}")
-  expect(update).not.toHaveBeenCalled()
-  expect(screen.getByRole("alert")).toHaveTextContent("40")
-})
-
-test("display name saved on enter", async () => {
-  const user = userEvent.setup()
-  render(<SettingsPage />)
-  const input = screen.getByLabelText("Display name")
-  await user.clear(input)
-  await user.type(input, "Pim{Enter}")
-  expect(update).toHaveBeenCalledWith({ display_name: "Pim" }, expect.anything())
-})
-
-test("latency switch saves", async () => {
-  render(<SettingsPage />)
-  await userEvent.setup().click(screen.getByRole("switch", { name: "Latency overlay" }))
-  expect(update).toHaveBeenCalledWith({ latency_overlay: true })
 })
 
 test("api error shows message", () => {
@@ -113,26 +161,31 @@ test("api error shows message", () => {
   expect(screen.getByText(/network error/)).toBeInTheDocument()
 })
 
-test("escape in the capture field does not save", () => {
-  render(<SettingsPage />)
-  fireEvent.keyDown(screen.getByPlaceholderText("Press a key combination…"), { code: "Escape" })
-  expect(update).not.toHaveBeenCalled()
-})
-
-test("enter then blur sends the display name once", async () => {
-  const user = userEvent.setup()
-  render(<SettingsPage />)
-  const input = screen.getByLabelText("Display name")
-  await user.clear(input)
-  await user.type(input, "Pim{Enter}")
-  await user.tab()
-  expect(update).toHaveBeenCalledTimes(1)
-})
-
-test("a failed update shows an error", () => {
+test("a failed save keeps the draft and does not call the agent", async () => {
+  update.mockRejectedValue(new ApiError(500, "save failed"))
   updateError = new ApiError(500, "save failed")
-  render(<SettingsPage />)
-  expect(screen.getAllByText(/save failed/).length).toBeGreaterThan(0)
+  await saved(() => userEvent.setup().click(screen.getByRole("switch", { name: "Latency overlay" })))
+  expect(screen.getByText(/save failed/)).toBeInTheDocument()
+  expect(saveButton()).toBeEnabled()
+  expect(rpc).not.toHaveBeenCalled()
+})
+
+const toggleLatency = () => userEvent.setup().click(screen.getByRole("switch", { name: "Latency overlay" }))
+
+test.each([
+  ["a reply is under way", () => rpc.mockResolvedValue("later"), "Saved. Nano switches after this reply."],
+  ["Nano is not connected", () => (nano = { status: "idle-disconnected", rpc }), "Saved. Nano uses it when it connects."],
+  ["the agent has not joined", () => (nano = { status: "connected", rpc }), "Saved. Nano uses it when it connects."],
+])("the message says so when %s", async (_name, arrange, message) => {
+  arrange()
+  await saved(toggleLatency)
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(message))
+})
+
+test("an agent that does not answer is reported", async () => {
+  rpc.mockRejectedValue(new Error("timeout"))
+  await saved(toggleLatency)
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Saved, but Nano didn't take it. Press New session."))
 })
 
 test("the model list follows the provider", () => {
@@ -152,45 +205,22 @@ test.each([
   ["Model", "Opus 5.6 (slowest)", { claude_model: "claude-opus-5-6" }],
   ["Effort", "Medium", { efforts: { "claude-haiku-5-5": "medium" } }],
 ])("choosing a %s saves it", async (field, option, patch) => {
-  // jsdom lacks what the Radix select uses to open
-  Element.prototype.hasPointerCapture ??= () => false
-  Element.prototype.scrollIntoView ??= () => {}
   settings = { data: { ...(settings.data as object), llm_provider: "claude_code" }, error: null }
-  render(<SettingsPage />)
-  screen.getByRole("combobox", { name: field }).focus()
-  const user = userEvent.setup()
-  await user.keyboard("{Enter}")
-  await user.click(screen.getByRole("option", { name: option }))
-  expect(update).toHaveBeenCalledWith(patch)
+  expect(await saved(() => pick(field, option))).toEqual(patch)
 })
 
-test("the persona shows the voice of the chosen engine", () => {
-  settings = { data: { ...(settings.data as object), tts_provider: "wayu" }, error: null }
+test("the persona shows the voice of the chosen engine", async () => {
   render(<SettingsPage />)
-  expect(screen.getByRole("combobox", { name: "Voice engine" })).toHaveTextContent("Wayu")
+  await pick("Voice engine", /Wayu/)
   expect(screen.getByText("f_young_warm")).toBeInTheDocument()
 })
 
-test("choosing a voice engine saves it", async () => {
-  Element.prototype.hasPointerCapture ??= () => false
-  Element.prototype.scrollIntoView ??= () => {}
-  render(<SettingsPage />)
-  screen.getByRole("combobox", { name: "Voice engine" }).focus()
-  const user = userEvent.setup()
-  await user.keyboard("{Enter}")
-  await user.click(screen.getByRole("option", { name: /Wayu/ }))
-  expect(update).toHaveBeenCalledWith({ tts_provider: "wayu" })
-})
-
-test("choosing the polite particle saves it", async () => {
-  Element.prototype.hasPointerCapture ??= () => false
-  Element.prototype.scrollIntoView ??= () => {}
-  render(<SettingsPage />)
-  const field = screen.getByRole("combobox", { name: "Particle" })
-  expect(field).toHaveTextContent("ครับ")
-  field.focus()
-  const user = userEvent.setup()
-  await user.keyboard("{Enter}")
-  await user.click(screen.getByRole("option", { name: /ค่ะ/ }))
-  expect(update).toHaveBeenCalledWith({ particle: "ค่ะ" })
+test("boost words show only for PoopeyASR, one per line", async () => {
+  expect(
+    await saved(async () => {
+      expect(screen.queryByLabelText("Boost words")).not.toBeInTheDocument()
+      await pick("Engine", /PoopeyASR/)
+      await userEvent.setup().type(screen.getByLabelText("Boost words"), " ภูมิ {Enter}{Enter} spotify {Enter}")
+    }),
+  ).toEqual({ stt_provider: "poopeyasr", stt_boost: ["ภูมิ", "spotify"] })
 })

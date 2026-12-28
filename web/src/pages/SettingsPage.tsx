@@ -1,47 +1,89 @@
+import { useState } from "react"
+import { toast } from "sonner"
 import { useSettings, useUpdateSettings } from "@/api/queries"
+import type { Settings } from "@/api/types"
 import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { DevicesCard } from "@/components/settings/DevicesCard"
 import { DisplayNameField } from "@/components/settings/DisplayNameField"
+import { draftError, editDraft, withDraft } from "@/components/settings/draft"
 import { ModelCard } from "@/components/settings/ModelCard"
 import { ParticleField } from "@/components/settings/ParticleField"
 import { PttKeyField } from "@/components/settings/PttKeyField"
+import { SpeechCard } from "@/components/settings/SpeechCard"
 import { VOICE_ENGINES, VoiceCard } from "@/components/settings/VoiceCard"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { useMaybeNano } from "@/session/NanoSessionProvider"
 
 export default function SettingsPage() {
   const { data, error } = useSettings()
   const update = useUpdateSettings()
+  const nano = useMaybeNano()
+  const [draft, setDraft] = useState<Partial<Settings>>({})
+  const settings = data ? withDraft(data, draft) : undefined
+  const change = (patch: Partial<Settings>) => data && setDraft((d) => editDraft(data, d, patch))
+  const invalid = draftError(draft)
+  const dirty = Object.keys(draft).length > 0
   const persona = [
     ["Name", "Nano (นาโน)"],
-    ["Voice", VOICE_ENGINES[data?.tts_provider ?? "paxa"].voice],
+    ["Voice", VOICE_ENGINES[settings?.tts_provider ?? "paxa"].voice],
   ]
+
+  /** Tell the running agent; without one, it reads the settings when it joins. */
+  const apply = async () => {
+    if (nano?.status !== "connected" || !nano.agentIdentity) {
+      toast.success("Saved. Nano uses it when it connects.")
+      return
+    }
+    try {
+      const outcome = await nano.rpc("apply_settings", "", 5000)
+      toast.success(outcome === "later" ? "Saved. Nano switches after this reply." : "Saved and in use now.")
+    } catch {
+      toast.error("Saved, but Nano didn't take it. Press New session.")
+    }
+  }
+
+  const save = async () => {
+    const sent = draft
+    let saved: Settings
+    try {
+      saved = await update.mutateAsync(
+        sent.display_name === undefined ? sent : { ...sent, display_name: sent.display_name.trim() },
+      )
+    } catch {
+      return // the draft stays, and the error shows by the button
+    }
+    // keep only what was changed while the save was under way
+    setDraft((d) => (d === sent ? {} : editDraft(saved, d, {})))
+    await apply()
+  }
 
   return (
     <main className="mx-auto w-full max-w-3xl space-y-4 p-6">
       <h1 className="text-xl font-semibold">Settings</h1>
       <DevicesCard />
       {error ? <ApiErrorNotice error={error} /> : null}
-      {data ? <ModelCard settings={data} /> : null}
-      {data ? <VoiceCard settings={data} /> : null}
-      {data ? (
+      {settings ? <SpeechCard settings={settings} onChange={change} /> : null}
+      {settings ? <ModelCard settings={settings} onChange={change} /> : null}
+      {settings ? <VoiceCard settings={settings} onChange={change} /> : null}
+      {settings ? (
         <Card>
           <CardHeader>
             <CardTitle>Preferences</CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
-            <PttKeyField value={data.ptt_key} />
+            <PttKeyField value={settings.ptt_key} onChange={(ptt_key) => change({ ptt_key })} />
             <div className="flex items-center justify-between">
               <Label htmlFor="latency-overlay">Latency overlay</Label>
               <Switch
                 id="latency-overlay"
-                checked={data.latency_overlay}
-                onCheckedChange={(on) => update.mutate({ latency_overlay: on })}
+                checked={settings.latency_overlay}
+                onCheckedChange={(latency_overlay) => change({ latency_overlay })}
               />
             </div>
-            {update.error ? <ApiErrorNotice error={update.error} /> : null}
-            <DisplayNameField key={data.display_name} value={data.display_name} />
+            <DisplayNameField value={settings.display_name} onChange={(display_name) => change({ display_name })} />
           </CardContent>
         </Card>
       ) : null}
@@ -58,9 +100,26 @@ export default function SettingsPage() {
               </div>
             ))}
           </dl>
-          {data ? <ParticleField value={data.particle} /> : null}
+          {settings ? <ParticleField value={settings.particle} onChange={(particle) => change({ particle })} /> : null}
         </CardContent>
       </Card>
+      {settings ? (
+        <div className="sticky bottom-3 z-10 space-y-2 rounded-lg border border-border bg-popover p-3 shadow-lg">
+          {update.error ? <ApiErrorNotice error={update.error} /> : null}
+          <div className="flex items-center justify-between gap-3">
+            {invalid ? (
+              <p role="alert" className="text-sm text-danger">
+                {invalid}
+              </p>
+            ) : (
+              <p className="text-sm text-muted-foreground">{dirty ? "Unsaved changes" : "All changes saved"}</p>
+            )}
+            <Button onClick={() => void save()} disabled={!dirty || !!invalid || update.isPending}>
+              Save
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </main>
   )
 }

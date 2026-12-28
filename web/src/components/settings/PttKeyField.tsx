@@ -1,13 +1,10 @@
 import { useState } from "react"
-import { useUpdateSettings } from "@/api/queries"
-import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { comboFromEvent, formatCombo, parseCombo } from "@/ptt/keys"
 
 /** A readOnly input counts as a text target, so the global PTT hook ignores keys pressed here. */
-export function PttKeyField({ value }: { value: string }) {
-  const update = useUpdateSettings()
+export function PttKeyField({ value, onChange }: { value: string; onChange: (combo: string) => void }) {
   const [error, setError] = useState<string | null>(null)
 
   return (
@@ -32,11 +29,10 @@ export function PttKeyField({ value }: { value: string }) {
             return
           }
           setError(null)
-          update.mutate({ ptt_key: text })
+          onChange(text)
         }}
       />
       <p className="text-xs text-muted-foreground">Focus the field and press the combination you want.</p>
-      {update.error ? <ApiErrorNotice error={update.error} /> : null}
       {error ? (
         <p role="alert" className="text-sm text-danger">
           {error}

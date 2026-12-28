@@ -45,6 +45,9 @@ export interface Settings {
   efforts: Record<string, string>
   tts_provider: "paxa" | "wayu"
   particle: "ครับ" | "ค่ะ"
+  stt_provider: "typhoon" | "poopeyasr"
+  /** Words to listen for; only PoopeyASR uses them. */
+  stt_boost: string[]
 }
 
 export interface SessionSummary {

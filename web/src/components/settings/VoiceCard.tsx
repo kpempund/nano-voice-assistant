@@ -1,6 +1,4 @@
-import { useUpdateSettings } from "@/api/queries"
 import type { Settings } from "@/api/types"
-import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Choice } from "./ModelCard"
 
@@ -18,8 +16,7 @@ export const VOICE_ENGINES: Record<Settings["tts_provider"], { label: string; vo
   },
 }
 
-export function VoiceCard({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings()
+export function VoiceCard({ settings, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
 
   return (
     <Card>
@@ -32,12 +29,9 @@ export function VoiceCard({ settings }: { settings: Settings }) {
           label="Voice engine"
           value={settings.tts_provider}
           options={Object.entries(VOICE_ENGINES).map(([value, e]) => ({ value, label: e.label }))}
-          onChange={(value) => update.mutate({ tts_provider: value as Settings["tts_provider"] })}
+          onChange={(value) => onChange({ tts_provider: value as Settings["tts_provider"] })}
         />
-        <p className="text-xs text-muted-foreground">
-          {VOICE_ENGINES[settings.tts_provider].hint} Press New session to apply a change.
-        </p>
-        {update.error ? <ApiErrorNotice error={update.error} /> : null}
+        <p className="text-xs text-muted-foreground">{VOICE_ENGINES[settings.tts_provider].hint}</p>
       </CardContent>
     </Card>
   )

@@ -1,6 +1,4 @@
-import { useUpdateSettings } from "@/api/queries"
 import type { Settings } from "@/api/types"
-import { ApiErrorNotice } from "@/components/ApiErrorNotice"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -32,8 +30,7 @@ export function Choice(props: {
   )
 }
 
-export function ModelCard({ settings }: { settings: Settings }) {
-  const update = useUpdateSettings()
+export function ModelCard({ settings, onChange }: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
   const provider = PROVIDERS[settings.llm_provider]
   const model = settings[provider.modelKey]
   const efforts = provider.models.find((m) => m.value === model)?.efforts ?? []
@@ -49,24 +46,23 @@ export function ModelCard({ settings }: { settings: Settings }) {
           label="Provider"
           value={settings.llm_provider}
           options={Object.entries(PROVIDERS).map(([value, p]) => ({ value, label: p.label }))}
-          onChange={(value) => update.mutate({ llm_provider: value as Settings["llm_provider"] })}
+          onChange={(value) => onChange({ llm_provider: value as Settings["llm_provider"] })}
         />
         <Choice
           id="llm-model"
           label="Model"
           value={model}
           options={provider.models}
-          onChange={(value) => update.mutate({ [provider.modelKey]: value })}
+          onChange={(value) => onChange({ [provider.modelKey]: value })}
         />
         <Choice
           id="llm-effort"
           label="Effort"
           value={settings.efforts[model]}
           options={efforts}
-          onChange={(value) => update.mutate({ efforts: { [model]: value } })}
+          onChange={(value) => onChange({ efforts: { [model]: value } })}
         />
-        <p className="text-xs text-muted-foreground">Higher effort thinks longer before speaking and is remembered for each model. {provider.hint} Press New session to apply a change.</p>
-        {update.error ? <ApiErrorNotice error={update.error} /> : null}
+        <p className="text-xs text-muted-foreground">Higher effort thinks longer before speaking and is remembered for each model. {provider.hint}</p>
       </CardContent>
     </Card>
   )
