@@ -87,8 +87,8 @@ async def test_tools_empty_when_google_down(tmp_path):
     cfg = make_cfg("http://127.0.0.1:9/mcp")
     settings = Settings(openai_api_key="x", paxa_api_key="y", workspace_mcp_url=cfg.url)
     log = SessionLog(tmp_path, config={})
-    tools, gate, client, _ = await build_agent_tools(settings, cfg, events=UiEvents(sink), log=lambda: log)
-    own = ["change_file", "run_command"] if sys.platform == "win32" else []  # these need no Google
+    tools, gate, client, *_ = await build_agent_tools(settings, cfg, events=UiEvents(sink), log=lambda: log)
+    own = ["change_file", "run_command", "stop_command"] if sys.platform == "win32" else []  # these need no Google
     assert sorted(get_raw_function_info(t).name for t in tools) == sorted([
         "cancel_pending_action", "confirm_pending_action", *own,
     ])
@@ -115,13 +115,13 @@ async def test_pc_control_works_without_google_and_mail_marks_the_turn(tmp_path,
     cfg = make_cfg("http://127.0.0.1:9/mcp")
     log = SessionLog(tmp_path, config={})
     link = FakeLink()
-    tools, gate, _, tasks = await build_agent_tools(
+    tools, gate, _, tasks, _ = await build_agent_tools(
         Settings(openai_api_key="x", paxa_api_key="y"), cfg, events=UiEvents(sink), log=lambda: log,
         pc=link, taint=MailTaint())
     win = sys.platform == "win32"
     assert sorted(get_raw_function_info(t).name for t in tools) == [
         "cancel_pending_action", *(["change_file"] if win else []), "confirm_pending_action", "pc_quick",
-        *(["run_command"] if win else []),
+        *(["run_command", "stop_command"] if win else []),
     ]
     assert tasks is None
     action = gate.propose(server="pc", tool="media", args={"command": "pause"}, summary_th="", details={})
@@ -147,7 +147,7 @@ async def test_tasks_are_offered_with_a_claude_sign_in(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "x")
     link, spoken = FakeLink(), []
     log = SessionLog(tmp_path, config={})
-    tools, gate, _, tasks = await build_agent_tools(
+    tools, gate, _, tasks, _ = await build_agent_tools(
         Settings(openai_api_key="x", paxa_api_key="y"), make_cfg("http://127.0.0.1:9/mcp"), events=UiEvents(sink),
         log=lambda: log, pc=link, say=lambda t: None, speak=lambda t, still, heard: spoken.append((t, still())))
     assert "pc_task" in [get_raw_function_info(t).name for t in tools] and tasks is not None and not tasks.running

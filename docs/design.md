@@ -306,8 +306,9 @@ Full design: [2026-12-27-computer-use-design.md](superpowers/specs/2026-12-27-co
 
 ### 6.4 Commands and file changes (`agent/nano/pc/shell.py`, 2026-12-31)
 
-- **`run_command`** runs PowerShell 5.1 as the user, in their home folder, for at most 60 s. **`change_file`** creates, overwrites or edits one UTF-8 file. Offered on Windows with either LLM.
+- **`run_command`** runs PowerShell 5.1 as the user, in their home folder. **`change_file`** creates, overwrites or edits one UTF-8 file. Offered on Windows with either LLM.
 - **Every one asks first** (§7). The card shows the real command or text; the model's Thai description is only the headline. There is no undo.
+- **A long command goes on in the background:** Nano waits 15 s for every command. One still running then gets the task card of `pc_task` (which also keeps the idle timer from starting a new session), and Nano tells the result when nobody is talking. At most 30 minutes, one command at a time; a second one asks before it replaces the first. "หยุด", Stop, New session and closing Nano end it. Esc twice does not. `stop_command`, `stop_task` and the Stop button all end both a command and an app task.
 - A command does not see environment variables whose names look like secrets, but it can read any file the user can, `.env` included. The approval is the protection.
 - What a command printed is trimmed to 4,000 characters and treated as untrusted. The command itself is in the session log.
 

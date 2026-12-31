@@ -17,6 +17,7 @@ from nano.mcp.config import McpServerConfig
 from nano.mcp.schemas import call_args, model_schema
 from nano.mcp.shaping import is_auth_required, parse_email_items, parse_event_items, shape_result
 from nano.pc.ask import SERVER as PC_TASK
+from nano.pc.shell import RUN
 from nano.session_log import SessionLog
 from nano.ui_events import UiEvents
 
@@ -151,7 +152,7 @@ def _gate_tools(deps: ToolDeps) -> list[RawFunctionTool]:
         ctx.disallow_interruptions()
         outcome = await deps.gate.confirm(wanted(raw_arguments), decided_by="voice")
         if outcome.ok and outcome.action is not None and outcome.action.result:
-            if outcome.action.server == PC_TASK or outcome.action.tool == "pc_task":  # begun or allowed, not done
+            if outcome.action.server == PC_TASK or outcome.action.tool in ("pc_task", RUN):  # not done, or it says so itself
                 return outcome.action.result
             return f"{deps.polite(outcome.message_th)}\n{outcome.action.result}"
         return deps.polite(outcome.message_th)

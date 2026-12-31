@@ -45,7 +45,7 @@ export function TaskCard({ record, onStop }: { record: TaskRecord; onStop?: () =
     >
       <header>
         <span>{app}</span>
-        <span className="num">{live ? `${steps_done} ${steps_done === 1 ? "step" : "steps"}` : ENDS[state]}</span>
+        <span className="num">{!live ? ENDS[state] : steps_done > 0 ? `${steps_done} ${steps_done === 1 ? "step" : "steps"}` : null}</span>
       </header>
       <p>{goal}</p>
       {live ? (

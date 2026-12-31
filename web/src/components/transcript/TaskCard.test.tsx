@@ -39,6 +39,11 @@ test("a running task shows the app, the goal and the step", () => {
   expect(screen.getAllByText("เล่นเพลง")).toHaveLength(1)
 })
 
+test("a command has no steps to count", () => {
+  show("running", { steps: 0 })
+  expect(screen.getByRole("region", { name: "Task" })).not.toHaveTextContent("step")
+})
+
 test("one step is not plural", () => {
   show("running", { steps: 1 })
   expect(screen.getByText("1 step")).toBeInTheDocument()

@@ -41,7 +41,7 @@ from nano.pc.ask import Asker
 from nano.pc.link import PcLink
 from nano.pc.quick import MailTaint, PcDeps, build_pc_tools, make_pc_executor
 from nano.pc.shell import SERVER as SHELL
-from nano.pc.shell import ShellDeps, build_shell_tools, make_shell_executor
+from nano.pc.shell import Commands, ShellDeps, build_shell_tools, make_shell_executor
 from nano.pc.task import PcTasks
 from nano.pc.worker import claude_signed_in
 from nano.persona import build_instructions
@@ -145,9 +145,10 @@ async def build_agent_tools(
     since_release: Callable[[], int | None] = lambda: None,
     say: Callable[[str], None] = lambda instructions: None,
     speak: Callable[..., None] = lambda text, still, heard: None,
-) -> tuple[list[RawFunctionTool], Gate, McpClient, PcTasks | None]:
+) -> tuple[list[RawFunctionTool], Gate, McpClient, PcTasks | None, Callable[[], Awaitable[bool]]]:
     """Connect to workspace-mcp (down -> no Google tools) and build the gated tool set, with PC control if given.
-    PC tasks need a Claude sign-in: `say` and `speak` are how they reach the user (see Announcer)."""
+    PC tasks need a Claude sign-in: `say` and `speak` are how they reach the user (see Announcer).
+    The last item stops whatever works in the background."""
     client = McpClient(cfg)
     try:
         await client.connect()
@@ -161,23 +162,31 @@ async def build_agent_tools(
     tasks: PcTasks | None = None
     gate = Gate(route_executors(executors))
     deps.gate = gate
+    commands: Commands | None = None
+
+    async def stop_all() -> bool:
+        return any(await asyncio.gather(*(work.stop() for work in (commands, tasks) if work is not None)))
+
     taint = taint or MailTaint()
     deps.on_mail_read = taint.mark
     if sys.platform == "win32":  # in the container there is nothing of the user's to change
-        shell = ShellDeps(gate=gate, events=events, log=log, taint=taint, polite=polite)
+        commands = Commands(events, log=log, taint=taint, say=say)
+        shell = ShellDeps(
+            gate=gate, events=events, log=log, commands=commands, stop_all=stop_all, polite=polite)
         executors[SHELL] = make_shell_executor(shell)
         pc_tools += build_shell_tools(shell)
     if pc is not None:
         pc_deps = PcDeps(
-            link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release, polite=polite)
+            link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release, polite=polite,
+            stop_all=stop_all)
         executors["pc"] = make_pc_executor(pc_deps)
         if claude_signed_in():
             asker = Asker(gate, events, speak=lambda text, still, heard: speak(polite(text), still, heard))
             executors[PC_TASK] = asker.execute
             pc.on_ask = asker
-            pc_deps.tasks = PcTasks(pc, asker, events, log=log, say=lambda text: say(polite(text)))
-        pc_tools, tasks = pc_tools + build_pc_tools(pc_deps), pc_deps.tasks
-    return build_tools(deps) + pc_tools, gate, client, tasks
+            pc_deps.tasks = tasks = PcTasks(pc, asker, events, log=log, say=lambda text: say(polite(text)))
+        pc_tools += build_pc_tools(pc_deps)
+    return build_tools(deps) + pc_tools, gate, client, tasks, stop_all
 
 
 def stop_when_the_page_leaves(room, stop: Callable[[], Awaitable], spawn: Callable) -> None:
@@ -278,7 +287,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         spawn(pc.watch())
     announcer: Announcer | None = None  # needs the session, which needs the tools
 
-    tools, gate, mcp_client, tasks = await build_agent_tools(
+    tools, gate, mcp_client, tasks, stop_all = await build_agent_tools(
         s, cfg, events=events, log=lambda: current_log[0], polite=speak,
         pc=pc, taint=taint, since_release=lambda: timer.since("release"),
         say=lambda text: announcer.say(text),
@@ -367,7 +376,7 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     controller = TurnController(
         session, gate=gate, events=events, new_log=new_log, timer=timer,
         commit_timeout_s=COMMIT_TIMEOUT_S, stt_flush_s=STT_FLUSH_S, on_new_session=lambda: apply_user_choice(new_conversation=True), polite=speak,
-        stop_task=tasks.stop if tasks else None, on_apply_settings=apply_saved_settings,
+        stop_task=stop_all, on_apply_settings=apply_saved_settings,
     )
     announcer = Announcer(session, holding=lambda: controller.holding)
     stop_when_the_page_leaves(ctx.room, controller.stop_pc_task, spawn)

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -100,6 +100,7 @@ class PcDeps:
     since_release: Callable[[], int | None]  # ms since the talk key was let go
     polite: Callable[[str], str] = lambda text: text  # our fixed Thai lines, in the chosen particle
     tasks: PcTasks | None = None  # None: no Claude to do them
+    stop_all: Callable[[], Awaitable[bool]] | None = None  # also ends a running command
 
 
 def _text(args: dict, name: str, missing: str) -> str:
@@ -229,7 +230,7 @@ async def _begin(deps: PcDeps, app: PcApp, goal: str) -> str:
 
 async def _stop_task(deps: PcDeps) -> str:
     await deps.events.tool_call("pc_stop_task", "running")
-    stopped = await deps.tasks.stop()
+    stopped = await (deps.stop_all or deps.tasks.stop)()
     await deps.events.tool_call("pc_stop_task", "done")
     return deps.polite(STOPPED if stopped else NO_TASK)
 
