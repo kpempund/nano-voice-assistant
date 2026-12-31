@@ -36,6 +36,17 @@ test("approve sends decision", async () => {
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled()
 })
 
+test("a command is shown whole, with its line breaks", () => {
+  render(<ConfirmCard record={rec({}, "run_command", { command: "dir\nRemove-Item x" })} active onDecision={vi.fn()} />)
+  expect(screen.getByText("Run this command?")).toBeInTheDocument()
+  expect(screen.getByText((_, el) => el?.tagName === "PRE").textContent).toBe("dir\nRemove-Item x")
+})
+
+test("a file change shows what goes and what comes", () => {
+  render(<ConfirmCard record={rec({}, "change_file", { path: "C:\\a.txt", old_text: "old", text: "new" })} active onDecision={vi.fn()} />)
+  for (const shown of ["C:\\a.txt", "old", "new"]) expect(screen.getByText(shown)).toBeInTheDocument()
+})
+
 test("cancel sends decision", () => {
   const onDecision = vi.fn().mockResolvedValue("ok")
   render(<ConfirmCard record={rec()} active onDecision={onDecision} />)

@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 import pytest
 from livekit.agents.llm import ChatContext, ChatMessage, StopResponse
@@ -87,9 +88,10 @@ async def test_tools_empty_when_google_down(tmp_path):
     settings = Settings(openai_api_key="x", paxa_api_key="y", workspace_mcp_url=cfg.url)
     log = SessionLog(tmp_path, config={})
     tools, gate, client, _ = await build_agent_tools(settings, cfg, events=UiEvents(sink), log=lambda: log)
-    assert sorted(get_raw_function_info(t).name for t in tools) == [
-        "cancel_pending_action", "confirm_pending_action",
-    ]
+    own = ["change_file", "run_command"] if sys.platform == "win32" else []  # these need no Google
+    assert sorted(get_raw_function_info(t).name for t in tools) == sorted([
+        "cancel_pending_action", "confirm_pending_action", *own,
+    ])
     assert client.healthy is False
     health = [e for e in sent if e["type"] == "health"]
     assert health and health[-1]["component"] == "google" and health[-1]["ok"] is False
@@ -116,8 +118,10 @@ async def test_pc_control_works_without_google_and_mail_marks_the_turn(tmp_path,
     tools, gate, _, tasks = await build_agent_tools(
         Settings(openai_api_key="x", paxa_api_key="y"), cfg, events=UiEvents(sink), log=lambda: log,
         pc=link, taint=MailTaint())
+    win = sys.platform == "win32"
     assert sorted(get_raw_function_info(t).name for t in tools) == [
-        "cancel_pending_action", "confirm_pending_action", "pc_quick",
+        "cancel_pending_action", *(["change_file"] if win else []), "confirm_pending_action", "pc_quick",
+        *(["run_command"] if win else []),
     ]
     assert tasks is None
     action = gate.propose(server="pc", tool="media", args={"command": "pause"}, summary_th="", details={})

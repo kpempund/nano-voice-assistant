@@ -19,6 +19,8 @@ function question(tool: string, details: Record<string, unknown>): string {
   if (tool === "press") return "Allow this step?"
   if (tool === "pc_task") return "Start this task?"
   if (tool === "type_text") return "Type this text?"
+  if (tool === "run_command") return "Run this command?"
+  if (tool === "change_file") return "Write this file?"
   if (tool === "manage_event") {
     const action = display(details?.action)
     if (action === "create") return "Add this event?"
@@ -49,6 +51,25 @@ function Details({ tool, details }: { tool: string; details: Record<string, unkn
         <dd>
           <pre className="scr">{display(d.body)}</pre>
         </dd>
+      </dl>
+    )
+  }
+  if (tool === "run_command" || tool === "change_file") {
+    // Line breaks matter here: what you approve must look like what runs.
+    const blocks = tool === "run_command" ? { Command: d.command } : { Replaces: d.old_text, Text: d.text }
+    return (
+      <dl>
+        {display(d.path) && <Row label="File" value={display(d.path)} />}
+        {Object.entries(blocks).map(([label, value]) =>
+          display(value) ? (
+            <div key={label} className="contents">
+              <dt>{label}</dt>
+              <dd>
+                <pre className="scr">{display(value)}</pre>
+              </dd>
+            </div>
+          ) : null,
+        )}
       </dl>
     )
   }

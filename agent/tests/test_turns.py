@@ -127,6 +127,13 @@ async def test_confirm_decision_approve(tmp_path):
     assert len(session.replies) == 1 and "เรียบร้อยแล้วครับ" in session.replies[0]
 
 
+async def test_what_an_approved_command_printed_is_told(tmp_path):
+    ctl, session, gate, calls, logs = make(tmp_path, executed=[])
+    a = gate.propose(server="shell", tool="run_command", args={}, summary_th="s", details={})
+    assert await ctl.confirm_decision(json.dumps({"action_id": a.id, "decision": "approve"})) == "ok"
+    assert a.result and a.result in session.replies[0]
+
+
 async def test_confirm_decision_cancel(tmp_path):
     executed: list[str] = []
     ctl, session, gate, calls, logs = make(tmp_path, executed=executed)

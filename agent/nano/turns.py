@@ -14,6 +14,7 @@ from livekit.agents.llm import ChatContext
 from nano.gate import Gate
 from nano.metrics import TurnTimer
 from nano.pc.ask import SERVER as PC_TASK
+from nano.pc.shell import RUN
 from nano.session_log import SessionLog
 from nano.ui_events import UiEvents
 
@@ -119,7 +120,7 @@ class TurnController:
             outcome = await self._gate.confirm(action_id, decided_by="ui")
             if outcome.action is not None and outcome.action.server != PC_TASK:  # tell the user how it went (done or failed)
                 words = self.polite(outcome.message_th)
-                if outcome.ok and outcome.action.tool == "pc_task":  # it has only begun
+                if outcome.ok and outcome.action.tool in ("pc_task", RUN):  # it has only begun, or it printed the answer
                     words = outcome.action.result
                 self._session.generate_reply(instructions=f"บอกผู้ใช้สั้นๆ ว่า {words}")
         elif decision == "cancel":
@@ -129,7 +130,7 @@ class TurnController:
                     instructions=f"บอกผู้ใช้สั้นๆ ว่า {self.polite(outcome.message_th)}")
         else:
             return BAD_PAYLOAD
-        return "ok" if outcome.ok else f"error: {outcome.message_th}"
+        return "ok" if outcome.ok else f"error: {outcome.message_th.splitlines()[0]}"  # the rest is what a command printed
 
     async def stop_pc_task(self) -> str:
         if self.stop_task is not None:

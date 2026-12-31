@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -39,6 +40,8 @@ from nano.pc.ask import SERVER as PC_TASK
 from nano.pc.ask import Asker
 from nano.pc.link import PcLink
 from nano.pc.quick import MailTaint, PcDeps, build_pc_tools, make_pc_executor
+from nano.pc.shell import SERVER as SHELL
+from nano.pc.shell import ShellDeps, build_shell_tools, make_shell_executor
 from nano.pc.task import PcTasks
 from nano.pc.worker import claude_signed_in
 from nano.persona import build_instructions
@@ -158,9 +161,13 @@ async def build_agent_tools(
     tasks: PcTasks | None = None
     gate = Gate(route_executors(executors))
     deps.gate = gate
+    taint = taint or MailTaint()
+    deps.on_mail_read = taint.mark
+    if sys.platform == "win32":  # in the container there is nothing of the user's to change
+        shell = ShellDeps(gate=gate, events=events, log=log, taint=taint, polite=polite)
+        executors[SHELL] = make_shell_executor(shell)
+        pc_tools += build_shell_tools(shell)
     if pc is not None:
-        taint = taint or MailTaint()
-        deps.on_mail_read = taint.mark
         pc_deps = PcDeps(
             link=pc, gate=gate, events=events, log=log, taint=taint, since_release=since_release, polite=polite)
         executors["pc"] = make_pc_executor(pc_deps)
@@ -169,7 +176,7 @@ async def build_agent_tools(
             executors[PC_TASK] = asker.execute
             pc.on_ask = asker
             pc_deps.tasks = PcTasks(pc, asker, events, log=log, say=lambda text: say(polite(text)))
-        pc_tools, tasks = build_pc_tools(pc_deps), pc_deps.tasks
+        pc_tools, tasks = pc_tools + build_pc_tools(pc_deps), pc_deps.tasks
     return build_tools(deps) + pc_tools, gate, client, tasks
 
 
@@ -311,7 +318,8 @@ async def entrypoint(ctx: agents.JobContext) -> None:
         on_user_turn=on_user_turn,
     )
     active_llm = SwitchableLLM(
-        lambda u: build_llm(s, u, instructions=agent.instructions, tools=tools), user
+        lambda u: build_llm(
+            s, u, instructions=agent.instructions, tools=tools, taint=taint), user
     )
 
     active_tts = SwitchableTTS(

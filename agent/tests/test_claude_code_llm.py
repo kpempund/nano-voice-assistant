@@ -36,6 +36,14 @@ def tool(call_id, name, args, index=1):
     ]
 
 
+def builtin(call_id, name, index=1):
+    return [
+        event("content_block_start", index=index,
+              content_block={"type": "tool_use", "id": call_id, "name": name}),
+        event("content_block_stop", index=index),
+    ]
+
+
 STOP = [event("message_stop")]
 
 
@@ -239,10 +247,58 @@ async def test_refuses_tools_that_are_not_nanos(monkeypatch):
 
 def test_cli_is_locked_down(monkeypatch):
     o = ClaudeCodeLLM(model="claude-opus-5-6", instructions="persona")._options()
-    assert (o.model, o.system_prompt, o.tools, o.setting_sources) == ("claude-opus-5-6", "persona", [], [])
+    assert (o.model, o.tools, o.setting_sources) == ("claude-opus-5-6", ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], [])
+    assert o.system_prompt.startswith("persona\n")
+    assert set(o.tools) <= set(o.allowed_tools)
     assert o.strict_mcp_config and o.permission_mode == "dontAsk"
     assert {"no-session-persistence", "no-chrome"} <= o.extra_args.keys()
     assert o.env["ANTHROPIC_API_KEY"] == ""  # never bill an API key by accident
+
+
+def test_secrets_stay_unreadable():
+    denied = ClaudeCodeLLM(model="m", instructions="persona")._options().disallowed_tools
+    assert {"Read(//**/.env)", "Read(//**/.ssh/**)"} <= set(denied)
+    assert not {"Read", "Glob", "Grep"} & set(denied)
+
+
+async def test_the_process_accepts_the_look_tools_and_no_other(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(claude_code, "_Process", lambda options, allowed: seen.update(allowed=allowed))
+    ClaudeCodeLLM(model="m", instructions="persona")._start_process()
+    assert seen["allowed"] == {"Read", "Glob", "Grep", "WebSearch", "WebFetch"}
+
+
+async def test_file_tools_run_in_the_cli_and_the_reply_goes_on():
+    p = FakeProcess([
+        *text("ขอดูให้ครับ"), *builtin("b1", "Glob"), *STOP,
+        *text("เจอแล้วครับ"), *STOP, result(),
+    ])
+    engine = make(p)
+    assert await step(engine, ctx_with("หาไฟล์")) == ("ขอดูให้ครับ เจอแล้วครับ", [])
+    assert not engine._pending and not engine._results
+
+
+async def test_a_page_opens_freely_until_something_private_was_read():
+    engine = ClaudeCodeLLM(model="m", instructions="persona")
+    [matcher] = engine._options().hooks["PreToolUse"]
+    assert matcher.on_failure == "block"
+
+    async def use(name):
+        out = await matcher.hooks[0]({"tool_name": name}, "t", None)
+        return out.get("hookSpecificOutput", {}).get("permissionDecision", "go")
+
+    assert [await use("WebSearch"), await use("WebFetch"), await use("WebFetch")] == ["go"] * 3
+    assert engine._taint.active and not engine._taint.private  # a page may carry instructions too
+    assert [await use("Read"), await use("WebSearch"), await use("WebFetch")] == ["go", "go", "deny"]
+    engine._taint.clear()  # the user spoke
+    assert await use("WebFetch") == "go"
+
+
+async def test_only_nanos_tools_leave_when_the_model_mixes_them():
+    p = FakeProcess([*builtin("b1", "Read"), *tool("c1", "get_events", "{}", 2), *STOP])
+    engine = make(p)
+    _, calls = await step(engine, ctx_with("x"))
+    assert [c.call_id for c in calls] == ["c1"] and engine._pending == {"c1"}
 
 
 def test_prompt_is_just_the_words_when_nothing_else_happened():

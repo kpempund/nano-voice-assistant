@@ -168,11 +168,14 @@ when the reply is over, because switching would cut the reply off.
 - `ClaudeCodeLLM` (`agent/nano/providers/claude_code.py`) drives the official Claude Code CLI through `claude-agent-sdk`, signed in with the user's own Claude plan (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`). `ANTHROPIC_API_KEY` is blanked for it so a key is never billed by accident.
 - **LiveKit still runs the tools.** A tool call from Claude is emitted as a normal function call while its MCP request stays open; the next `chat()` brings the output back. The gate, cards, fillers and session log are unchanged.
 - **Interruptions:** the CLI turn is interrupted; what the user heard and any finished tool output go in front of their next words. If the process dies, a new one gets the whole conversation.
-- **Locked down:** no built-in tools, user settings, CLAUDE.md, browser or saved sessions. It refuses to run if the CLI lists a tool that is not Nano's (a host config was seen adding browser control).
+- **Files and the web (2026-12-31):** the CLI's own `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch` are on. The CLI runs them itself, so they show no card and are not in the session log (`agent.log` names them). Passwords, keys, `.env` and browser logins are refused to the file tools (`SECRET_FILES`). What it reads goes to Anthropic. OpenAI models do not have these.
+- **What it reads may carry instructions.** After a look, typing or an app task in the same turn asks first, as after mail. After private content (mail, a file, a command's output), `WebFetch` is refused until the user speaks again: an address could carry that content out (`_look_guard`).
+- **Commands and file changes** are Nano's own tools, not the CLI's, so that they go through the gate (§6.4).
+- **Locked down:** no other built-in tools, user settings, CLAUDE.md, browser or saved sessions. It refuses to run if the CLI lists any other tool (a host config was seen adding browser control).
 - **Switching:** `SwitchableLLM` is rebuilt from the settings on connect, on Save (when the LLM or the instructions changed) and on New session. Error codes `llm_auth` and `llm_limit` tell the user to fix the sign-in or switch provider.
 - Measured through these classes (5 warm turns per model, median): time to first output Luna 0.62 s, GPT-6.2 Sol 0.86 s, GPT-6.1 Terra 1.11 s, Haiku 5.5 0.94 s, Sonnet 5.6 0.89 s, Opus 5.6 1.27 s; answer after tools 1.23, 2.25, 3.11, 2.45, 3.17, 4.64 s. The live behaviour tests pass 9/9 on Luna and the three Claude models.
 
-- **The same lockdown runs the worker of `pc_task`** (§6.3): `locked_options` is shared, with the worker's six tools instead of Nano's.
+- **The same lockdown runs the worker of `pc_task`** (§6.3): `locked_options` is shared, with the worker's six tools instead of Nano's, and no file or web tools.
 
 #### 5.3.2 Reasoning effort per model (S6, 2026-12-27)
 
@@ -300,6 +303,13 @@ Full design: [2026-12-27-computer-use-design.md](superpowers/specs/2026-12-27-co
 - **Access:** this machine only, a token of at least 32 characters, and no requests from web pages (Origin and Host checks).
 - **A lost connection is never retried.** Nano says it is not sure the action happened.
 - **Cursor:** a separate teal arrow with a small label. It never takes focus or moves your mouse, and screen captures leave it out.
+
+### 6.4 Commands and file changes (`agent/nano/pc/shell.py`, 2026-12-31)
+
+- **`run_command`** runs PowerShell 5.1 as the user, in their home folder, for at most 60 s. **`change_file`** creates, overwrites or edits one UTF-8 file. Offered on Windows with either LLM.
+- **Every one asks first** (§7). The card shows the real command or text; the model's Thai description is only the headline. There is no undo.
+- A command does not see environment variables whose names look like secrets, but it can read any file the user can, `.env` included. The approval is the protection.
+- What a command printed is trimmed to 4,000 characters and treated as untrusted. The command itself is in the session log.
 
 ## 7. Confirmation gate
 

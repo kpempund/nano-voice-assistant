@@ -10,14 +10,19 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 
 from nano.api_client import UserSettings
 from nano.config import Settings
+from nano.pc.quick import MailTaint
 from nano.providers.claude_code import ClaudeCodeLLM
 from nano.providers.openai_llm import make_llm
 
 
-def build_llm(settings: Settings, user: UserSettings, *, instructions: str, tools: list) -> llm.LLM:
+def build_llm(
+    settings: Settings, user: UserSettings, *, instructions: str, tools: list,
+    taint: MailTaint | None = None,
+) -> llm.LLM:
     if user.llm_provider == "claude_code":
         return ClaudeCodeLLM(
-            model=user.model, effort=user.effort, instructions=instructions, tools=tools
+            model=user.model, effort=user.effort, instructions=instructions, tools=tools,
+            taint=taint,
         )
     return make_llm(settings, model=user.model, effort=user.effort)
 

@@ -77,16 +77,17 @@ FAILED = "ทำไม่สำเร็จครับ"
 
 
 class MailTaint:
-    """On from when Nano reads mail until the user speaks again: mail may carry hidden instructions."""
+    """What Nano has read since the user last spoke. Mail, files and web pages may carry hidden instructions."""
 
     def __init__(self) -> None:
-        self.active = False
+        self.clear()
 
-    def mark(self) -> None:
+    def mark(self, *, private: bool = True) -> None:
         self.active = True
+        self.private = self.private or private  # also the user's own content: a web address could carry it out
 
     def clear(self) -> None:
-        self.active = False
+        self.active = self.private = False
 
 
 @dataclass
