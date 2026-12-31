@@ -64,7 +64,7 @@ ASR status shows it as warming).
 
 Settings → **AI model** picks the provider and model. OpenAI (the default) uses `OPENAI_API_KEY`.
 
-Claude Code runs the official Claude Code CLI beside the agent, on your own Claude plan. Sign in once: run `claude setup-token`, put the result in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, then quit and open Nano. It is for personal use and shares your plan's limits. The CLI gets Nano's tools only: no shell, files, web or browser.
+Claude Code runs the official Claude Code CLI beside the agent, on your own Claude plan. Sign in once: run `claude setup-token`, put the result in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, then quit and open Nano. It is for personal use and shares your plan's limits. With it Nano can also find and read files on this PC (not passwords, keys or `.env`) and use the web. Commands and file changes work with either model, on Windows only, and each one waits for your yes; there is no undo.
 
 Only the agent receives `OPENAI_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; `PAXA_API_KEY` goes to the agent and the API (for **Listen**).
 
