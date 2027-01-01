@@ -189,3 +189,20 @@ def test_the_server_stays_on_this_machine_and_takes_the_call_when_the_pc_is_busy
 
     assert main.server._host == "127.0.0.1"
     assert main.server._load_fnc() == 0.0
+
+
+async def test_a_pause_in_the_reply_lets_the_first_part_be_spoken(monkeypatch):
+    from livekit.agents import Agent, llm
+    from livekit.agents.types import FlushSentinel
+
+    from nano.main import NanoAgent
+    from nano.providers.claude_code import PAUSE
+
+    async def reply(agent, chat_ctx, tools, model_settings):
+        yield llm.ChatChunk(id="1", delta=llm.ChoiceDelta(content="ก"))
+        yield llm.ChatChunk(id="1", delta=llm.ChoiceDelta(extra={PAUSE: True}))
+        yield llm.ChatChunk(id="1", delta=llm.ChoiceDelta(content="ข"))
+
+    monkeypatch.setattr(Agent.default, "llm_node", reply)
+    out = [c async for c in NanoAgent().llm_node(llm.ChatContext.empty(), [], None)]
+    assert isinstance(out[1], FlushSentinel) and [c.delta.content for c in (out[0], out[2])] == ["ก", "ข"]

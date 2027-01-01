@@ -27,6 +27,7 @@ from livekit.agents import (
     TurnHandlingOptions,
     metrics,
 )
+from livekit.agents.types import FlushSentinel
 from livekit.agents.llm import ChatContext, ChatMessage, RawFunctionTool, StopResponse
 
 from nano.announce import Announcer
@@ -45,6 +46,7 @@ from nano.pc.shell import Commands, ShellDeps, build_shell_tools, make_shell_exe
 from nano.pc.task import PcTasks
 from nano.pc.worker import claude_signed_in
 from nano.persona import build_instructions
+from nano.providers.claude_code import is_pause
 from nano.providers.llm_switch import SwitchableLLM, build_llm
 from nano.providers.tts_switch import SwitchableTTS, build_tts
 from nano.session_log import SessionLog
@@ -93,6 +95,10 @@ class NanoAgent(Agent):
             raise StopResponse()
         if self._on_user_turn is not None:
             self._on_user_turn()
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+            yield FlushSentinel() if is_pause(chunk) else chunk
 
 
 

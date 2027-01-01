@@ -13,6 +13,7 @@ from nano.config import Settings
 from nano.pc.quick import MailTaint
 from nano.providers.claude_code import ClaudeCodeLLM
 from nano.providers.openai_llm import make_llm
+from nano.speech_style import polite
 
 
 def build_llm(
@@ -22,7 +23,7 @@ def build_llm(
     if user.llm_provider == "claude_code":
         return ClaudeCodeLLM(
             model=user.model, effort=user.effort, instructions=instructions, tools=tools,
-            taint=taint,
+            taint=taint, polite=lambda text: polite(text, user.particle),
         )
     return make_llm(settings, model=user.model, effort=user.effort)
 

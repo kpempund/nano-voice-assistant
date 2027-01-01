@@ -9,7 +9,8 @@ from livekit.agents.types import APIConnectOptions
 from mcp.server.lowlevel import Server
 
 from nano.providers import claude_code
-from nano.providers.claude_code import ClaudeCodeLLM, _Process, locked_options, render_prompt
+from nano.providers.claude_code import ClaudeCodeLLM, _Process, is_pause, locked_options, render_prompt
+from nano.speech_style import polite
 
 NO_RETRY = APIConnectOptions(max_retry=0)
 
@@ -292,6 +293,53 @@ async def test_a_page_opens_freely_until_something_private_was_read():
     assert [await use("Read"), await use("WebSearch"), await use("WebFetch")] == ["go", "go", "deny"]
     engine._taint.clear()  # the user spoke
     assert await use("WebFetch") == "go"
+
+
+async def pieces(engine, ctx):
+    """The reply as it is spoken: each piece is said without waiting for the next."""
+    said = [""]
+    async with engine.chat(chat_ctx=ctx, conn_options=NO_RETRY) as stream:
+        async for chunk in stream:
+            if is_pause(chunk):
+                said.append("")
+            elif chunk.delta:
+                said[-1] += chunk.delta.content or ""
+    return said
+
+
+async def test_what_it_says_before_a_search_does_not_wait_for_the_result():
+    p = FakeProcess([*text("ขอค้นให้ครับ"), *builtin("b1", "WebSearch"), *builtin("b2", "WebFetch", 2), *STOP])
+    engine = make(p)
+    heard = []
+    async with engine.chat(chat_ctx=ctx_with("ค้นเว็บ"), conn_options=NO_RETRY) as stream:
+        async for chunk in stream:
+            if chunk.delta:
+                heard.append(chunk.delta.content)
+            if is_pause(chunk):
+                p.feed(*text("เจอแล้วครับ"), *STOP, result())  # only now does the search end
+    assert "".join(filter(None, heard)) == "ขอค้นให้ครับ เจอแล้วครับ" and heard.count(None) == 1
+
+
+@pytest.mark.parametrize("name,words", [("WebSearch", "ขอค้นให้สักครู่ค่ะ"), ("Grep", "ขอดูในเครื่องให้สักครู่ค่ะ")])
+async def test_a_silent_search_is_announced_once(name, words):
+    p = FakeProcess([*builtin("b1", name), *STOP, *builtin("b2", name), *STOP, *text("เจอแล้วค่ะ"), *STOP, result()],
+                    [*text("ค่ะ"), *STOP, result()])
+    engine, ctx = make(p), ctx_with("หา")
+    engine._polite = lambda t: polite(t, "ค่ะ")
+    assert await pieces(engine, ctx) == [words, " เจอแล้วค่ะ"]
+    ctx.add_message(role="assistant", content=f"{words} เจอแล้วค่ะ")
+    ctx.add_message(role="user", content="ขอบคุณ")
+    await pieces(engine, ctx)
+    assert p.prompts[1] == "ขอบคุณ"  # its own words are not sent back to it
+
+
+async def test_a_search_after_another_tool_is_not_announced_again():
+    p = FakeProcess([*text("ขอเช็คครับ"), *tool("c1", "get_events", "{}"), *STOP])
+    engine, ctx = make(p), ctx_with("x")
+    _, [call] = await step(engine, ctx)
+    add_output(ctx, call, "out")
+    p.feed(*builtin("b1", "WebSearch"), *STOP, *text("ได้แล้วครับ"), *STOP, result())
+    assert await pieces(engine, ctx) == ["ได้แล้วครับ"]
 
 
 async def test_only_nanos_tools_leave_when_the_model_mixes_them():
