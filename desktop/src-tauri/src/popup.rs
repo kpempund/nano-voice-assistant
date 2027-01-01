@@ -8,12 +8,13 @@ use std::sync::Mutex;
 
 use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{App, AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_CAPTION,
-    WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-    WS_THICKFRAME,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_NCACTIVATE,
+    WS_CAPTION, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 
 const LABEL: &str = "popup";
@@ -79,12 +80,33 @@ pub fn build(app: &App) -> tauri::Result<()> {
         .on_navigation(|url| crate::is_app_url(url, cfg!(debug_assertions)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
-    remove_frame(HWND(window.hwnd()?.0 as _));
+    let hwnd = HWND(window.hwnd()?.0 as _);
+    remove_frame(hwnd);
+    // Fails only for a window that is gone or belongs to another thread.
+    let _ = unsafe { SetWindowSubclass(hwnd, Some(no_title_bar), 1, 0) };
     Ok(())
 }
 
-/// `decorations(false)` only hides the title bar: Windows still draws it, at times, behind the
-/// transparent page.
+/// When the window becomes active or inactive (a click on the card does it), Windows paints a
+/// title bar behind the transparent page, even without the styles of one. An `lparam` of -1 asks
+/// it to change the state and paint nothing.
+unsafe extern "system" fn no_title_bar(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    let lparam = if msg == WM_NCACTIVATE {
+        LPARAM(-1)
+    } else {
+        lparam
+    };
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// `decorations(false)` only hides the title bar and leaves the window the styles of one.
 fn remove_frame(hwnd: HWND) {
     let frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     unsafe {
